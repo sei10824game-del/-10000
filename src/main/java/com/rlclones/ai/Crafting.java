@@ -781,6 +781,7 @@ public final class Crafting {
         modOwner = null;
         cache = List.of();
         recipesByOutput = java.util.Map.of();
+        recipesByTag.clear();
         modGear = List.of();
         freeGear = List.of();
         modGearByIngredient = java.util.Map.of();
@@ -790,6 +791,7 @@ public final class Crafting {
     private static Object cacheOwner;
     private static List<Entry> cache = List.of();
     private static java.util.Map<Item,List<Entry>> recipesByOutput = java.util.Map.of();
+    private static final java.util.Map<net.minecraft.tags.TagKey<Item>,List<Entry>> recipesByTag = new java.util.HashMap<>();
 
     private static List<Entry> index(ServerPlayer p) {
         var manager = p.serverLevel().getRecipeManager();
@@ -803,6 +805,7 @@ public final class Crafting {
             var outputs=new java.util.IdentityHashMap<Item,List<Entry>>();
             for(Entry e:list)outputs.computeIfAbsent(e.result().getItem(),k->new ArrayList<>()).add(e);
             recipesByOutput=outputs;
+            recipesByTag.clear();
             cache = list;
             cacheOwner = manager;
         }
@@ -836,6 +839,26 @@ public final class Crafting {
             }
         }
         return out;
+    }
+
+    /** Lazily index output tags in original recipe order. The existing reload hook clears the index.
+     * Player-specific restrictions and recipe craftability are always evaluated live. */
+    public static List<CraftingRecipe> recipesForTag(ServerPlayer p,net.minecraft.tags.TagKey<Item> tag) {
+        List<Entry> all=index(p);
+        List<Entry> tagged=recipesByTag.computeIfAbsent(tag,key->{
+            List<Entry> entries=new ArrayList<>();
+            for(Entry e:all)if(e.result().is(key))entries.add(e);
+            return List.copyOf(entries);
+        });
+        List<CraftingRecipe> out=new ArrayList<>();
+        for(Entry e:tagged)
+            if(!deferEarlyTool(p,e.result().getItem())&&e.result().is(tag))out.add(e.recipe());
+        return out;
+    }
+
+    @Nullable
+    private static CraftingRecipe craftableTag(ServerPlayer p,net.minecraft.tags.TagKey<Item> tag){
+        return firstCraftable(p,recipesForTag(p,tag));
     }
 
     /** Exact item queries keep the same recipe ordering and current equipment restrictions. */
@@ -919,7 +942,7 @@ public final class Crafting {
                     return r;
                 }
             } else if (countTag(p, ItemTags.LOGS) > 0) {
-                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.PLANKS));
+                CraftingRecipe r = craftableTag(p, ItemTags.PLANKS);
                 if (r != null) {
                     return r;
                 }
@@ -943,7 +966,7 @@ public final class Crafting {
                 }
             }
             if (logs > 0 && planks < (tableAccess ? 5 : 9)) {
-                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.PLANKS));
+                CraftingRecipe r = craftableTag(p, ItemTags.PLANKS);
                 if (r != null) {
                     return r;
                 }
@@ -958,7 +981,7 @@ public final class Crafting {
         }
         // one button for every TNT, to set it off with
         if (count(p, Items.TNT) > countTag(p, ItemTags.BUTTONS)) {
-            CraftingRecipe r = craftable(p, s -> s.is(ItemTags.BUTTONS));
+            CraftingRecipe r = craftableTag(p, ItemTags.BUTTONS);
             if (r != null) {
                 return r;
             }
@@ -980,7 +1003,7 @@ public final class Crafting {
             }
         }
         if (logs > 0 && (planks < 8 || logs > 8 && planks < Builder.BLOCKS)) { // (and a house wants ~55 blocks: logs beyond 8 kept for the log-only recipes become planks)
-            CraftingRecipe r = craftable(p, s -> s.is(ItemTags.PLANKS));
+            CraftingRecipe r = craftableTag(p, ItemTags.PLANKS);
             if (r != null) {
                 return r;
             }
@@ -994,7 +1017,7 @@ public final class Crafting {
         // fences and a gate for a chicken pen when there is wood to spare
         if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && tableAccess) {
             if (c.controller().animals().needsFences()) {
-                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.WOODEN_FENCES));
+                CraftingRecipe r = craftableTag(p, ItemTags.WOODEN_FENCES);
                 if (r != null) {
                     return r;
                 }
@@ -1006,7 +1029,7 @@ public final class Crafting {
                 }
             }
             if (c.controller().animals().needsGate()) {
-                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.FENCE_GATES));
+                CraftingRecipe r = craftableTag(p, ItemTags.FENCE_GATES);
                 if (r != null) {
                     return r;
                 }
@@ -1021,20 +1044,20 @@ public final class Crafting {
         // R-57: a hut with no automatic door yet: a door and two pressure plates for it
         if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && tableAccess && c.controller().persona().wantsAutoDoor()) {
             if (countTag(p, ItemTags.WOODEN_DOORS) < 1) {
-                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.WOODEN_DOORS));
+                CraftingRecipe r = craftableTag(p, ItemTags.WOODEN_DOORS);
                 if (r != null) {
                     return r;
                 }
             }
             if (countTag(p, ItemTags.WOODEN_PRESSURE_PLATES) < 2) {
-                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.WOODEN_PRESSURE_PLATES));
+                CraftingRecipe r = craftableTag(p, ItemTags.WOODEN_PRESSURE_PLATES);
                 if (r != null) {
                     return r;
                 }
             }
         }
         if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && tableAccess && c.controller().bedding().bedWanted()) {
-            CraftingRecipe r = craftable(p, s -> s.is(ItemTags.BEDS));
+            CraftingRecipe r = craftableTag(p, ItemTags.BEDS);
             if (r != null) {
                 return r; // wool from the sheep: a bed for the base (the respawn point)
             }

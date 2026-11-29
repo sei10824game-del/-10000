@@ -217,4 +217,24 @@ public final class GearRecipeTests {
         h.succeed();
     }
 
+
+    @GameTest(template="arena",batch="gear-reload",timeoutTicks=40)
+    public static void taggedRecipeIndexMatchesOriginalOrderAndLiveEquipment(GameTestHelper h){
+        var c=clone(h);
+        var tags=List.of(net.minecraft.tags.ItemTags.PLANKS,net.minecraft.tags.ItemTags.BUTTONS,
+                net.minecraft.tags.ItemTags.WOODEN_FENCES,net.minecraft.tags.ItemTags.FENCE_GATES,
+                net.minecraft.tags.ItemTags.WOODEN_DOORS,net.minecraft.tags.ItemTags.WOODEN_PRESSURE_PLATES,
+                net.minecraft.tags.ItemTags.BEDS);
+        for(int pass=0;pass<4;pass++){
+            if(pass==1)c.setItemSlot(EquipmentSlot.HEAD,new ItemStack(Items.NETHERITE_HELMET));
+            if(pass==2)Crafting.invalidateRecipes();
+            if(pass==3)c.getInventory().clearContent();
+            for(var tag:tags){
+                var expected=Crafting.recipesFor(c,s->s.is(tag));
+                var actual=Crafting.recipesForTag(c,tag);
+                h.assertTrue(expected.equals(actual),"tagged recipe order matches after invalidation and equipment change "+tag);
+            }
+        }
+        h.succeed();
+    }
 }
