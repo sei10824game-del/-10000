@@ -54,4 +54,28 @@ public final class RecoveryTests {
             h.assertTrue(c.getCloneBrain().recovery.trials()==0,"new goal cannot give credit to an earlier trial");h.succeed();
         });
     }
+
+    @GameTest(template="arena",batch="recovery",timeoutTicks=40)
+    public static void animalRangePrefilterPreservesHerdRulesAndRememberedPosition(GameTestHelper h){
+        var c=GearRecipeTests.clone(h);
+        var p=c.controller().perception();
+        long now=h.getLevel().getGameTime();
+        var cow1=h.spawn(net.minecraft.world.entity.EntityType.COW,new Vec3(4.5,2,7.5));
+        var cow2=h.spawn(net.minecraft.world.entity.EntityType.COW,new Vec3(5.5,2,7.5));
+        var cow3=h.spawn(net.minecraft.world.entity.EntityType.COW,new Vec3(8.5,2,7.5));
+        var chicken=h.spawn(net.minecraft.world.entity.EntityType.CHICKEN,new Vec3(7.5,2,9.5));
+        p.hear(cow1,c.position().add(24,0,0),now);
+        p.hear(cow2,c.position().add(3,0,0),now);
+        p.hear(cow3,c.position().add(-3,0,0),now);
+        p.hear(chicken,c.position().add(0,0,2),now);
+        for(int food:new int[]{3,5,10,11,20}){
+            c.getFoodData().setFoodLevel(food);
+            for(int wheat:new int[]{0,2,32}){
+                c.getInventory().setItem(0,new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WHEAT,wheat));
+                for(double radius:new double[]{0,2,3,3.001,16,24,25,Double.NaN})
+                    h.assertTrue(com.rlclones.ai.Senses.nearestAnimal(p,c,now,radius)==com.rlclones.ai.Senses.nearestAnimalReference(p,c,now,radius),"same nearest and herd result");
+            }
+        }
+        h.succeed();
+    }
 }

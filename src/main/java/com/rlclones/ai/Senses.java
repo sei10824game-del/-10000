@@ -357,28 +357,44 @@ public final class Senses {
     }
 
     public static Perception.Seen nearestAnimal(Perception observer, Player agent, long now, double radius) {
-        Perception.Seen best = null;
-        double bestD = radius;
-        for (Perception.Seen s : observer.remembered()) {
-            if (!isFoodAnimal(s.entity) || now - s.lastSeen > 60) {
-                continue;
-            }
-            if (s.entity.getType() == EntityType.CHICKEN && agent.getFoodData().getFoodLevel() > 10) {
-                continue; // (a chicken is worth little meat and lays eggs: not hunted unless hungry)
-            }
-            if (agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().animals().keepAlive(s.entity)) {
-                continue; // future livestock: we have their food in plenty and mean to pen them
-            }
-            if (canBreed(agent, s.entity) && lastPair(observer, s, now, agent.getFoodData().getFoodLevel() > 10 ? 4 : 2) && agent.getFoodData().getFoodLevel() > 4) {
-                continue; // the last two (four, when not hungry) of a wild herd stay to breed (unless we are starving)
-            }
-            double d = s.pos.distanceTo(agent.position());
-            if (d < bestD) {
-                bestD = d;
-                best = s;
-            }
+        return nearestAnimalScan(observer,agent,now,radius,true);
+    }
+
+    /** Reference ordering for regression tests. No change to eligibility or nearest tie order. */
+    public static Perception.Seen nearestAnimalReference(Perception observer, Player agent, long now, double radius) {
+        return nearestAnimalScan(observer,agent,now,radius,false);
+    }
+
+    private static Perception.Seen nearestAnimalScan(Perception observer, Player agent, long now, double radius, boolean rangeFirst) {
+        Perception.Seen best=null;
+        double bestD=radius;
+        for(Perception.Seen s:observer.remembered()){
+            // Distance to the remembered position, not the current entity position.
+            // Keep the exact square-root comparison, including strict ties and NaN.
+            double d=rangeFirst?s.pos.distanceTo(agent.position()):0;
+            if(rangeFirst&&!(d<bestD))continue;
+            if(!eligibleAnimal(observer,agent,now,s))continue;
+            if(!rangeFirst)d=s.pos.distanceTo(agent.position());
+            if(d<bestD){bestD=d;best=s;}
         }
         return best;
+    }
+
+    private static boolean eligibleAnimal(Perception observer,Player agent,long now,Perception.Seen s){
+        if (!isFoodAnimal(s.entity) || now - s.lastSeen > 60) {
+            return false;
+        }
+        if (s.entity.getType() == EntityType.CHICKEN && agent.getFoodData().getFoodLevel() > 10) {
+            return false; // (a chicken is worth little meat and lays eggs: not hunted unless hungry)
+        }
+        if (agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().animals().keepAlive(s.entity)) {
+            return false; // future livestock: we have their food in plenty and mean to pen them
+        }
+        if (canBreed(agent, s.entity) && lastPair(observer, s, now, agent.getFoodData().getFoodLevel() > 10 ? 4 : 2) && agent.getFoodData().getFoodLevel() > 4) {
+            return false; // the last two (four, when not hungry) of a wild herd stay to breed (unless we are starving)
+        }
+
+        return true;
     }
 
     public static BlockPos nearestBlock(Perception observer, Player agent, Perception.BlockKind kind, double radius) {
