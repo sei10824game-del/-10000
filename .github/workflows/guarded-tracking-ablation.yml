@@ -1,0 +1,40 @@
+name: Guarded tracking ablation
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/guarded-tracking-ablation.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300,400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare temporary guarded skip against unchanged identical revision
+        run: python3 scripts/ablate-tracking.py --revision 7456db8bd9ca0ac0280c38426bcec4af4d4757e3 --count ${{ matrix.count }} --output "$RUNNER_TEMP/tracking-ablation"
+      - name: Report diagnostic comparison
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/tracking-ablation/comparison.csv"
+          if test -f "$report"; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          echo 'Experimental only; no gameplay or cross-mod equivalence claim.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guarded-tracking-${{ matrix.count }}
+          path: ${{ runner.temp }}/tracking-ablation/
+          if-no-files-found: warn
