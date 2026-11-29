@@ -5685,6 +5685,11 @@ public final class CloneController {
     /** Scaffold blocks taken down after the tree work was over (tests). */
     public int scaffoldsTakenDown;
 
+    private void releaseHarvestTarget() {
+        if (blockTarget != null) BlockClaims.release(self.level(), blockTarget, self.getUUID());
+        blockTarget = null;
+    }
+
     private boolean runHarvest(Perception.BlockKind kind) {
         ServerLevel level = self.serverLevel();
         if (kind == Perception.BlockKind.LOG && blockTarget == null && !scaffold.isEmpty() && !logsNear(scaffold.peekLast()) && climbDown()) {
@@ -5693,14 +5698,14 @@ public final class CloneController {
         if (blockTarget != null && perception.kindAt(blockTarget) != (harvestKind != null ? harvestKind : kind)) {
             perception.forgetBlock(blockTarget);
             oreWorkLearning.cancel();
-            blockTarget = null;
+            releaseHarvestTarget();
         }
         if (blockTarget == null) {
             long at = now();
             skipBlocks.values().removeIf(t -> at - t > 1200);
             harvestKind = kind;
             oreWorkLearning.cancel();
-            blockTarget = null;
+            releaseHarvestTarget();
             if (kind == Perception.BlockKind.STONE) {
                 // quarrying: an ore in sight is worth far more than plain stone - it goes first
                 // (diamond ore first, then iron, then any: the one that matters is not left for a coal seam nearer by)
@@ -5724,18 +5729,22 @@ public final class CloneController {
             if (blockTarget == null) {
                 return true;
             }
-            BlockClaims.claim(self.level(), blockTarget, self.getUUID(), now()); // mine, says the clone: the others take another
+            if (!BlockClaims.claim(self.level(), blockTarget, self.getUUID(), now())) {
+                oreWorkLearning.cancel();
+                releaseHarvestTarget();
+                return false;
+            }
             if ((kind == Perception.BlockKind.ORE || kind == Perception.BlockKind.STONE) && !hasPickFor(level.getBlockState(blockTarget))) {
                 if (toolUp(level.getBlockState(blockTarget))) {
                     oreWorkLearning.cancel();
-                    blockTarget = null;
+                    releaseHarvestTarget();
                     return true; // the pickaxe first (or the wood for it)
                 }
                 harvestDebug = "no tool " + blockTarget.toShortString();
                 skipBlocks.put(blockTarget.immutable(), now()); // nothing we can get that breaks this one
                 perception.forgetBlock(blockTarget);
                 oreWorkLearning.cancel();
-                blockTarget = null;
+                releaseHarvestTarget();
                 return false;
             }
             if (kind == Perception.BlockKind.WOOD
@@ -5744,14 +5753,14 @@ public final class CloneController {
                 skipBlocks.put(blockTarget.immutable(), now()); // never take a base apart (seen again at once: skip it a while)
                 perception.forgetBlock(blockTarget);
                 oreWorkLearning.cancel();
-                blockTarget = null;
+                releaseHarvestTarget();
                 return false;
             }
             if (kind != Perception.BlockKind.LOG && (!safeToDig(blockTarget) || kind == Perception.BlockKind.STONE && blockTarget.getY() > self.getBlockY() + 3)) {
                 harvestDebug = "unsafe " + blockTarget.toShortString();
                 perception.forgetBlock(blockTarget); // (often only from where we stand right now: no long skip)
                 oreWorkLearning.cancel();
-                blockTarget = null;
+                releaseHarvestTarget();
                 return false;
             }
             harvestDebug = "target " + blockTarget.toShortString();
@@ -5759,7 +5768,7 @@ public final class CloneController {
             if (perception.kindAt(blockTarget) != harvestKind) {
                 perception.forgetBlock(blockTarget);
                 oreWorkLearning.cancel();
-                blockTarget = null;
+                releaseHarvestTarget();
                 return false;
             }
             Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(blockTarget)));
@@ -5768,7 +5777,7 @@ public final class CloneController {
         if (!BlockClaims.claim(self.level(), blockTarget, self.getUUID(), now())) {
             motor.resetMining();
             oreWorkLearning.cancel();
-            blockTarget = null; // another clone got there first (the same moment): look for another block
+            releaseHarvestTarget(); // another clone got there first (the same moment): look for another block
             return false;
         }
         if ((blockTicks & 7) == 1) {
@@ -5780,7 +5789,7 @@ public final class CloneController {
             skipBlocks.put(blockTarget.immutable(), now());
             perception.forgetBlock(blockTarget);
             oreWorkLearning.cancel();
-            blockTarget = null;
+            releaseHarvestTarget();
             return false;
         }
         Vec3 center = Vec3.atCenterOf(blockTarget);
@@ -5804,7 +5813,7 @@ public final class CloneController {
                 skipBlocks.put(blockTarget.immutable(), now());
                 perception.forgetBlock(blockTarget);
                 oreWorkLearning.cancel();
-                blockTarget = null;
+                releaseHarvestTarget();
                 return false;
             }
             scafBase = null;
@@ -5820,7 +5829,7 @@ public final class CloneController {
                 skipBlocks.put(blockTarget.immutable(), now());
                 perception.forgetBlock(blockTarget);
                 oreWorkLearning.cancel();
-                blockTarget = null;
+                releaseHarvestTarget();
             }
             return false;
         }
@@ -5839,9 +5848,8 @@ public final class CloneController {
             }
             BlockPos done = blockTarget;
             perception.forgetBlock(done);
-            BlockClaims.release(self.level(), done, self.getUUID());
             oreWorkLearning.cancel();
-            blockTarget = null;
+            releaseHarvestTarget();
             // (a trunk goes on down to the ground: its foot is known to be there even when the leaves hide it)
             int down = kind == Perception.BlockKind.LOG ? -12 : -1;
             int up = kind == Perception.BlockKind.LOG ? 12 : 2; // (and up to the crown: logs left hanging in the middle of a trunk are part of the same tree)
