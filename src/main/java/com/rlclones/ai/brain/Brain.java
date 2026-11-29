@@ -467,8 +467,7 @@ public final class Brain {
         if (e == null) {
             float[] q = new float[table(tableName).actions()];
             prior(tableName).fill(state, q);
-            QTable.Entry tmp = new QTable(q.length).get(state, (s, out) -> System.arraycopy(q, 0, out, 0, q.length));
-            return QTable.argmax(tmp, mask, random);
+            return QTable.argmax(q, mask, random);
         }
         return QTable.argmax(e, mask, random);
     }
