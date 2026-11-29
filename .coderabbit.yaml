@@ -1,0 +1,36 @@
+# Project-specific CodeRabbit review policy (V2).
+version: 2
+inheritance: true
+language: ja-JP
+reviews:
+  profile: assertive
+  high_level_summary: true
+  auto_approvals:
+    enabled: false
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    base_branches:
+      - '^optimization/.*$'
+  path_instructions:
+    - path: 'src/main/java/**/*.java'
+      instructions: |
+        Prioritize correctness, crashes, concurrency, memory leaks, and Minecraft Forge 1.20.1 / Java 17 compatibility.
+        For performance changes, check that AI decisions, update frequency, random-number consumption,
+        event ordering, visibility, pathfinding, and combat outcomes are preserved unless explicitly intended.
+        Flag stale caches, missing invalidation, unsafe cross-thread access, and observer-specific state sharing.
+        Do not recommend lowering graphics quality, limiting clone population, or simplifying off-screen AI
+        as a substitute for a behavior-preserving optimization.
+    - path: 'src/test/**/*.java'
+      instructions: |
+        Require regression coverage for changed behavior, edge cases, ties, cache invalidation, and numerical precision.
+        Distinguish passing unit tests from full gameplay equivalence.
+    - path: 'scripts/**'
+      instructions: |
+        Check paired baseline/candidate benchmark conditions, reproducible seeds, measurement validity,
+        failure handling, and honest interpretation of CPU, heap, MSPT and FPS.
+    - path: '.github/workflows/**'
+      instructions: |
+        Check least-privilege permissions, reproducible dependencies, artifact integrity, and explicit failure reporting.
+        Never treat infrastructure failures or skipped tests as passing gameplay validation.
