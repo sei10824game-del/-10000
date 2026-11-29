@@ -53,7 +53,35 @@ jobs:
             run/logs/
             ${{ runner.temp }}/exact-brain/
           if-no-files-found: warn
+  baseline-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1f351f21eab2fd30defc9c3319b88f2105008bd0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run original baseline GameTests
+        run: bash ./gradlew --no-daemon runGameTestServer
+      - name: Extract baseline failure summary
+        if: always()
+        run: |
+          if test -f run/logs/latest.log; then
+            sed -n '/GAME TESTS COMPLETE/,+25p' run/logs/latest.log | tee "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline-regression
+          path: run/logs/
+          if-no-files-found: warn
   compare:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[regression-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -107,7 +135,7 @@ jobs:
 
   report:
     if: always()
-    needs: [announce, regression, compare]
+    needs: [announce, regression, baseline-regression, compare]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -118,15 +146,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REGRESSION: ${{ needs.regression.result }}
           COMPARE: ${{ needs.compare.result }}
+          BASELINE: ${{ needs.baseline-regression.result }}
         run: |
           state=failure
           description="Validation incomplete or failed; inspect logs"
-          if [ "$REGRESSION" = success ] && [ "$COMPARE" = success ]; then
+          if [ "$REGRESSION" = success ] && [ "$COMPARE" = success ] && [ "$BASELINE" = success ]; then
             state=success
             description="Checks completed; review performance screening"
-          elif [ "$REGRESSION" = cancelled ] || [ "$COMPARE" = cancelled ]; then
+          elif [ "$REGRESSION" = cancelled ] || [ "$COMPARE" = cancelled ] || [ "$BASELINE" = cancelled ]; then
             state=error
             description="Validation cancelled; no adoption decision"
+          fi
+          if [ "$COMPARE" = skipped ]; then
+            state=failure
+            description="Regression-only run; inspect baseline and candidate logs"
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
             -f state="$state" \
