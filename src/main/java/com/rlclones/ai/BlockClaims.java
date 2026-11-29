@@ -10,16 +10,23 @@ import java.util.*;
 /** World-scoped intent reservations plus short active-mining leases. Human digging always wins. */
 public final class BlockClaims {
     private record Key(Level level,long pos) {}
-    private record Claim(UUID who,long at,WeakReference<ServerPlayer> active,BlockState state) {}
+    private static final long NONE=Long.MIN_VALUE;
+    private record Claim(UUID who,long intentAt,long activeAt,WeakReference<ServerPlayer> player,BlockState state) {}
     private static final Map<Key,Claim> CLAIMS=new HashMap<>();
     private static final Map<Key,Map<UUID,Long>> HUMANS=new HashMap<>();
     private static final Map<UUID,Key> HUMAN_POS=new HashMap<>();
+    private static boolean fresh(long at,long now,long ttl) {
+        return at!=NONE&&now>=at&&now-at>=0&&now-at<=ttl;
+    }
     private static boolean live(Key key,Claim c,long now) {
-        if(now<c.at()||now-c.at()>(c.state()==null?60:2))return false;
-        if(c.active()==null)return true;
-        var player=c.active().get();
-        return player!=null&&player.isAlive()&&!player.isRemoved()&&player.level()==key.level()
-                && (c.state()==null || key.level().hasChunkAt(BlockPos.of(key.pos())) && key.level().getBlockState(BlockPos.of(key.pos()))==c.state());
+        if(c.player()!=null){
+            var player=c.player().get();
+            if(player==null||!player.isAlive()||player.isRemoved()||player.level()!=key.level())return false;
+        }
+        if(fresh(c.intentAt(),now,60))return true;
+        return fresh(c.activeAt(),now,2)&&c.state()!=null
+                &&key.level().hasChunkAt(BlockPos.of(key.pos()))
+                &&key.level().getBlockState(BlockPos.of(key.pos()))==c.state();
     }
     public static boolean takenByOther(Level level,BlockPos pos,UUID me,long now) {
         return takenByOther(new Key(level,pos.asLong()),me,now);
@@ -44,13 +51,13 @@ public final class BlockClaims {
         Key key=new Key(level,pos.asLong());if(takenByOther(key,me,now)||!room(key,now))return false;
         var old=CLAIMS.get(key);
         var owner=level.getServer()==null?null:level.getServer().getPlayerList().getPlayer(me);
-        CLAIMS.put(key,new Claim(me,now,old==null?(owner==null?null:new WeakReference<>(owner)):old.active(),old==null?null:old.state()));return true;
+        CLAIMS.put(key,new Claim(me,now,old==null?NONE:old.activeAt(),old==null?(owner==null?null:new WeakReference<>(owner)):old.player(),old==null?null:old.state()));return true;
     }
     public static boolean active(Level level,BlockPos pos,ServerPlayer player,long now) {
         Key key=new Key(level,pos.asLong());if(takenByOther(key,player.getUUID(),now)||!room(key,now))return false;
         var previous=CLAIMS.get(key);
-        var ref=previous!=null&&previous.active()!=null&&previous.active().get()==player?previous.active():new WeakReference<>(player);
-        CLAIMS.put(key,new Claim(player.getUUID(),now,ref,level.getBlockState(pos)));return true;
+        var ref=previous!=null&&previous.player()!=null&&previous.player().get()==player?previous.player():new WeakReference<>(player);
+        CLAIMS.put(key,new Claim(player.getUUID(),previous==null?NONE:previous.intentAt(),now,ref,level.getBlockState(pos)));return true;
     }
     public static void human(ServerPlayer player,BlockPos pos) {
         var key=new Key(player.level(),pos.asLong());var old=HUMAN_POS.get(player.getUUID());
@@ -62,6 +69,14 @@ public final class BlockClaims {
     public static void humanStopped(UUID player) {
         var key=HUMAN_POS.remove(player);if(key==null)return;
         var humans=HUMANS.get(key);if(humans!=null){humans.remove(player);if(humans.isEmpty())HUMANS.remove(key);}
+    }
+    /** Stop the motor lease without dropping the controller's still-live intent. */
+    public static void releaseActive(Level level,BlockPos pos,UUID me) {
+        var key=new Key(level,pos.asLong());var c=CLAIMS.get(key);
+        if(c==null||!c.who().equals(me))return;
+        if(fresh(c.intentAt(),level.getGameTime(),60))
+            CLAIMS.put(key,new Claim(me,c.intentAt(),NONE,c.player(),null));
+        else CLAIMS.remove(key);
     }
     public static void release(Level level,BlockPos pos,UUID me) {
         var key=new Key(level,pos.asLong());var c=CLAIMS.get(key);if(c!=null&&c.who().equals(me))CLAIMS.remove(key);
