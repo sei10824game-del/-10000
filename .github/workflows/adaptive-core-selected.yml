@@ -9,6 +9,21 @@ concurrency:
   group: adaptive-selected-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish run link as commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=pending \
+            -f context=rlclones/integration-validation \
+            -f description="Validation started; open Actions run" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
   regression:
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -89,3 +104,32 @@ jobs:
           name: selected-${{ matrix.label }}
           path: ${{ runner.temp }}/selected/
           if-no-files-found: warn
+
+  report:
+    if: always()
+    needs: [announce, regression, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish final execution status (not release approval)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSION: ${{ needs.regression.result }}
+          COMPARE: ${{ needs.compare.result }}
+        run: |
+          state=failure
+          description="Validation incomplete or failed; inspect logs"
+          if [ "$REGRESSION" = success ] && [ "$COMPARE" = success ]; then
+            state=success
+            description="Checks completed; review performance screening"
+          elif [ "$REGRESSION" = cancelled ] || [ "$COMPARE" = cancelled ]; then
+            state=error
+            description="Validation cancelled; no adoption decision"
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state="$state" \
+            -f context=rlclones/integration-validation \
+            -f description="$description" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
