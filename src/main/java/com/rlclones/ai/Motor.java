@@ -1203,7 +1203,7 @@ public final class Motor {
         dryTicks = 0;
         if (breakingPos != null && breakingLevel!=null) {
             if(breakStage>=0)breakingLevel.destroyBlockProgress(self.getId(),breakingPos,-1);
-            BlockClaims.release(breakingLevel,breakingPos,self.getUUID());
+            BlockClaims.releaseActive(breakingLevel,breakingPos,self.getUUID());
         }
         breakingLevel=null;
         breakingState=null;
