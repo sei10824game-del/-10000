@@ -1,0 +1,13 @@
+import java.util.*;
+import java.util.concurrent.*;
+/** Detached immutable query inputs, deterministic output order, bounded worker pool. */
+public final class ParallelQueryAudit {
+    static final int WORKERS=4;
+    record Input(NearestLayoutAudit.Point[][] points,boolean[][] allowed,double[] x,double[] y,double[] z) {}
+    static Input input(int observers,int n,long seed){Random r=new Random(seed);var p=new NearestLayoutAudit.Point[observers][];var a=new boolean[observers][n];double[] x=new double[observers],y=x.clone(),z=x.clone();for(int i=0;i<observers;i++){p[i]=NearestLayoutAudit.points(n,r,0);for(int j=0;j<n;j++)a[i][j]=r.nextBoolean();x[i]=r.nextDouble()*10;y[i]=r.nextDouble()*10;z[i]=r.nextDouble()*10;}return new Input(p,a,x,y,z);}
+    static void range(Input in,int[] out,int start,int end,double shift){for(int i=start;i<end;i++)out[i]=NearestLayoutAudit.objects(in.points[i],in.allowed[i],in.x[i]+shift,in.y[i],in.z[i],576);}
+    static void parallel(ExecutorService pool,Input in,int[] out,double shift)throws Exception{int n=out.length;List<Callable<Void>> jobs=new ArrayList<>(WORKERS);for(int w=0;w<WORKERS;w++){int a=w*n/WORKERS,b=(w+1)*n/WORKERS;jobs.add(()->{range(in,out,a,b,shift);return null;});}for(Future<Void> f:pool.invokeAll(jobs))f.get();}
+    static volatile long sink;
+    static long bench(ExecutorService pool,Input in,boolean concurrent,int frames)throws Exception{int[] out=new int[in.x.length];long sum=0,t=System.nanoTime();for(int i=0;i<frames;i++){if(concurrent)parallel(pool,in,out,i*.001);else range(in,out,0,out.length,i*.001);sum+=out[i%out.length];}sink=sum;return System.nanoTime()-t;}
+    public static void main(String[] args)throws Exception{ExecutorService pool=Executors.newFixedThreadPool(WORKERS);try{long checks=0;for(int n:new int[]{16,256,1024}){Input in=input(100,n,17+n);int[] a=new int[100],b=new int[100];for(int f=0;f<300;f++){range(in,a,0,a.length,f*.03);parallel(pool,in,b,f*.03);if(!Arrays.equals(a,b))throw new AssertionError();checks+=a.length;}}System.out.println("PARITY "+checks);for(int n:new int[]{16,256,1024})for(int observers:new int[]{10,100,300}){Input in=input(observers,n,71);for(int w=0;w<2;w++){bench(pool,in,false,100);bench(pool,in,true,100);}long[] a=new long[5],b=new long[5];for(int i=0;i<5;i++){if(i%2==0){a[i]=bench(pool,in,false,300);b[i]=bench(pool,in,true,300);}else{b[i]=bench(pool,in,true,300);a[i]=bench(pool,in,false,300);}}Arrays.sort(a);Arrays.sort(b);System.out.printf("observers=%d n=%d serial=%.3f parallel=%.3f ratio=%.3f%n",observers,n,a[2]/1e6,b[2]/1e6,(double)a[2]/b[2]);}}finally{pool.shutdownNow();}}
+}
