@@ -103,9 +103,9 @@ jobs:
             baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
             candidate: HEAD
             clones: 300
-          - label: held-group-100
-            baseline: 0963c85bc53e5e98de93472dc68c569550e0c6c9
-            candidate: 6dfba4ef236c9a122a688bd5df8de40e29ef338e
+          - label: mining-repair-100
+            baseline: 78f0971b0b363f982d9c7caf1b36ed465b3a9cc1
+            candidate: HEAD
             clones: 100
     steps:
       - uses: actions/checkout@v4
