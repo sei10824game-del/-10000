@@ -100,6 +100,7 @@ public final class AgentWatcher {
     }
 
     private void observeWork(ServerPlayer agent,long from,long now) {
+        if(!AgentEvents.hasWorkSuccess(agent.getUUID()))return;
         if(!com.rlclones.ai.civilization.CivicWork.team(agent).equals(com.rlclones.ai.civilization.CivicWork.team(self)))return;
         if(agent instanceof com.rlclones.clone.ClonePlayer clone && clone.getCloneBrain()==brain.get())return;
         // A success may be published after our previous update in the same tick.
@@ -143,7 +144,8 @@ public final class AgentWatcher {
             t.combatState = -1;
             return;
         }
-        List<AgentEvents.Event> recent = AgentEvents.sharedBetween(agent.getUUID(), now - 20, now);
+        List<AgentEvents.Event> recent = AgentEvents.hasAttack(agent.getUUID())
+                ? AgentEvents.sharedBetween(agent.getUUID(), now - 20, now) : List.of();
         Entity enemy = focusEnemy(agent, recent);
         if (enemy == null) {
             t.combatState = -1;
