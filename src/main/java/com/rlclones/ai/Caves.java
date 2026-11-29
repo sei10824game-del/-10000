@@ -50,7 +50,61 @@ public final class Caves {
                 }
             }
         }
-        return crater(p, random);
+        Vec3 distant = crater(p, random);
+        return distant != null ? distant : nearbyEntrance(p);
+    }
+
+    /**
+     * Fallback for a clone already standing at the bottom of a sky-open shaft
+     * or entrance. Preserve all successful distant searches and their RNG.
+     * Follow only nearby loaded two-high floor pockets, not hidden sealed caves.
+     */
+    @Nullable
+    public static Vec3 nearbyEntrance(Player p) {
+        if (!(p.level() instanceof ServerLevel level)) return null;
+        BlockPos start = p.blockPosition();
+        if (!level.hasChunk(start.getX() >> 4, start.getZ() >> 4)
+                || start.getY() <= level.getMinBuildHeight()
+                || start.getY() >= level.getMaxBuildHeight() - 1
+                || !level.canSeeSky(start) || !pocket(level, start)) return null;
+        // Ordinary open ground should not pay for a breadth-first search:
+        // an entrance must have a directly adjacent covered floor pocket.
+        boolean entrance = false;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos n = start.relative(d);
+            if (level.hasChunk(n.getX() >> 4, n.getZ() >> 4)
+                    && pocket(level, n) && !level.canSeeSky(n)
+                    && level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, n.getX(), n.getZ()) >= n.getY() + 3) {
+                entrance = true;
+                break;
+            }
+        }
+        if (!entrance) return null;
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+        Set<BlockPos> seen = new HashSet<>();
+        queue.add(start);
+        seen.add(start);
+        BlockPos best = null;
+        int expanded = 0;
+        while (!queue.isEmpty() && expanded++ < 96) {
+            BlockPos c = queue.removeFirst();
+            if (!c.equals(start) && !level.canSeeSky(c)
+                    && level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getX(), c.getZ()) >= c.getY() + 3
+                    && (best == null || c.getY() < best.getY())) best = c;
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    BlockPos n = c.relative(d).above(dy);
+                    if (n.distSqr(start) > 36 || n.getY() <= level.getMinBuildHeight()
+                            || n.getY() >= level.getMaxBuildHeight() - 1
+                            || !seen.add(n) || !level.hasChunk(n.getX() >> 4, n.getZ() >> 4)) continue;
+                    // Step up/down only with head clearance at the high side.
+                    if (dy > 0 && !level.getBlockState(c.above(2)).isAir()
+                            || dy < 0 && !level.getBlockState(n.above(2)).isAir()) continue;
+                    if (pocket(level, n)) queue.addLast(n);
+                }
+            }
+        }
+        return best == null ? null : Vec3.atBottomCenterOf(best);
     }
 
     /**
