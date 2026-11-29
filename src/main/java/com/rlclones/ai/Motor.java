@@ -750,6 +750,7 @@ public final class Motor {
         final java.util.List<Node> nodes;
         final long tick;
         final int minX,maxX,minY,maxY,minZ,maxZ;
+        final com.rlclones.ai.util.PathNodeIndex nodeIndex;
 
         SharedPath(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim, BlockPos goal, java.util.List<Node> nodes, long tick) {
             this.dim = dim;
@@ -765,6 +766,7 @@ public final class Motor {
                 lz=Math.min(lz,n.z);hz=Math.max(hz,n.z);
             }
             minX=lx;maxX=hx;minY=ly;maxY=hy;minZ=lz;maxZ=hz;
+            nodeIndex=new com.rlclones.ai.util.PathNodeIndex(nodes);
         }
         boolean mayContain(Vec3 pos){
             return pathBoundsMayContain(pos.x,pos.y,pos.z,minX,maxX,minY,maxY,minZ,maxZ);
@@ -797,13 +799,11 @@ public final class Motor {
                 continue;
             }
             if(!sp.mayContain(pos))continue;
-            for (int i = 0; i < sp.nodes.size() - 1; i++) {
-                Node n = sp.nodes.get(i);
-                if (Math.abs(n.x + 0.5 - pos.x) < 1.0 && Math.abs(n.z + 0.5 - pos.z) < 1.0 && Math.abs(n.y - pos.y) <= 1.0) {
-                    java.util.List<Node> suffix=new java.util.ArrayList<>(sp.nodes.size()-i);
-                    for(int j=i;j<sp.nodes.size();j++)suffix.add(sp.nodes.get(j));
-                    return new Path(suffix,sp.goal,true);
-                }
+            int i=sp.nodeIndex.firstMatch(pos.x,pos.y,pos.z);
+            if(i>=0) {
+                java.util.List<Node> suffix=new java.util.ArrayList<>(sp.nodes.size()-i);
+                for(int j=i;j<sp.nodes.size();j++)suffix.add(sp.nodes.get(j));
+                return new Path(suffix,sp.goal,true);
             }
         }
         return null;
