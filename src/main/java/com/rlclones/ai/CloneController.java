@@ -1876,7 +1876,7 @@ public final class CloneController {
             mask |= Option.JOIN.bit();
         }
         if (Config.get(Config.ALLOW_BLOCK_BREAKING, true) && Crafting.stoneNeeded(self) > 0
-                && Senses.nearestBlock(perception, self, Perception.BlockKind.STONE, Progression.need(self) == Progression.Need.STONE ? 40 : 16) != null) {
+                && Senses.hasKnownResource(perception, self, Perception.BlockKind.STONE, Progression.need(self) == Progression.Need.STONE ? 40 : 16)) {
             mask |= Option.QUARRY.bit();
         }
         if (discovery.canDiscover()) {
@@ -1927,7 +1927,7 @@ public final class CloneController {
                 wood += s.getCount();
             }
         }
-        return wood == 0 && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && Senses.nearestBlock(perception, self, Perception.BlockKind.LOG, 32) == null;
+        return wood == 0 && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && !Senses.hasKnownResource(perception, self, Perception.BlockKind.LOG, 32);
     }
 
     private boolean runStorage() {
@@ -5389,7 +5389,7 @@ public final class CloneController {
                 return false;
             }
         }
-        return Senses.nearestBlock(perception, self, Perception.BlockKind.LOG, 32) == null;
+        return !Senses.hasKnownResource(perception, self, Perception.BlockKind.LOG, 32);
     }
 
     /** A pickaxe that takes {@code st} can be made right now from what is in the bag. */
@@ -5464,11 +5464,11 @@ public final class CloneController {
         } else if (itemAid.helpComing(goal)) {
             nextOption = Option.REST; // a friend is bringing one: wait here
             toolUpDebug = "waiting for " + ItemAid.key(goal);
-        } else if (goal == Items.STONE_PICKAXE && hasPickFor(null) && Senses.nearestBlock(perception, self, Perception.BlockKind.STONE, 16) != null) {
+        } else if (goal == Items.STONE_PICKAXE && hasPickFor(null) && Senses.hasKnownResource(perception, self, Perception.BlockKind.STONE, 16)) {
             nextOption = Option.QUARRY;
             toolUpDebug = "stone for " + ItemAid.key(goal);
         } else if (goal == Items.WOODEN_PICKAXE || !hasPickFor(null)) {
-            nextOption = Senses.nearestBlock(perception, self, Perception.BlockKind.LOG, 32) != null ? Option.GATHER_WOOD
+            nextOption = Senses.hasKnownResource(perception, self, Perception.BlockKind.LOG, 32) ? Option.GATHER_WOOD
                     : needWood() && Senses.nearestBlock(perception, self, Perception.BlockKind.WOOD, 24, p -> harvestable(Perception.BlockKind.WOOD, p)) != null
                     ? Option.SALVAGE : Option.EXPLORE;
             toolUpDebug = "wood: " + nextOption;
