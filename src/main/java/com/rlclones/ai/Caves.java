@@ -66,7 +66,8 @@ public final class Caves {
         if (!level.hasChunk(start.getX() >> 4, start.getZ() >> 4)
                 || start.getY() <= level.getMinBuildHeight()
                 || start.getY() >= level.getMaxBuildHeight() - 1
-                || !level.canSeeSky(start) || !pocket(level, start)) return null;
+                || !level.canSeeSky(start) || !pocket(level, start)
+                || level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, start.getX(), start.getZ()) > start.getY()) return null;
         // Ordinary open ground should not pay for a breadth-first search:
         // an entrance must have a directly adjacent covered floor pocket.
         boolean entrance = false;
@@ -96,11 +97,11 @@ public final class Caves {
                     BlockPos n = c.relative(d).above(dy);
                     if (n.distSqr(start) > 36 || n.getY() <= level.getMinBuildHeight()
                             || n.getY() >= level.getMaxBuildHeight() - 1
-                            || !seen.add(n) || !level.hasChunk(n.getX() >> 4, n.getZ() >> 4)) continue;
+                            || seen.contains(n) || !level.hasChunk(n.getX() >> 4, n.getZ() >> 4)) continue;
                     // Step up/down only with head clearance at the high side.
                     if (dy > 0 && !level.getBlockState(c.above(2)).isAir()
                             || dy < 0 && !level.getBlockState(n.above(2)).isAir()) continue;
-                    if (pocket(level, n)) queue.addLast(n);
+                    if (pocket(level, n) && seen.add(n)) queue.addLast(n);
                 }
             }
         }
