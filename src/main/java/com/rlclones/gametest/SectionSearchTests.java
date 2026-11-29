@@ -286,4 +286,27 @@ public final class SectionSearchTests {
         h.succeed();
     }
 
+
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=80)
+    public static void farmCandidateIndexTracksPlantAndSoilChangesInOrder(GameTestHelper h){
+        TerrainSections.clear();
+        var level=h.getLevel();
+        var center=h.absolutePos(new BlockPos(7,2,7));
+        var min=center.offset(-6,-2,-6);var max=center.offset(6,1,6);
+        var p=center.offset(1,0,0);var q=center.offset(-1,0,1);
+        var oldP=level.getBlockState(p);var oldQ=level.getBlockState(q);
+        try{
+            for(var state:List.of(Blocks.AIR.defaultBlockState(),Blocks.WHEAT.defaultBlockState(),
+                    Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE,7),
+                    Blocks.FARMLAND.defaultBlockState(),Blocks.GRASS.defaultBlockState(),
+                    Blocks.DIRT.defaultBlockState(),Blocks.HAY_BLOCK.defaultBlockState(),
+                    Blocks.SWEET_BERRY_BUSH.defaultBlockState(),Blocks.AIR.defaultBlockState())){
+                level.setBlock(p,state,2);
+                level.setBlock(q,Blocks.COARSE_DIRT.defaultBlockState(),2);
+                terrainCompare(h,min,max,TerrainSections.Target.FARM_PLANTS);
+                terrainCompare(h,min,max,TerrainSections.Target.FARM_TILLABLE);
+            }
+        }finally{level.setBlock(p,oldP,2);level.setBlock(q,oldQ,2);}
+        h.succeed();
+    }
 }

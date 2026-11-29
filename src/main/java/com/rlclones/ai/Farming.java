@@ -1,6 +1,7 @@
 package com.rlclones.ai;
 
 import com.rlclones.Config;
+import com.rlclones.ai.util.TerrainSections;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -318,7 +319,9 @@ public final class Farming {
                 lot.poll(); // done (sown) or no longer fit
             }
         }
-        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-RADIUS, -2, -RADIUS), feet.offset(RADIUS, 1, RADIUS))) {
+        // Candidate identities only; job eligibility, score, sight and inventory remain live.
+        var farmTarget=seeds&&hoe?TerrainSections.Target.FARM_TILLABLE:TerrainSections.Target.FARM_PLANTS;
+        for (BlockPos p : TerrainSections.positionsOrLive(level,feet.offset(-RADIUS,-2,-RADIUS),feet.offset(RADIUS,1,RADIUS),farmTarget)) {
             BlockState st = level.getBlockState(p);
             Job j = null;
             if (breaking && harvestable(st)) {
@@ -327,7 +330,7 @@ public final class Farming {
                 j = Job.PLANT;
             } else if (seeds && hoe && tillable(level, p)) {
                 j = Job.TILL;
-            } else if (breaking && seedCount() < 4 && isGrass(st)) {
+            } else if (breaking && isGrass(st) && seedCount() < 4) {
                 j = Job.SEEDS; // cut grass: wheat seeds drop from it
             }
             if (j == null) {

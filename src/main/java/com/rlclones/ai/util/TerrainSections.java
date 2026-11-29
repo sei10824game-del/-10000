@@ -12,13 +12,19 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Geometry only: shared exact target locations, not a clone's discoveries or visibility decisions. */
 public final class TerrainSections {
     public enum Target {
-        ORE, TABLE, FURNACE, LIT_CAMPFIRE;
+        ORE, TABLE, FURNACE, LIT_CAMPFIRE, FARM_PLANTS, FARM_TILLABLE;
         public boolean matches(BlockState s) {
             return switch(this) {
                 case ORE -> s.is(Tags.Blocks.ORES);
                 case TABLE -> s.is(Blocks.CRAFTING_TABLE);
                 case FURNACE -> s.is(Blocks.FURNACE);
                 case LIT_CAMPFIRE -> s.getBlock() instanceof CampfireBlock && s.getValue(CampfireBlock.LIT);
+                // Index broad block identities; maturity, light and suitability are checked live.
+                case FARM_PLANTS -> s.getBlock() instanceof CropBlock || s.getBlock() instanceof FarmBlock
+                        || s.is(Blocks.SWEET_BERRY_BUSH) || s.is(Blocks.MELON) || s.is(Blocks.HAY_BLOCK)
+                        || s.is(Blocks.GRASS) || s.is(Blocks.TALL_GRASS) || s.is(Blocks.FERN) || s.is(Blocks.LARGE_FERN);
+                case FARM_TILLABLE -> FARM_PLANTS.matches(s) || s.is(Blocks.GRASS_BLOCK) || s.is(Blocks.DIRT)
+                        || s.is(Blocks.DIRT_PATH) || s.is(Blocks.COARSE_DIRT) || s.is(Blocks.ROOTED_DIRT);
             };
         }
     }
@@ -99,6 +105,14 @@ public final class TerrainSections {
         }
         found.sort(ORDER);
         return found;
+    }
+    /** Preserve callers that formerly used live reads if any chunk is not already loaded. */
+    public static Iterable<BlockPos> positionsOrLive(Level level,BlockPos min,BlockPos max,Target target) {
+        for(int x=min.getX()>>4;x<=max.getX()>>4;x++)
+            for(int z=min.getZ()>>4;z<=max.getZ()>>4;z++)
+                if(!(level.getChunk(x,z,ChunkStatus.FULL,false) instanceof LevelChunk))
+                    return BlockPos.betweenClosed(min,max);
+        return positions(level,min,max,target);
     }
     private TerrainSections() {}
 }
