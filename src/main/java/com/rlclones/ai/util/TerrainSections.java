@@ -113,17 +113,62 @@ public final class TerrainSections {
         found.sort(ORDER);
         return found;
     }
+    /**
+     * Stage only relative traversal ordinals until density is known.
+     * No BlockPos is constructed for a rejected dense query. Relative coordinates
+     * avoid BlockPos.asLong coordinate truncation; sorting ordinals preserves Z/Y/X.
+     */
+    private static List<BlockPos> packedBoundedPositions(Level level,BlockPos min,BlockPos max,Target target,int limit) {
+        int lowY=Math.max(min.getY(),level.getMinBuildHeight()),highY=Math.min(max.getY(),level.getMaxBuildHeight()-1);
+        if(lowY>highY)return List.of();
+        long wx=max.getX()-(long)min.getX()+1,hy=highY-(long)lowY+1,dz=max.getZ()-(long)min.getZ()+1;
+        final long maxVolume=1L<<20;
+        if(wx<=0||hy<=0||dz<=0||wx>maxVolume||hy>maxVolume||dz>maxVolume||wx*hy*dz>maxVolume)
+            return boundedPositions(level,min,max,target,limit);
+        int width=(int)wx,height=(int)hy;
+        int[] keys=null;
+        int size=0;
+        for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++){
+            var chunk=level.getChunk(sx,sz,ChunkStatus.FULL,false);
+            if(!(chunk instanceof LevelChunk))return null;
+            for(int sy=lowY>>4;sy<=highY>>4;sy++){
+                var section=chunk.getSection(chunk.getSectionIndex(sy<<4));
+                if(section.hasOnlyAir())continue;
+                for(int packed:offsets(section,target)){
+                    int x=(sx<<4)+(packed&15),z=(sz<<4)+((packed>>4)&15),y=(sy<<4)+(packed>>8);
+                    if(x<min.getX()||x>max.getX()||y<lowY||y>highY||z<min.getZ()||z>max.getZ())continue;
+                    if(size>=limit)return null;
+                    if(keys==null)keys=new int[Math.min(8,limit)];
+                    else if(size==keys.length)keys=Arrays.copyOf(keys,Math.min(limit,keys.length*2));
+                    keys[size++]=((z-min.getZ())*height+(y-lowY))*width+(x-min.getX());
+                }
+            }
+        }
+        if(size==0)return List.of();
+        Arrays.sort(keys,0,size);
+        List<BlockPos> found=new ArrayList<>(size);
+        for(int i=0;i<size;i++){
+            int key=keys[i],row=key/width;
+            found.add(new BlockPos(min.getX()+key%width,lowY+row%height,min.getZ()+row/height));
+        }
+        return found;
+    }
     /** Preserve callers that formerly used live reads if any chunk is not already loaded. */
     public static Iterable<BlockPos> positionsOrLive(Level level,BlockPos min,BlockPos max,Target target) {
+        return adaptivePositions(level,min,max,target,true);
+    }
+    /** Experimental benchmark control; never used by production AI callers. */
+    public static Iterable<BlockPos> positionsOrLiveObjectBaseline(Level level,BlockPos min,BlockPos max,Target target) {
+        return adaptivePositions(level,min,max,target,false);
+    }
+    private static Iterable<BlockPos> adaptivePositions(Level level,BlockPos min,BlockPos max,Target target,boolean packed) {
         for(int x=min.getX()>>4;x<=max.getX()>>4;x++)
             for(int z=min.getZ()>>4;z<=max.getZ()>>4;z++)
                 if(!(level.getChunk(x,z,ChunkStatus.FULL,false) instanceof LevelChunk))
                     return BlockPos.betweenClosed(min,max);
         long volume=(max.getX()-(long)min.getX()+1)*(max.getY()-(long)min.getY()+1)*(max.getZ()-(long)min.getZ()+1);
-        // Dense terrain: avoid allocating and sorting a large candidate list.
-        // Both paths preserve the original traversal order of matching blocks.
         int budget=(int)Math.max(1,Math.min(256,volume/3));
-        var sparse=boundedPositions(level,min,max,target,budget);
+        var sparse=packed?packedBoundedPositions(level,min,max,target,budget):boundedPositions(level,min,max,target,budget);
         return sparse==null?BlockPos.betweenClosed(min,max):sparse;
     }
     private TerrainSections() {}
