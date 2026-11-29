@@ -1748,7 +1748,7 @@ public final class CloneController {
 
     private void markDigStart() {
         digStartY = self.getBlockY();
-        digStartShort = Progression.ironShort(self) + Progression.diamondShort(self);
+        digStartShort = Progression.shortages(self).total();
         digStartTunnel = stairs.tunnelDug;
     }
 
@@ -1758,7 +1758,7 @@ public final class CloneController {
             return;
         }
         boolean progress = digStartY - self.getBlockY() >= 4 || stairs.tunnelDug - digStartTunnel >= 8
-                || digStartShort - (Progression.ironShort(self) + Progression.diamondShort(self)) > 0;
+                || digStartShort - (Progression.shortages(self).total()) > 0;
         if (progress) {
             digFails = 0;
         } else if (++digFails >= 3) {

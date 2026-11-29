@@ -139,6 +139,46 @@ public final class Progression {
         return gearNeed(p, Tiers.DIAMOND, ArmorMaterials.DIAMOND);
     }
 
+    /** A live one-pass summary of material shortfalls, never retained between calls.
+     * In-place stack count changes and equipped armor changes therefore need no invalidation hooks.
+     * This is the same material-only calculation as gearNeed, not an equipment score cache. */
+    public record Shortages(int iron,int diamond) {
+        public int total(){return iron+diamond;}
+    }
+    public static Shortages shortages(Player p) {
+        int pick=-1,sword=-1,iron=0,diamond=0;
+        int head=p.getItemBySlot(EquipmentSlot.HEAD).getItem() instanceof ArmorItem a?a.getDefense():0;
+        int chest=p.getItemBySlot(EquipmentSlot.CHEST).getItem() instanceof ArmorItem a?a.getDefense():0;
+        int legs=p.getItemBySlot(EquipmentSlot.LEGS).getItem() instanceof ArmorItem a?a.getDefense():0;
+        int feet=p.getItemBySlot(EquipmentSlot.FEET).getItem() instanceof ArmorItem a?a.getDefense():0;
+        for(ItemStack stack:p.getInventory().items){
+            Item item=stack.getItem();
+            if(item instanceof PickaxeItem tool)pick=Math.max(pick,tool.getTier().getLevel());
+            if(item instanceof SwordItem tool)sword=Math.max(sword,tool.getTier().getLevel());
+            if(item instanceof ArmorItem a){
+                switch(a.getEquipmentSlot()){
+                    case HEAD -> head=Math.max(head,a.getDefense());
+                    case CHEST -> chest=Math.max(chest,a.getDefense());
+                    case LEGS -> legs=Math.max(legs,a.getDefense());
+                    case FEET -> feet=Math.max(feet,a.getDefense());
+                    default -> {}
+                }
+            }
+            if(stack.is(Items.IRON_INGOT)||stack.is(Items.RAW_IRON)||stack.is(Items.IRON_ORE)||stack.is(Items.DEEPSLATE_IRON_ORE))iron+=stack.getCount();
+            if(stack.is(Items.DIAMOND))diamond+=stack.getCount();
+        }
+        return new Shortages(Math.max(0,shortageGear(pick,sword,head,chest,legs,feet,Tiers.IRON,ArmorMaterials.IRON)-iron),
+                Math.max(0,shortageGear(pick,sword,head,chest,legs,feet,Tiers.DIAMOND,ArmorMaterials.DIAMOND)-diamond));
+    }
+    private static int shortageGear(int pick,int sword,int head,int chest,int legs,int feet,Tiers tier,ArmorMaterials material){
+        int needed=(pick<tier.getLevel()?PICK_COST:0)+(sword<tier.getLevel()?SWORD_COST:0);
+        if(head<material.getDefenseForType(ArmorItem.Type.HELMET))needed+=ARMOR_COST[0];
+        if(chest<material.getDefenseForType(ArmorItem.Type.CHESTPLATE))needed+=ARMOR_COST[1];
+        if(legs<material.getDefenseForType(ArmorItem.Type.LEGGINGS))needed+=ARMOR_COST[2];
+        if(feet<material.getDefenseForType(ArmorItem.Type.BOOTS))needed+=ARMOR_COST[3];
+        return needed;
+    }
+
     /** Iron still to be found: what the gear needs, less the ingots and raw iron in the bag. */
     public static int ironShort(Player p) {
         return Math.max(0, ironNeed(p) - count(p, Items.IRON_INGOT, Items.RAW_IRON, Items.IRON_ORE, Items.DEEPSLATE_IRON_ORE));
@@ -177,10 +217,11 @@ public final class Progression {
         if (pick < Tiers.STONE.getLevel()) {
             return Need.STONE;
         }
-        if (ironShort(p) > 0) {
-            return Need.IRON;
-        }
-        return pick >= Tiers.IRON.getLevel() && diamondShort(p) > 0 ? Need.DIAMOND : Need.NONE;
+        // Iron and diamond share the same live equipment scan once both could matter.
+        if(pick<Tiers.IRON.getLevel())return ironShort(p)>0?Need.IRON:Need.NONE;
+        Shortages missing=shortages(p);
+        if(missing.iron()>0)return Need.IRON;
+        return missing.diamond()>0?Need.DIAMOND:Need.NONE;
     }
 
     public static int digTargetY(Need need) {

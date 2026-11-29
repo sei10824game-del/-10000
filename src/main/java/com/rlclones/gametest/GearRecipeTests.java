@@ -217,4 +217,31 @@ public final class GearRecipeTests {
         h.succeed();
     }
 
+
+    @GameTest(template="arena",batch="gear-reload",timeoutTicks=40)
+    public static void liveMaterialSummaryMatchesIndependentScansAfterInPlaceChanges(GameTestHelper h){
+        var c=clone(h);
+        var inv=c.getInventory();
+        var random=new Random(10824);
+        Item[] choices={Items.AIR,Items.STONE_PICKAXE,Items.IRON_PICKAXE,Items.DIAMOND_PICKAXE,
+                Items.IRON_SWORD,Items.DIAMOND_SWORD,Items.IRON_HELMET,Items.DIAMOND_HELMET,
+                Items.IRON_CHESTPLATE,Items.DIAMOND_CHESTPLATE,Items.IRON_LEGGINGS,Items.DIAMOND_LEGGINGS,
+                Items.IRON_BOOTS,Items.DIAMOND_BOOTS,Items.IRON_INGOT,Items.RAW_IRON,Items.IRON_ORE,
+                Items.DEEPSLATE_IRON_ORE,Items.DIAMOND,Items.COPPER_INGOT};
+        for(int n=0;n<500;n++){
+            int slot=random.nextInt(inv.items.size());
+            Item item=choices[random.nextInt(choices.length)];
+            inv.items.set(slot,new ItemStack(item,1));
+            if(n%3==0)inv.items.get(slot).setCount(random.nextInt(9));
+            if(n%7==0)c.setItemSlot(EquipmentSlot.CHEST,new ItemStack(n%2==0?Items.IRON_CHESTPLATE:Items.DIAMOND_CHESTPLATE));
+            var missing=Progression.shortages(c);
+            h.assertTrue(missing.iron()==Progression.ironShort(c)&&missing.diamond()==Progression.diamondShort(c),"live material summary agrees after direct mutation "+n);
+            int pick=Progression.pickLevel(c);
+            var expected=pick<0?Progression.Need.WOOD:pick<Tiers.STONE.getLevel()?Progression.Need.STONE:
+                    Progression.ironShort(c)>0?Progression.Need.IRON:
+                    pick>=Tiers.IRON.getLevel()&&Progression.diamondShort(c)>0?Progression.Need.DIAMOND:Progression.Need.NONE;
+            h.assertTrue(Progression.need(c)==expected,"progression need agrees "+n);
+        }
+        h.succeed();
+    }
 }
