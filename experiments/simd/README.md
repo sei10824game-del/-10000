@@ -1,0 +1,3 @@
+# SIMD lab (not shipped in the Forge mod)
+This opt-in standalone experiment computes squared Euclidean distance range masks using the JDK incubator Vector API. The original operation ordering is retained, with no fused multiply-add or approximate thresholds. Java 17 and 21 are tested separately. Normal Forge builds need no extra JVM flags or dependencies.
+The microbenchmark uses prefilled arrays and excludes gathering Minecraft entity positions, JVM/driver startup, and applying results. It is not an MSPT benchmark. Do not infer whole-mod speedups from the reported ratios. Real integration requires measuring array packing, preserving candidate encounter order, and verifying the Minecraft runtime/launcher. GPU execution is not implemented.
