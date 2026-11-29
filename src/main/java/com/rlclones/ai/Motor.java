@@ -991,11 +991,18 @@ public final class Motor {
         BlockPos p=accessBlock;
         if(p==null||self.level().getBlockState(p).isAir()) {
             var hit=self.level().clip(new ClipContext(self.getEyePosition(),destination,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,self));
-            if(hit.getType()!=HitResult.Type.BLOCK||hit.getBlockPos().equals(protectedTarget)) {
-                if(!self.horizontalCollision && stuckCount==0)return false;
+            if(hit.getType()!=HitResult.Type.BLOCK||hit.getBlockPos().equals(protectedTarget)||!canClearWorkBlock(hit.getBlockPos())) {
                 Vec3 feet=self.position().add(0,.3,0);
                 hit=self.level().clip(new ClipContext(feet,new Vec3(destination.x,feet.y,destination.z),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,self));
                 if(hit.getType()!=HitResult.Type.BLOCK||hit.getBlockPos().equals(protectedTarget))return false;
+                if(!self.horizontalCollision && stuckCount==0) {
+                    // A low step is normally jumpable. Under a two-block roof it is not.
+                    // Detect that specific case before collision/jump recovery consumes the work budget.
+                    BlockPos step=hit.getBlockPos();
+                    BlockPos roof=step.above(2);
+                    if(step.getY()!=self.getBlockY()||Math.abs(destination.y-self.getY())>1.0
+                            ||self.level().getBlockState(roof).getCollisionShape(self.level(),roof).isEmpty())return false;
+                }
             }
             p=hit.getBlockPos().immutable();
         }
