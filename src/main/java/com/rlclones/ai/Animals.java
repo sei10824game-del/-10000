@@ -784,6 +784,7 @@ public final class Animals {
     @Nullable
     private Livestock livestock;
     private int frontWait;
+    private boolean leadEntering;
     private int frontStall;
     private double bestFront = Double.MAX_VALUE;
     private long hideUntil;
@@ -929,6 +930,8 @@ public final class Animals {
                 stage = 5;
                 bestFront = Double.MAX_VALUE;
                 frontStall = 0;
+                frontWait = 0;
+                leadEntering = false;
             }
             case 5 -> {
                 // lead them into the pen (walk in slowly, crop held high)
@@ -943,7 +946,8 @@ public final class Animals {
                     BlockPos gate = gate();
                     Vec3 front = Vec3.atBottomCenterOf(gate.north(2));
                     boolean inGateway = Math.abs(self.getX() - (gate.getX() + 0.5)) < 0.8 && self.getZ() >= gate.getZ() - 2.5 && self.getZ() <= gate.getZ() + 1.5;
-                    if (!inGateway && Motor.horizontalDistance(self.position(), front) > 1.2) {
+                    if ((!leadEntering || !inGateway) && Motor.horizontalDistance(self.position(), front) > 0.8) {
+                        leadEntering = false;
                         Vec3 way = Consumables.horizontal(front.subtract(self.position()));
                         boolean blocked = false;
                         for (Animal a : ls.animals()) {
@@ -970,23 +974,32 @@ public final class Animals {
                         livestockDebug += " to the gate";
                         return ticks > 2400 ? Status.FAILED : Status.WORKING;
                     }
-                    Animal straggler = null;
-                    for (Animal a : ls.animals()) {
-                        if (a.isAlive() && a.distanceTo(self) > 4.5) {
-                            straggler = a;
+                    if (!leadEntering) {
+                        // A cow near the clone but on the wrong side of the fence is not ready to enter.
+                        // Wait on the exterior approach, with the crop visible, before committing to the gate.
+                        hideUntil = 0;
+                        Equipment.select(self, slotOf(s -> s.is(ls.crop())));
+                        Animal straggler = null;
+                        for (Animal a : ls.animals()) {
+                            if (a.isAlive() && !leadPen.contains(a.position())
+                                    && !livestockAtGateApproach(gate, a.position())) {
+                                straggler = a;
+                            }
                         }
-                    }
-                    if (straggler != null) { // also at the front and in the gateway (the front is inside the inGateway box)
-                        motor.stop();
-                        motor.lookAt(straggler);
-                        if (++frontWait > 160) {
-                            stage = 4; // it does not come: fetch it
-                            frontWait = 0;
+                        if (straggler != null) {
+                            motor.stop();
+                            motor.lookAt(straggler);
+                            if (++frontWait > 160) {
+                                stage = 4;
+                                frontWait = 0;
+                            }
+                            livestockDebug += " waiting outside gate";
+                            return ticks > 2400 ? Status.FAILED : Status.WORKING;
                         }
-                        livestockDebug += " calling";
-                        return Status.WORKING;
+                        leadEntering = true;
+                        frontWait = 0;
                     }
-                    motor.moveToward(Vec3.atBottomCenterOf(gate.south(2))); // in through the gate
+                    motor.moveToward(Vec3.atBottomCenterOf(gate.south(2))); // finish the crossing without reversing
                     livestockDebug += " in";
                     return ticks > 2400 ? Status.FAILED : Status.WORKING;
                 }
@@ -1066,6 +1079,13 @@ public final class Animals {
             }
         }
         return Status.WORKING;
+    }
+
+    /** The north-facing gate's outside approach, not a nearby point across a side fence. */
+    public static boolean livestockAtGateApproach(BlockPos gate, Vec3 pos) {
+        return Math.abs(pos.x - (gate.getX() + 0.5)) <= 2.0
+                && pos.z <= gate.getZ() + 0.5 && pos.z >= gate.getZ() - 5.0
+                && Math.abs(pos.y - gate.getY()) < 2.0;
     }
 
     private BlockPos gate() {
