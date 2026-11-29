@@ -1,0 +1,2 @@
+# Performance control experiment
+No production Java changes. Both labels are the same original commit. This estimates observed run-to-run noise and ranks existing Prof section costs. It does not guarantee a confidence interval, and timings of nested sections cannot be summed. The 2% screening threshold is not relaxed automatically. In the previous selection, all five groups were held, so no optimization is adopted on this branch.

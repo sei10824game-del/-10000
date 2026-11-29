@@ -1,0 +1,35 @@
+name: World Core baseline noise and hotspots
+on:
+  push:
+    branches: [optimization/world-core-profile-control-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        clones: [100,300]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run identical revision controls
+        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate 1f351f21eab2fd30defc9c3319b88f2105008bd0 --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/control"
+      - name: Report measured noise and section hot spots
+        run: python3 scripts/summarize-profile-controls.py "$RUNNER_TEMP/control/comparison.csv" | tee "$RUNNER_TEMP/control/profile-control.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-controls-${{ matrix.clones }}
+          path: ${{ runner.temp }}/control/
+          if-no-files-found: warn
