@@ -10,7 +10,7 @@ reviews:
   auto_review:
     enabled: true
     auto_incremental_review: true
-    drafts: false
+    drafts: true
     base_branches:
       - '^optimization/.*$'
   path_instructions:
