@@ -15,7 +15,7 @@ class BoundedGapTest {
             if(i%13==0)x=Math.nextUp(x);
             double y=i%3==0?0:r.nextDouble()*64-32,z=i%3==0?0:r.nextDouble()*64-32;
             var b=new AABB(x,y,z,x+.6,y+1.8,z+.6);
-            double old=Senses.gap(a,b),fresh=Senses.boundedGap(a,b,limit);
+            double old=com.rlclones.ai.util.GapKernel.gap(a,b),fresh=com.rlclones.ai.util.GapKernel.boundedGap(a,b,limit);
             assertEquals(old<limit,fresh<limit);
             assertEquals(old<=limit,fresh<=limit);
             if(old<=limit)assertEquals(Double.doubleToRawLongBits(old),Double.doubleToRawLongBits(fresh));
