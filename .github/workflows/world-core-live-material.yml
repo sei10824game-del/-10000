@@ -1,0 +1,38 @@
+name: World Core live material summary
+on:
+  push:
+    branches: [optimization/world-core-live-material-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: world-core-live-material-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        clones: [100, 300]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare live material scan
+        run: python3 scripts/compare-population.py --baseline c970527c9979442ccfc63cb3f4e6f7a3bedc6572 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/live-material"
+      - name: Screen performance
+        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/live-material/comparison.csv" | tee "$RUNNER_TEMP/live-material/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-material-${{ matrix.clones }}
+          path: ${{ runner.temp }}/live-material/
+          if-no-files-found: warn
