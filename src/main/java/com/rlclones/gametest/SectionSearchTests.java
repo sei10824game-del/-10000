@@ -309,7 +309,24 @@ public final class SectionSearchTests {
             h.assertTrue(vision.clearLine(from,to)==(hit.getType()==net.minecraft.world.phys.HitResult.Type.MISS),"glass uses vanilla shape");
             level.setBlock(middle,Blocks.AIR.defaultBlockState(),2);
             h.assertTrue(com.rlclones.ai.util.AirRay.definitelyClear(level,from,to),"removal restores fast path");
-            h.assertTrue(!com.rlclones.ai.util.AirRay.definitelyClear(level,from,from.add(16,0,0)),"cross-section ray falls back");
+            var upper=from.add(0,16,0);
+            var upperBlock=origin.offset(2,17,2);
+            var upperOld=level.getBlockState(upperBlock);
+            try{
+                h.assertTrue(com.rlclones.ai.util.AirRay.definitelyClear(level,from,upper),"two loaded empty vertical sections qualify");
+                h.assertTrue(com.rlclones.ai.util.AirRay.definitelyClear(level,upper,from),"empty proof is direction independent");
+                for(var state:new net.minecraft.world.level.block.state.BlockState[]{Blocks.STONE.defaultBlockState(),Blocks.GLASS.defaultBlockState(),Blocks.AIR.defaultBlockState()}){
+                    level.setBlock(upperBlock,state,2);
+                    for(int reverse=0;reverse<2;reverse++){
+                        var a=reverse==0?from:upper;
+                        var b=reverse==0?upper:from;
+                        var reference=level.clip(new net.minecraft.world.level.ClipContext(a,b,net.minecraft.world.level.ClipContext.Block.VISUAL,net.minecraft.world.level.ClipContext.Fluid.NONE,clone));
+                        h.assertTrue(vision.clearLine(a,b)==(reference.getType()==net.minecraft.world.phys.HitResult.Type.MISS),"multi-section visual result matches vanilla after live edit");
+                    }
+                    h.assertTrue(com.rlclones.ai.util.AirRay.definitelyClear(level,from,upper)==state.isAir(),"non-air section must fall back");
+                }
+            }finally{level.setBlock(upperBlock,upperOld,2);}
+            h.assertTrue(!com.rlclones.ai.util.AirRay.definitelyClear(level,from,from.add(80,0,0)),"over-budget cuboid falls back");
             h.assertTrue(!com.rlclones.ai.util.AirRay.definitelyClear(level,from,new net.minecraft.world.phys.Vec3(Double.NaN,0,0)),"nonfinite ray falls back");
         }finally{level.setBlock(middle,old,2);}
         h.succeed();
