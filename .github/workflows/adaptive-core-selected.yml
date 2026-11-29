@@ -104,8 +104,8 @@ jobs:
             baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
             candidate: HEAD
             clones: 300
-          - label: resource-existence-100
-            baseline: d835b90cf944ac492d7026419ba29b05fd2c0b08
+          - label: direct-prior-100
+            baseline: b55a94d75166b916240975bce588e04f3c5a4fe3
             candidate: HEAD
             clones: 100
     steps:
