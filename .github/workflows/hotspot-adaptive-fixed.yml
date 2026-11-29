@@ -1,7 +1,7 @@
-name: Packed adaptive farm four-way comparison
+name: Clipped bitset farm five-way comparison
 on:
   push:
-    branches: [optimization/hotspot-adaptive-packed-20261129]
+    branches: [optimization/hotspot-adaptive-bitset-20261129]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +18,8 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - name: Run exact cursor unit tests
+        run: bash ./gradlew --no-daemon test --tests com.rlclones.ai.util.SectionBitsTest
       - name: Run section regression and fixed input comparison
         run: bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_sections runGameTestServer
       - name: Report all comparisons
@@ -25,13 +27,13 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          grep -a 'FARM-PACKED density=' run/logs/latest.log | tee "$GITHUB_STEP_SUMMARY" farm-packed-results.txt
-          test "$(wc -l < farm-packed-results.txt)" -eq 12
+          grep -a 'FARM-BITSET density=' run/logs/latest.log | tee "$GITHUB_STEP_SUMMARY" farm-bitset-results.txt
+          test "$(wc -l < farm-bitset-results.txt)" -eq 12
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: packed-farm-fixed-results
+          name: bitset-farm-fixed-results
           path: |
-            farm-packed-results.txt
+            farm-bitset-results.txt
             run/logs/
           if-no-files-found: warn
