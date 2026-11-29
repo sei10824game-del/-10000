@@ -1,0 +1,21 @@
+OpenJDK 21.0.12.1; compiled with javac --release 17; java -Xmx512m AdaptiveDispatchAudit.
+CPU quota 4; available logical processors 5. Synthetic detached input, not Forge.
+Source blob f7bca20723928d5e4660a10ba8c0b908f5e2b109.
+Mode 0 serial; 1 fixed threshold; 2 adaptive EWMA.
+PARITY checks=193600 serial=797 parallel=163
+pair=0 mode=0 ms=606.403 serial=480 parallel=0
+pair=0 mode=1 ms=297.102 serial=280 parallel=200
+pair=0 mode=2 ms=341.601 serial=293 parallel=187
+pair=1 mode=1 ms=333.726 serial=280 parallel=200
+pair=1 mode=2 ms=333.722 serial=293 parallel=187
+pair=1 mode=0 ms=678.426 serial=480 parallel=0
+pair=2 mode=2 ms=411.025 serial=293 parallel=187
+pair=2 mode=0 ms=687.037 serial=480 parallel=0
+pair=2 mode=1 ms=469.269 serial=280 parallel=200
+pair=3 mode=0 ms=859.684 serial=480 parallel=0
+pair=3 mode=1 ms=444.316 serial=280 parallel=200
+pair=3 mode=2 ms=383.505 serial=293 parallel=187
+pair=4 mode=1 ms=328.415 serial=280 parallel=200
+pair=4 mode=2 ms=421.130 serial=313 parallel=167
+pair=4 mode=0 ms=844.528 serial=480 parallel=0
+MEDIANS serial=687.037 fixed=333.726 adaptive=383.505 fixedRatio=2.059 adaptiveRatio=1.791
