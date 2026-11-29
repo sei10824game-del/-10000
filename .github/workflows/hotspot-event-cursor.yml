@@ -1,4 +1,4 @@
-name: Hotspot recent event cursor experiment
+name: 400 clone capacity and exact observation event screening
 on:
   push:
     branches: [optimization/hotspot-event-cursor-20261129]
@@ -6,13 +6,38 @@ on:
 permissions:
   contents: read
 jobs:
-  compare:
+  announce:
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=rlclones/400-clone-validation -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test actual event storage
+        run: bash ./gradlew --no-daemon build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: observation-event-regression
+          path: build/test-results/
+          if-no-files-found: warn
+  event-400:
+    needs: regression
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        clones: [100,300]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,13 +48,59 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compare original revision
-        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/event-cursor"
-      - name: Screen
-        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/event-cursor/comparison.csv" | tee "$RUNNER_TEMP/event-cursor/screen.json" "$GITHUB_STEP_SUMMARY"
+      - name: Isolate event absence optimization at 400 clones
+        run: python3 scripts/compare-population.py --baseline f8e7748c6108caa4bdc857810f4eaf63034ac0bd --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/event400"
+      - name: Screen paired measurements
+        run: |
+          set -o pipefail
+          python3 scripts/screen-world-core.py "$RUNNER_TEMP/event400/comparison.csv" | tee "$RUNNER_TEMP/event400/screen.json" "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/event400/comparison.csv" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: event-cursor-${{ matrix.clones }}
-          path: ${{ runner.temp }}/event-cursor/
+          name: observation-event-400
+          path: ${{ runner.temp }}/event400/
           if-no-files-found: warn
+  capacity-400:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 97a23860b05dd07e0a6ca93cb308410312ad0826
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Measure pinned combined revision at 400 clones against original
+        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/capacity400"
+      - name: Screen paired measurements
+        run: |
+          set -o pipefail
+          python3 scripts/screen-world-core.py "$RUNNER_TEMP/capacity400/comparison.csv" | tee "$RUNNER_TEMP/capacity400/screen.json" "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/capacity400/comparison.csv" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: combined-capacity-400
+          path: ${{ runner.temp }}/capacity400/
+          if-no-files-found: warn
+  report:
+    if: always()
+    needs: [announce, regression, event-400, capacity-400]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSION: ${{ needs.regression.result }}
+          EVENT: ${{ needs.event-400.result }}
+          CAPACITY: ${{ needs.capacity-400.result }}
+        run: |
+          state=failure
+          if [ "$REGRESSION" = success ] && [ "$EVENT" = success ] && [ "$CAPACITY" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=rlclones/400-clone-validation -f description="Review actual capacity and paired screens; not release approval" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
