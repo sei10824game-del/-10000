@@ -58,3 +58,9 @@ No implementation merge or test run is represented by this documentation commit.
 - Fetch combined commit status for **4b954e472a18ef8464426133a1d231f530df2e15** (not the later skip-ci documentation commit). Extract the actual run ID from target_url, then use run jobs/artifacts and job logs endpoints. The first lookup returned an empty statuses list; execution not confirmed.
 - A successful reporting status means workflow execution completed, not that the performance screening or release gates approved adoption. Review screen.json and regression artifacts separately.
 - No gameplay edits, no new branches, no production merge. If the status remains unavailable, a real Actions run URL from the repository UI is required to recover its logs using the existing connector.
+
+## CI discovery confirmed
+- Commit status for 4b954e4 now exposes Actions run 46249264440: https://github.com/sei10824game-del/-10000/actions/runs/46249264440 .
+- The announce job (141303567087) completed successfully. Regression job 141303567309 and population jobs 141303567320 (10), 141303567337 (100), 141303567264 (300) were running; held group 141303567260 was queued. No artifacts were available at this snapshot.
+- Next continuation: query run 46249264440 jobs and artifacts directly; obtain completed job logs, compare regression failures and screening JSON before adopting changes. No need to create another branch or restart CI just because of a new chat.
+- No gameplay changes or release approval in this update.
