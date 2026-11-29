@@ -9,6 +9,35 @@ concurrency:
   group: adaptive-selected-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and unit tests
+        run: bash ./gradlew --no-daemon build
+      - name: Compare current Brain with original fixed-input baseline
+        run: python3 scripts/compare-exact-brain.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --output "$RUNNER_TEMP/exact-brain"
+      - name: In-game regression
+        if: always()
+        run: bash ./gradlew --no-daemon runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-regression
+          path: |
+            build/test-results/
+            run/logs/
+            ${{ runner.temp }}/exact-brain/
+          if-no-files-found: warn
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -19,15 +48,15 @@ jobs:
         include:
           - label: selected-10
             baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
-            candidate: 0963c85bc53e5e98de93472dc68c569550e0c6c9
+            candidate: HEAD
             clones: 10
           - label: selected-100
             baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
-            candidate: 0963c85bc53e5e98de93472dc68c569550e0c6c9
+            candidate: HEAD
             clones: 100
           - label: selected-300
             baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
-            candidate: 0963c85bc53e5e98de93472dc68c569550e0c6c9
+            candidate: HEAD
             clones: 300
           - label: held-group-100
             baseline: 0963c85bc53e5e98de93472dc68c569550e0c6c9
