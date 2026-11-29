@@ -157,9 +157,10 @@ public final class Perception {
         candidates.clear();
         if (full) farSeen.clear();
         for (Entity e : level.getEntities(self, self.getBoundingBox().inflate(reach), wanted)) {
-            double centerDistance = EntityGeometry.sample(e).center().distanceToSqr(eye);
+            var geometry = EntityGeometry.sample(e);
+            double centerDistance = geometry.center().distanceToSqr(eye);
             if (centerDistance <= reach * reach) {
-                offerInView(e, eye);
+                offerInView(e, eye, geometry);
                 if (full && centerDistance > NEAR * NEAR) {
                     farSeen.add(e);
                 }
@@ -167,9 +168,10 @@ public final class Perception {
         }
         if (!full) {
             for (Entity e : farSeen) {
-                double distance2 = EntityGeometry.sample(e).center().distanceToSqr(eye);
+                var geometry = EntityGeometry.sample(e);
+                double distance2 = geometry.center().distanceToSqr(eye);
                 if (e.isAlive() && e.level() == level && distance2 > NEAR * NEAR && distance2 <= range2) {
-                    offerInView(e, eye);
+                    offerInView(e, eye, geometry);
                 }
             }
         }
@@ -228,8 +230,7 @@ public final class Perception {
 
     /** Reject off-screen candidates before the bounded LOS budget; keep farSeen unfiltered
      * so turning the head still finds distant entities between full queries. */
-    private void offerInView(Entity e, Vec3 eye) {
-        var geometry = EntityGeometry.sample(e);
+    private void offerInView(Entity e, Vec3 eye, EntityGeometry.Sample geometry) {
         Vec3 center = geometry.center();
         double radius = geometry.radius();
         if (inFov(eye, center, radius, eye.distanceTo(center))) {
@@ -335,18 +336,24 @@ public final class Perception {
     }
 
     public boolean inFov(Vec3 eye, Vec3 point, double radius, double dist) {
-        double dx = point.x - eye.x;
-        double dy = point.y - eye.y;
-        double dz = point.z - eye.z;
-        double horiz = Math.sqrt(dx * dx + dz * dz);
-        float yawTo = (float) Math.toDegrees(Mth.atan2(dz, dx)) - 90.0F;
-        float pitchTo = (float) -Math.toDegrees(Mth.atan2(dy, horiz));
-        double slack = Math.toDegrees(Math.atan2(radius, Math.max(0.2, dist)));
-        float yawDiff = Mth.degreesDifferenceAbs(self.getYHeadRot(), yawTo);
-        float pitchDiff = Math.abs(pitchTo - self.getXRot());
         double hf = Config.get(Config.FOV_HORIZONTAL, 102.0) * 0.5;
         double vf = Config.get(Config.FOV_VERTICAL, 70.0) * 0.5;
-        return yawDiff <= hf + slack && pitchDiff <= vf + slack;
+        return inFovAngles(point.x - eye.x, point.y - eye.y, point.z - eye.z,
+                radius, dist, self.getYHeadRot(), self.getXRot(), hf, vf);
+    }
+
+    // The original conjunction is unchanged, including NaN and exact boundary
+    // behavior. A failed horizontal check needs no vertical atan2 or sqrt.
+    static boolean inFovAngles(double dx, double dy, double dz, double radius, double dist,
+                               float yaw, float pitch, double hf, double vf) {
+        float yawTo = (float) Math.toDegrees(Mth.atan2(dz, dx)) - 90.0F;
+        double slack = Math.toDegrees(Math.atan2(radius, Math.max(0.2, dist)));
+        float yawDiff = Mth.degreesDifferenceAbs(yaw, yawTo);
+        if (!(yawDiff <= hf + slack)) return false;
+        double horiz = Math.sqrt(dx * dx + dz * dz);
+        float pitchTo = (float) -Math.toDegrees(Mth.atan2(dy, horiz));
+        float pitchDiff = Math.abs(pitchTo - pitch);
+        return pitchDiff <= vf + slack;
     }
 
     public boolean clearLine(Vec3 from, Vec3 to) {
