@@ -47,7 +47,7 @@ def main():
     first=next((int(x[0]) for x,y in zip(a,b) if x!=y),None)
     report={"refs":refs,"checkpoint_count":len(a),"first_difference_step":first,
             "decision":"fixed_brain_replay_match" if first is None else "fixed_brain_replay_difference",
-            "scope":"seeded Brain choices, learning, demonstration, replay and canonical saved NBT; not world state, engine RNG, perception, or live gameplay"}
+            "scope":"seeded Brain choices, direct Q update, demonstration, replay and canonical saved NBT; standalone test supplies replay requests and bypasses server scheduling; not world state, engine RNG, perception, or live gameplay"}
     (out/"report.json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
     return int(first is not None)

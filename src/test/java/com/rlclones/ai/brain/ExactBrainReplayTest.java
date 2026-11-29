@@ -37,6 +37,17 @@ class ExactBrainReplayTest {
         var field=Brain.class.getDeclaredField("random");
         field.setAccessible(true);
         ((Random)field.get(brain)).setSeed(10824L);
+        // Standalone JUnit does not initialize the Minecraft server/CloneManager.
+        // Exercise the actual Q update and actual replay engine directly, rather
+        // than invoking the server scheduling bridge in Brain.learn().
+        var apply=Brain.class.getDeclaredMethod("apply",String.class,int.class,int.class,float.class,int.class,
+                boolean.class,float.class,int.class,float.class,boolean.class);
+        apply.setAccessible(true);
+        var replayField=Brain.class.getDeclaredField("replay");
+        replayField.setAccessible(true);
+        var replay=(ReplayBuffer)replayField.get(brain);
+        var pending=Brain.class.getDeclaredField("pendingReplay");
+        pending.setAccessible(true);
         var inputs=new Random(629041L);
         var digest=MessageDigest.getInstance("SHA-256");
         var checkpoints=new ArrayList<String>();
@@ -50,7 +61,12 @@ class ExactBrainReplayTest {
             assertTrue(a>=0&&a<actions&&(mask&(1<<a))!=0);
             if(i%3==0)brain.recordDemo(table,state,a);
             float reward=(inputs.nextInt(201)-100)/10f;
-            brain.learn(table,state,a,reward,next,inputs.nextInt(9)==0,0.9f,mask,inputs.nextBoolean()?1f:0.8f,i%2==0);
+            boolean terminal=inputs.nextInt(9)==0;
+            float weight=inputs.nextBoolean()?1f:0.8f;
+            apply.invoke(brain,table,state,a,reward,next,terminal,0.9f,mask,weight,true);
+            replay.add(table,state,a,reward,next,terminal,0.9f,mask,weight);
+            pending.setLong(brain,pending.getLong(brain)+4);
+            if(i%2==0)brain.imitationUpdates++;else brain.ownUpdates++;
             brain.replaySome(i%5);
             if(i%10==0)put(digest,Integer.toString(brain.greedy(table,next,mask)));
             if((i+1)%250==0){
