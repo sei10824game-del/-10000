@@ -54,4 +54,28 @@ public final class RecoveryTests {
             h.assertTrue(c.getCloneBrain().recovery.trials()==0,"new goal cannot give credit to an earlier trial");h.succeed();
         });
     }
+
+    @GameTest(template="arena",batch="recovery",timeoutTicks=40)
+    public static void observationProjectionRetainsOrderAndLiveHostility(GameTestHelper h){
+        var c=GearRecipeTests.clone(h);
+        var p=c.controller().perception();
+        long now=h.getLevel().getGameTime();
+        var zombie=h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE,new Vec3(5.5,2,7.5));
+        var cow=h.spawn(net.minecraft.world.entity.EntityType.COW,new Vec3(6.5,2,7.5));
+        var skeleton=h.spawn(net.minecraft.world.entity.EntityType.SKELETON,new Vec3(8.5,2,7.5));
+        var item=new net.minecraft.world.entity.item.ItemEntity(h.getLevel(),c.getX(),c.getY(),c.getZ(),
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STICK));
+        var a=p.hear(zombie,zombie.position(),now);
+        var b=p.hear(cow,cow.position(),now);
+        var d=p.hear(item,item.position(),now);
+        var e=p.hear(skeleton,skeleton.position(),now);
+        var all=java.util.List.of(d,a,b,d,e,a);
+        var filtered=new java.util.ArrayList<com.rlclones.ai.Perception.Seen>();
+        com.rlclones.ai.Senses.collectPotentialHostiles(all,filtered);
+        h.assertTrue(filtered.equals(java.util.List.of(a,b,e,a)),"type projection retains original order and duplicates");
+        h.assertTrue(com.rlclones.ai.Senses.crowd(all,c)==com.rlclones.ai.Senses.crowd(filtered,c),"live crowd matches");
+        zombie.discard();
+        h.assertTrue(com.rlclones.ai.Senses.crowd(all,c)==com.rlclones.ai.Senses.crowd(filtered,c),"removal checked live");
+        h.succeed();
+    }
 }

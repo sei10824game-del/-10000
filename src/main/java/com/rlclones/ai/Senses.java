@@ -157,8 +157,19 @@ public final class Senses {
 
     /** Number of hostiles the observer can see within 6 blocks of the agent. */
     public static int crowd(Perception observer, Player agent) {
+        return crowd(observer.visible(),agent);
+    }
+
+    /** Type-only projection, stable order. Never cache alive, team, hostile or knowledge state. */
+    public static void collectPotentialHostiles(Iterable<Perception.Seen> source,List<Perception.Seen> out){
+        out.clear();
+        for(Perception.Seen seen:source)
+            if(seen.entity instanceof Player || seen.entity instanceof Mob)out.add(seen);
+    }
+
+    public static int crowd(Iterable<Perception.Seen> candidates, Player agent) {
         int n = 0;
-        for (Perception.Seen s : observer.visible()) {
+        for (Perception.Seen s : candidates) {
             if (s.entity != agent && isHostileTo(s.entity, agent) && gap(agent, s.entity) <= 6.0) {
                 n++;
             }

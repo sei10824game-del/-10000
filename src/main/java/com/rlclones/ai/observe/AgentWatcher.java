@@ -47,6 +47,16 @@ public final class AgentWatcher {
     private final Map<UUID, Trace> traces = new HashMap<>();
     private final Set<UUID> seen = new HashSet<>();
     public long observedTransitions;
+    private final java.util.ArrayList<Perception.Seen> combatCandidates=new java.util.ArrayList<>();
+    private boolean combatCandidatesReady;
+
+    private List<Perception.Seen> combatCandidates(){
+        if(!combatCandidatesReady){
+            Senses.collectPotentialHostiles(perception.visible(),combatCandidates);
+            combatCandidatesReady=true;
+        }
+        return combatCandidates;
+    }
 
     public AgentWatcher(ServerPlayer self, Perception perception, Supplier<Brain> brain, ToLongFunction<Entity> sinceEnemyAttack) {
         this.self = self;
@@ -63,6 +73,8 @@ public final class AgentWatcher {
     private static final int MAX_WATCHED = 8;
 
     public void update(long now) {
+        combatCandidates.clear();
+        combatCandidatesReady=false;
         int watched = 0;
         seen.clear();
         float weight = (float) Config.get(Config.IMITATION_WEIGHT, 0.8);
@@ -97,6 +109,8 @@ public final class AgentWatcher {
             t.pos = agent.position();
         }
         traces.keySet().retainAll(seen);
+        combatCandidates.clear();
+        combatCandidatesReady=false;
     }
 
     private void observeWork(ServerPlayer agent,long from,long now) {
@@ -125,7 +139,7 @@ public final class AgentWatcher {
         }
         Entity best = null;
         double bestGap = 10.0;
-        for (Perception.Seen s : perception.visible()) {
+        for (Perception.Seen s : combatCandidates()) {
             if (s.entity == agent || !Senses.isHostileTo(s.entity, agent)) {
                 continue;
             }
@@ -152,7 +166,7 @@ public final class AgentWatcher {
         }
         t.enemyId = enemy.getId();
         t.enemyType = Perception.typeId(enemy);
-        t.combatState = Senses.combatState(agent, enemy, brain.get().knowledge(t.enemyType), sinceEnemyAttack.applyAsLong(enemy), Senses.crowd(perception, agent));
+        t.combatState = Senses.combatState(agent, enemy, brain.get().knowledge(t.enemyType), sinceEnemyAttack.applyAsLong(enemy), Senses.crowd(combatCandidates(), agent));
     }
 
     private void learnCombat(Trace t, Player agent, long now, float weight) {
@@ -172,7 +186,7 @@ public final class AgentWatcher {
         if (agentDied || enemyGone) {
             b.learn(t.enemyType, t.combatState, action, reward, 0, true, 0f, 0, weight, true);
         } else if (perception.isVisible(enemy)) {
-            int s2 = Senses.combatState(agent, enemy, b.knowledge(t.enemyType), sinceEnemyAttack.applyAsLong(enemy), Senses.crowd(perception, agent));
+            int s2 = Senses.combatState(agent, enemy, b.knowledge(t.enemyType), sinceEnemyAttack.applyAsLong(enemy), Senses.crowd(combatCandidates(), agent));
             b.learn(t.enemyType, t.combatState, action, reward, s2, false, (float) Config.get(Config.DISCOUNT, 0.9), Senses.combatMask(agent), weight, true);
         } else {
             return;
