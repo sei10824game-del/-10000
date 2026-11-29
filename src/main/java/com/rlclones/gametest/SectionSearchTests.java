@@ -334,14 +334,15 @@ public final class SectionSearchTests {
         h.succeed();
     }
 
-    // Compare all four traversal strategies on exactly the same world state.
+    // Compare all five traversal strategies on exactly the same world state.
     private static volatile long adaptiveBenchSink;
     private static Iterable<BlockPos> adaptiveCandidates(ServerLevel level,BlockPos min,BlockPos max,TerrainSections.Target target,int mode){
         return switch(mode){
             case 0 -> BlockPos.betweenClosed(min,max);
             case 1 -> TerrainSections.positions(level,min,max,target);
             case 2 -> TerrainSections.positionsOrLiveObjectBaseline(level,min,max,target);
-            case 3 -> TerrainSections.positionsOrLive(level,min,max,target);
+            case 3 -> TerrainSections.positionsOrLivePackedBaseline(level,min,max,target);
+            case 4 -> TerrainSections.positionsOrLive(level,min,max,target);
             default -> throw new IllegalArgumentException("unknown traversal");
         };
     }
@@ -352,7 +353,7 @@ public final class SectionSearchTests {
         return hash;
     }
     @GameTest(template="arena",batch="terrain-cache",timeoutTicks=200)
-    public static void adaptiveFarmFixedInputFourWayBenchmark(GameTestHelper h){
+    public static void adaptiveFarmFixedInputFiveWayBenchmark(GameTestHelper h){
         var level=h.getLevel();
         var center=h.absolutePos(new BlockPos(7,2,7)).atY(level.getMaxBuildHeight()-40);
         var min=center.offset(-6,-2,-6);var max=center.offset(6,1,6);
@@ -378,7 +379,7 @@ public final class SectionSearchTests {
                 }
                 for(var target:List.of(TerrainSections.Target.FARM_PLANTS,TerrainSections.Target.FARM_TILLABLE)){
                     var expected=terrainReference(level,min,max,target);
-                    for(int mode=0;mode<4;mode++){
+                    for(int mode=0;mode<5;mode++){
                         var actual=new ArrayList<BlockPos>();
                         for(var p:adaptiveCandidates(level,min,max,target,mode))
                             if(target.matches(level.getBlockState(p)))actual.add(p.immutable());
@@ -389,13 +390,13 @@ public final class SectionSearchTests {
                     int budget=(int)Math.max(1,Math.min(256,volume/3));
                     h.assertTrue((candidate instanceof List)==(expected.size()<=budget),"adaptive density path");
                     long hash=adaptiveScan(level,min,max,target,0);
-                    for(int k=0;k<100;k++)for(int mode=0;mode<4;mode++)adaptiveBenchSink=adaptiveScan(level,min,max,target,mode);
-                    long[][] times=new long[4][12], allocated=new long[4][12];
+                    for(int k=0;k<100;k++)for(int mode=0;mode<5;mode++)adaptiveBenchSink=adaptiveScan(level,min,max,target,mode);
+                    long[][] times=new long[5][15], allocated=new long[5][15];
                     var rawBean=java.lang.management.ManagementFactory.getThreadMXBean();
                     var bean=rawBean instanceof com.sun.management.ThreadMXBean b&&b.isThreadAllocatedMemorySupported()&&b.isThreadAllocatedMemoryEnabled()?b:null;
                     long thread=Thread.currentThread().getId();
-                    for(int round=0;round<12;round++)for(int pass=0;pass<4;pass++){
-                        int mode=(round+pass)%4;
+                    for(int round=0;round<15;round++)for(int pass=0;pass<5;pass++){
+                        int mode=(round+pass)%5;
                         long before=bean==null?-1:bean.getThreadAllocatedBytes(thread);
                         long sum=0,start=System.nanoTime();
                         for(int k=0;k<100;k++)sum+=adaptiveScan(level,min,max,target,mode);
@@ -407,15 +408,15 @@ public final class SectionSearchTests {
                     }
                     for(var samples:times)Arrays.sort(samples);
                     for(var samples:allocated)Arrays.sort(samples);
-                    long[] median=new long[4],bytes=new long[4];
-                    for(int mode=0;mode<4;mode++){
-                        median[mode]=times[mode][5]+(times[mode][6]-times[mode][5])/2;
-                        bytes[mode]=allocated[mode][0]<0?-1:allocated[mode][5]+(allocated[mode][6]-allocated[mode][5])/2;
+                    long[] median=new long[5],bytes=new long[5];
+                    for(int mode=0;mode<5;mode++){
+                        median[mode]=times[mode][7];
+                        bytes[mode]=allocated[mode][0]<0?-1:allocated[mode][7];
                     }
                     System.out.printf(Locale.ROOT,
-                        "FARM-PACKED density=%s target=%s matches=%d path=%s live_ns=%d index_ns=%d object_ns=%d packed_ns=%d packed_ratio=%.4f live_bytes=%d index_bytes=%d object_bytes=%d packed_bytes=%d%n",
+                        "FARM-BITSET density=%s target=%s matches=%d path=%s live_ns=%d index_ns=%d object_ns=%d packed_ns=%d clipped_ns=%d clipped_ratio=%.4f live_bytes=%d index_bytes=%d object_bytes=%d packed_bytes=%d clipped_bytes=%d%n",
                         density,target,expected.size(),candidate instanceof List?"index":"live",
-                        median[0],median[1],median[2],median[3],(double)median[3]/median[2],bytes[0],bytes[1],bytes[2],bytes[3]);
+                        median[0],median[1],median[2],median[3],median[4],(double)median[4]/median[3],bytes[0],bytes[1],bytes[2],bytes[3],bytes[4]);
                 }
             }
         }finally{saved.forEach((p,state)->level.setBlock(p,state,2));}
