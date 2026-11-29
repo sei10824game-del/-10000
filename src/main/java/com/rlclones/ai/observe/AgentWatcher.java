@@ -162,12 +162,12 @@ public final class AgentWatcher {
             return;
         }
         Entity enemy = agent.level().getEntity(t.enemyId);
-        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.tick, now);
-        int action = inferAction(agent, t, enemy, events);
+        AgentEvents.CombatEvidence evidence = AgentEvents.sharedCombat(agent.getUUID(), t.tick, now);
+        int action = inferAction(agent, t, enemy, evidence);
         if (action < 0) {
             return;
         }
-        float reward = combatReward(events) - 0.01f * (now - t.tick);
+        float reward = evidence.reward() - 0.01f * (now - t.tick);
         boolean agentDied = !agent.isAlive();
         boolean enemyGone = enemy == null || !enemy.isAlive() || enemy.isRemoved();
         Brain b = brain.get();
@@ -185,44 +185,23 @@ public final class AgentWatcher {
         }
     }
 
-    private static float combatReward(List<AgentEvents.Event> events) {
-        float r = 0;
-        for (AgentEvents.Event e : events) {
-            switch (e.kind()) {
-                case DEALT -> r += e.amount();
-                case HURT -> r -= e.amount() * 1.5f;
-                case KILL_HOSTILE -> r += 8f;
-                case KILL_ANIMAL -> r += 4f;
-                case DEATH -> r -= 25f;
-                case BLOCKED -> r += e.amount() * 0.5f;
-                default -> {
-                }
-            }
-        }
-        return r;
-    }
-
     /** Infer the discrete combat action from what was visible during the interval. */
-    private int inferAction(Player agent, Trace t, Entity enemy, List<AgentEvents.Event> events) {
-        for (int i = events.size() - 1; i >= 0; i--) {
-            AgentEvents.Event e = events.get(i);
-            if (e.kind() == AgentEvents.Kind.ATTACK) {
-                if ((e.flags() & AgentEvents.FLAG_CRIT) != 0) {
-                    return CombatAction.CRIT_ATTACK.ordinal();
-                }
-                if ((e.flags() & AgentEvents.FLAG_SPRINT) != 0) {
-                    return CombatAction.SPRINT_ATTACK.ordinal();
-                }
-                return CombatAction.ATTACK.ordinal();
+    private int inferAction(Player agent, Trace t, Entity enemy, AgentEvents.CombatEvidence evidence) {
+        AgentEvents.Event attack = evidence.lastAttack();
+        if (attack != null) {
+            if ((attack.flags() & AgentEvents.FLAG_CRIT) != 0) {
+                return CombatAction.CRIT_ATTACK.ordinal();
             }
+            if ((attack.flags() & AgentEvents.FLAG_SPRINT) != 0) {
+                return CombatAction.SPRINT_ATTACK.ordinal();
+            }
+            return CombatAction.ATTACK.ordinal();
         }
-        for (AgentEvents.Event e : events) {
-            if (e.kind() == AgentEvents.Kind.PILLAR) {
-                return CombatAction.PILLAR.ordinal();
-            }
-            if (e.kind() == AgentEvents.Kind.SHOOT) {
-                return CombatAction.SHOOT.ordinal();
-            }
+        if (evidence.firstSpecial() == AgentEvents.Kind.PILLAR) {
+            return CombatAction.PILLAR.ordinal();
+        }
+        if (evidence.firstSpecial() == AgentEvents.Kind.SHOOT) {
+            return CombatAction.SHOOT.ordinal();
         }
         if (agent.isBlocking()) {
             return CombatAction.BLOCK.ordinal();

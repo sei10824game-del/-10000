@@ -57,10 +57,37 @@ public final class AgentEvents {
         }
     }
     private static final StrategyEvidence EMPTY_STRATEGY = StrategyEvidence.of(List.of());
+    // Event-only combat facts retain insertion order, not timestamp sorting.
+    // Attack inference uses the last attack; otherwise the first pillar or shot.
+    record CombatEvidence(float reward, Event lastAttack, Kind firstSpecial) {
+        static CombatEvidence of(List<Event> events) {
+            float r = 0;
+            Event lastAttack = null;
+            Kind firstSpecial = null;
+            for (Event e : events) {
+                switch (e.kind()) {
+                    case ATTACK -> lastAttack = e;
+                    case PILLAR, SHOOT -> {
+                        if (firstSpecial == null) firstSpecial = e.kind();
+                    }
+                    case DEALT -> r += e.amount();
+                    case HURT -> r -= e.amount() * 1.5f;
+                    case KILL_HOSTILE -> r += 8f;
+                    case KILL_ANIMAL -> r += 4f;
+                    case DEATH -> r -= 25f;
+                    case BLOCKED -> r += e.amount() * 0.5f;
+                    default -> {}
+                }
+            }
+            return new CombatEvidence(r, lastAttack, firstSpecial);
+        }
+    }
+    private static final CombatEvidence EMPTY_COMBAT = CombatEvidence.of(List.of());
     private static final class Range {
         final long from, to;
         final List<Event> events;
         private StrategyEvidence strategy;
+        private CombatEvidence combat;
         Range(long from, long to, List<Event> events) {
             this.from = from; this.to = to; this.events = events;
         }
@@ -68,6 +95,11 @@ public final class AgentEvents {
             if (events.isEmpty()) return EMPTY_STRATEGY;
             if (strategy == null) strategy = StrategyEvidence.of(events);
             return strategy;
+        }
+        CombatEvidence combat() {
+            if (events.isEmpty()) return EMPTY_COMBAT;
+            if (combat == null) combat = CombatEvidence.of(events);
+            return combat;
         }
     }
     private static final Range EMPTY_RANGE = new Range(0, 0, List.of());
@@ -148,6 +180,10 @@ public final class AgentEvents {
 
     static StrategyEvidence sharedStrategy(UUID agent, long from, long to) {
         return sharedRange(agent, from, to).strategy();
+    }
+
+    static CombatEvidence sharedCombat(UUID agent, long from, long to) {
+        return sharedRange(agent, from, to).combat();
     }
 
     private static Range sharedRange(UUID agent, long from, long to) {

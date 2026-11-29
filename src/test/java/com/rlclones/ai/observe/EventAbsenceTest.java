@@ -21,7 +21,7 @@ class EventAbsenceTest {
                 }else if(i%997==0){AgentEvents.clear();ref.clear();}
                 else{
                     var kind=AgentEvents.Kind.values()[random.nextInt(AgentEvents.Kind.values().length)];
-                    var e=new AgentEvents.Event(tick,kind,random.nextFloat(),i,0);
+                    var e=new AgentEvents.Event(tick,kind,random.nextFloat(),i,i&7);
                     AgentEvents.record(id,e.tick(),e.kind(),e.amount(),e.targetId(),e.flags());
                     var q=ref.computeIfAbsent(id,k->new ArrayDeque<>());
                     q.addLast(e);
@@ -34,6 +34,36 @@ class EventAbsenceTest {
                     long from=tick-20,to=tick;
                     var expected=q.stream().filter(e->e.tick()>from&&e.tick()<=to).toList();
                     assertEquals(expected,AgentEvents.sharedBetween(who,from,to));
+                    var combat = AgentEvents.sharedCombat(who,from,to);
+                    float reward = 0;
+                    AgentEvents.Event attack = null;
+                    AgentEvents.Kind special = null;
+                    for (var e : expected) {
+                        switch (e.kind()) {
+                            case DEALT -> reward += e.amount();
+                            case HURT -> reward -= e.amount() * 1.5f;
+                            case KILL_HOSTILE -> reward += 8f;
+                            case KILL_ANIMAL -> reward += 4f;
+                            case DEATH -> reward -= 25f;
+                            case BLOCKED -> reward += e.amount() * 0.5f;
+                            default -> {}
+                        }
+                    }
+                    for (int k = expected.size() - 1; k >= 0; k--) {
+                        if (expected.get(k).kind() == AgentEvents.Kind.ATTACK) {
+                            attack = expected.get(k);
+                            break;
+                        }
+                    }
+                    for (var e : expected) {
+                        if (e.kind() == AgentEvents.Kind.PILLAR || e.kind() == AgentEvents.Kind.SHOOT) {
+                            special = e.kind();
+                            break;
+                        }
+                    }
+                    assertEquals(Float.floatToIntBits(reward),Float.floatToIntBits(combat.reward()));
+                    assertEquals(attack,combat.lastAttack());
+                    assertEquals(special,combat.firstSpecial());
                 }
             }
         } finally {AgentEvents.clear();}
@@ -105,6 +135,30 @@ class EventAbsenceTest {
             assertEquals(Float.floatToIntBits(expected), Float.floatToIntBits(evidence.reward()));
             AgentEvents.prune(221);
             assertEquals(0f, AgentEvents.sharedStrategy(id, 0, 20).reward());
+        } finally { AgentEvents.clear(); }
+    }
+    @Test void combatEvidenceRetainsInsertionOrderAndInvalidatesOnMutation() {
+        UUID id = new UUID(12, 13);
+        AgentEvents.clear();
+        try {
+            AgentEvents.record(id, 10, AgentEvents.Kind.SHOOT, 0, 0, 0);
+            AgentEvents.record(id, 11, AgentEvents.Kind.PILLAR, 0, 0, 0);
+            var old = AgentEvents.sharedCombat(id, 0, 20);
+            assertNull(old.lastAttack());
+            assertEquals(AgentEvents.Kind.SHOOT, old.firstSpecial());
+            assertSame(old, AgentEvents.sharedCombat(id, 0, 20));
+            AgentEvents.record(id, 15, AgentEvents.Kind.ATTACK, 0, 1, AgentEvents.FLAG_CRIT);
+            AgentEvents.record(id, 12, AgentEvents.Kind.ATTACK, 0, 2, AgentEvents.FLAG_SPRINT);
+            AgentEvents.record(id, 16, AgentEvents.Kind.DEALT, 2f, 0, 0);
+            var next = AgentEvents.sharedCombat(id, 0, 20);
+            assertEquals(2, next.lastAttack().targetId());
+            assertEquals(AgentEvents.FLAG_SPRINT, next.lastAttack().flags());
+            assertEquals(2f, next.reward());
+            assertEquals(AgentEvents.Kind.SHOOT, next.firstSpecial());
+            assertNull(old.lastAttack());
+            AgentEvents.prune(217);
+            assertNull(AgentEvents.sharedCombat(id, 0, 20).lastAttack());
+            assertEquals(0f, AgentEvents.sharedCombat(id, 0, 20).reward());
         } finally { AgentEvents.clear(); }
     }
     @Test void capacityEvictionRemovesLastKind(){
