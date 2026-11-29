@@ -54,4 +54,15 @@ public final class RecoveryTests {
             h.assertTrue(c.getCloneBrain().recovery.trials()==0,"new goal cannot give credit to an earlier trial");h.succeed();
         });
     }
+
+    @GameTest(template="arena",batch="recovery",timeoutTicks=40)
+    public static void livestockGateApproachRejectsAnimalsAcrossSideFence(GameTestHelper h) {
+        var gate=h.absolutePos(new BlockPos(8,2,8));
+        var front=Vec3.atBottomCenterOf(gate.north(2));
+        h.assertTrue(com.rlclones.ai.Animals.livestockAtGateApproach(gate,front),"animal on exterior approach is ready");
+        h.assertTrue(!com.rlclones.ai.Animals.livestockAtGateApproach(gate,front.add(4,0,2)),"nearby animal across side fence must not trigger entry");
+        h.assertTrue(!com.rlclones.ai.Animals.livestockAtGateApproach(gate,front.add(0,0,5)),"animal beyond the gate is not on exterior approach");
+        h.assertTrue(!com.rlclones.ai.Animals.livestockAtGateApproach(gate,front.add(0,3,0)),"animal on another floor is not ready");
+        h.succeed();
+    }
 }
