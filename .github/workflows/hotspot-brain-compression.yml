@@ -1,4 +1,4 @@
-name: Hotspot lazy replay memory experiment
+name: Direct prior allocation validation
 on:
   push:
     branches: [optimization/hotspot-brain-compression-20261129]
@@ -6,13 +6,17 @@ on:
 permissions:
   contents: read
 jobs:
-  compare:
+  announce:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        clones: [100,300]
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=rlclones/direct-prior-validation -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,13 +27,52 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compare original revision
-        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/replay-memory"
-      - name: Screen
-        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/replay-memory/comparison.csv" | tee "$RUNNER_TEMP/replay-memory/screen.json" "$GITHUB_STEP_SUMMARY"
+      - run: bash ./gradlew --no-daemon build
+      - run: python3 scripts/compare-exact-brain.py --baseline 95ac6e7ec5cabe321cdd4e04e667d3b22a206698 --candidate HEAD --output "$RUNNER_TEMP/exact-brain"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: replay-memory-${{ matrix.clones }}
-          path: ${{ runner.temp }}/replay-memory/
+          name: direct-prior-regression
+          path: |
+            build/test-results/
+            ${{ runner.temp }}/exact-brain/
           if-no-files-found: warn
+  compare:
+    needs: regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: python3 scripts/compare-population.py --baseline 95ac6e7ec5cabe321cdd4e04e667d3b22a206698 --candidate HEAD --counts 100 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/prior"
+      - run: |
+          set -o pipefail
+          python3 scripts/screen-world-core.py "$RUNNER_TEMP/prior/comparison.csv" | tee "$RUNNER_TEMP/prior/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: direct-prior-performance
+          path: ${{ runner.temp }}/prior/
+          if-no-files-found: warn
+  report:
+    if: always()
+    needs: [announce, regression, compare]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSION: ${{ needs.regression.result }}
+          COMPARE: ${{ needs.compare.result }}
+        run: |
+          state=failure
+          if [ "$REGRESSION" = success ] && [ "$COMPARE" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=rlclones/direct-prior-validation -f description="Inspect parity and performance results; not release approval" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
