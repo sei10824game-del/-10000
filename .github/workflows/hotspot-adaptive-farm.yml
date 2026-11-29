@@ -1,0 +1,35 @@
+name: Adaptive farm density experiment
+on:
+  push:
+    branches: [optimization/hotspot-adaptive-farm-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        clones: [100,300]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare
+        run: python3 scripts/compare-population.py --baseline ca0634308d5e8b079e197223c734b882a19e335f --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/experiment"
+      - name: Screen
+        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/experiment/comparison.csv" | tee "$RUNNER_TEMP/experiment/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-${{ matrix.clones }}
+          path: ${{ runner.temp }}/experiment/
+          if-no-files-found: warn

@@ -309,4 +309,26 @@ public final class SectionSearchTests {
         }finally{level.setBlock(p,oldP,2);level.setBlock(q,oldQ,2);}
         h.succeed();
     }
+
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=80)
+    public static void adaptiveFarmSearchPreservesSparseAndDenseMatches(GameTestHelper h){
+        var level=h.getLevel();
+        var center=h.absolutePos(new BlockPos(7,2,7)).atY(level.getMaxBuildHeight()-40);
+        var min=center.offset(-2,-1,-2);var max=center.offset(2,1,2);
+        var saved=new LinkedHashMap<BlockPos,BlockState>();
+        var target=TerrainSections.Target.FARM_TILLABLE;
+        try{
+            for(var p:BlockPos.betweenClosed(min,max)){saved.put(p.immutable(),level.getBlockState(p));level.setBlock(p,Blocks.AIR.defaultBlockState(),2);}
+            for(boolean dense:new boolean[]{false,true,false}){
+                for(var p:BlockPos.betweenClosed(min,max))
+                    level.setBlock(p,dense||p.equals(center)?Blocks.DIRT.defaultBlockState():Blocks.AIR.defaultBlockState(),2);
+                var actual=new ArrayList<BlockPos>();
+                var candidates=TerrainSections.positionsOrLive(level,min,max,target);
+                for(var p:candidates)if(target.matches(level.getBlockState(p)))actual.add(p.immutable());
+                h.assertTrue(actual.equals(terrainReference(level,min,max,target)),"same matching positions and order");
+                h.assertTrue(dense?!(candidates instanceof List):candidates instanceof List,"adaptive path selected by density");
+            }
+        }finally{saved.forEach((p,state)->level.setBlock(p,state,2));}
+        h.succeed();
+    }
 }

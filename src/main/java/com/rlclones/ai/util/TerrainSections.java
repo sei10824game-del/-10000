@@ -88,6 +88,10 @@ public final class TerrainSections {
     }
     /** Same global iteration order as BlockPos.betweenClosed. Never creates chunk tickets or loads chunks. */
     public static List<BlockPos> positions(Level level,BlockPos min,BlockPos max,Target target) {
+        return boundedPositions(level,min,max,target,Integer.MAX_VALUE);
+    }
+    /** Null means the candidate density exceeded the allocation budget. */
+    private static List<BlockPos> boundedPositions(Level level,BlockPos min,BlockPos max,Target target,int limit) {
         List<BlockPos> found=new ArrayList<>();
         int lowY=Math.max(min.getY(),level.getMinBuildHeight()),highY=Math.min(max.getY(),level.getMaxBuildHeight()-1);
         if(lowY>highY)return List.of();
@@ -99,7 +103,10 @@ public final class TerrainSections {
                 if(section.hasOnlyAir())continue; // match LevelChunk.getBlockState, even during bulk/mod edits
                 for(int packed:offsets(section,target)) {
                     int x=(sx<<4)+(packed&15),z=(sz<<4)+((packed>>4)&15),y=(sy<<4)+(packed>>8);
-                    if(x>=min.getX()&&x<=max.getX()&&y>=lowY&&y<=highY&&z>=min.getZ()&&z<=max.getZ())found.add(new BlockPos(x,y,z));
+                    if(x>=min.getX()&&x<=max.getX()&&y>=lowY&&y<=highY&&z>=min.getZ()&&z<=max.getZ()){
+                        if(found.size()>=limit)return null;
+                        found.add(new BlockPos(x,y,z));
+                    }
                 }
             }
         }
@@ -112,7 +119,12 @@ public final class TerrainSections {
             for(int z=min.getZ()>>4;z<=max.getZ()>>4;z++)
                 if(!(level.getChunk(x,z,ChunkStatus.FULL,false) instanceof LevelChunk))
                     return BlockPos.betweenClosed(min,max);
-        return positions(level,min,max,target);
+        long volume=(max.getX()-(long)min.getX()+1)*(max.getY()-(long)min.getY()+1)*(max.getZ()-(long)min.getZ()+1);
+        // Dense terrain: avoid allocating and sorting a large candidate list.
+        // Both paths preserve the original traversal order of matching blocks.
+        int budget=(int)Math.max(1,Math.min(256,volume/3));
+        var sparse=boundedPositions(level,min,max,target,budget);
+        return sparse==null?BlockPos.betweenClosed(min,max):sparse;
     }
     private TerrainSections() {}
 }
