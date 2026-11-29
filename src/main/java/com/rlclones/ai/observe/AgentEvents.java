@@ -24,6 +24,35 @@ public final class AgentEvents {
     public record Event(long tick, Kind kind, float amount, int targetId, int flags) {
     }
 
+    static final int FOUGHT=1,HUNTED=2,ATE=4,PICKED=8,LOGS_BROKEN=16,ORES_BROKEN=32,CRAFTED=64;
+    /** Event-only observations; no observer-specific context or reward is stored here. */
+    record Facts(Event latestAttack,Kind firstSpecial,int flags) {
+        static Facts of(List<Event> events) {
+            Event attack=null;
+            Kind special=null;
+            int bits=0;
+            for(Event event:events){
+                switch(event.kind()){
+                    case ATTACK -> {
+                        attack=event;
+                        bits|=(event.flags()&FLAG_HOSTILE)!=0?FOUGHT:HUNTED;
+                    }
+                    case DEALT -> bits|=(event.flags()&FLAG_HOSTILE)!=0?FOUGHT:HUNTED;
+                    case KILL_HOSTILE -> bits|=FOUGHT;
+                    case KILL_ANIMAL -> bits|=HUNTED;
+                    case EAT -> bits|=ATE;
+                    case PICKUP -> bits|=PICKED;
+                    case BREAK_LOG -> bits|=LOGS_BROKEN;
+                    case BREAK_ORE -> bits|=ORES_BROKEN;
+                    case CRAFT -> bits|=CRAFTED;
+                    case PILLAR,SHOOT -> {if(special==null)special=event.kind();}
+                    default -> {}
+                }
+            }
+            return new Facts(attack,special,bits);
+        }
+        boolean has(int bit){return (flags&bit)!=0;}
+    }
     private static final long KEEP_TICKS = 200;
     // Immutable event contents, lazy pure summaries shared across observers. Server-thread only.
     static final class Range {
@@ -31,6 +60,8 @@ public final class AgentEvents {
         final List<Event> events;
         private boolean combatReady, strategyReady;
         private float combat, strategy;
+        private Facts facts;
+        Facts facts(){if(facts==null)facts=Facts.of(events);return facts;}
         Range(long from,long to,List<Event> events) {
             this.from=from; this.to=to; this.events=events;
         }
