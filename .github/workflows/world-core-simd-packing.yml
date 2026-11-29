@@ -1,0 +1,34 @@
+name: SIMD packing and ordered extraction lab
+on:
+  push:
+    branches: [optimization/world-core-simd-packing-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17,21]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Include array packing and ordered extraction
+        run: |
+          mkdir -p "$RUNNER_TEMP/simd-classes"
+          javac --add-modules jdk.incubator.vector -d "$RUNNER_TEMP/simd-classes" experiments/simd/DistanceVectorProbe.java experiments/simd/PackedDistanceProbe.java
+          java -Xms256m -Xmx512m --add-modules jdk.incubator.vector -cp "$RUNNER_TEMP/simd-classes" PackedDistanceProbe | tee "$RUNNER_TEMP/packing.txt" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packing-java-${{ matrix.java }}
+          path: ${{ runner.temp }}/packing.txt
+          if-no-files-found: warn
