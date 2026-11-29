@@ -103,8 +103,8 @@ jobs:
             baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
             candidate: HEAD
             clones: 300
-          - label: mining-repair-100
-            baseline: 78f0971b0b363f982d9c7caf1b36ed465b3a9cc1
+          - label: resource-existence-100
+            baseline: d835b90cf944ac492d7026419ba29b05fd2c0b08
             candidate: HEAD
             clones: 100
     steps:
