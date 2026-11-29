@@ -1155,6 +1155,45 @@ public final class CloneGameTests {
         h.succeed();
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 80, batch = "instantbreak")
+    public static void grassBreaksOnFirstValidSwingWithTools(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        var motor = c.controller().motor();
+        BlockPos local = new BlockPos(7, 2, 7);
+        h.setBlock(local.below(), Blocks.GRASS_BLOCK);
+        try {
+            for (ItemStack tool : List.of(ItemStack.EMPTY, new ItemStack(Items.IRON_SWORD),
+                    new ItemStack(Items.WOODEN_HOE), new ItemStack(Items.IRON_PICKAXE))) {
+                c.getInventory().setItem(c.getInventory().selected, tool);
+                for (var block : List.of(Blocks.GRASS, Blocks.FERN, Blocks.TALL_GRASS, Blocks.LARGE_FERN)) {
+                    for (int half=0; half<(block instanceof net.minecraft.world.level.block.DoublePlantBlock?2:1); half++) {
+                        h.setBlock(local.above(), Blocks.AIR);
+                        h.setBlock(local, block);
+                        if(block instanceof net.minecraft.world.level.block.DoublePlantBlock){
+                            h.setBlock(local.above(), block.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF,
+                                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+                        }
+                        BlockPos pos=h.absolutePos(local.above(half));
+                        var state=h.getLevel().getBlockState(pos);
+                        Vec3 aim=state.getShape(h.getLevel(),pos).bounds().getCenter().add(pos.getX(),pos.getY(),pos.getZ());
+                        Vec3 delta=aim.subtract(c.getEyePosition());
+                        c.setYRot((float)Math.toDegrees(Math.atan2(delta.z,delta.x))-90f);
+                        c.setYHeadRot(c.getYRot());
+                        c.setXRot((float)-Math.toDegrees(Math.atan2(delta.y,Math.hypot(delta.x,delta.z))));
+                        h.assertTrue(state.getDestroyProgress(c,h.getLevel(),pos)>=1f,"vanilla instant plant progress "+block+" "+tool);
+                        h.assertTrue(motor.mine(pos),"first valid swing must break "+block+" half="+half+" tool="+tool+" "+motor.mineDebug());
+                        h.assertTrue(!motor.miningCommitted(pos),"instant grass cannot stay in mining state");
+                        h.assertTrue(h.getBlockState(local).isAir()&&h.getBlockState(local.above()).isAir(),"plant removed, including both halves");
+                    }
+                }
+            }
+        } finally {
+            motor.resetMining();
+            finish(h,c);
+        }
+        h.succeed();
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 400)
     public static void cloneMinesLikePlayer(GameTestHelper h) {
         ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
