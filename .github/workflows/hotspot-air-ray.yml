@@ -1,4 +1,4 @@
-name: Hotspot air ray experiment
+name: Conservative multi-section air ray validation
 on:
   push:
     branches: [optimization/hotspot-ray-air-20261129]
@@ -6,13 +6,50 @@ on:
 permissions:
   contents: read
 jobs:
+  announce:
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=rlclones/air-ray-validation -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash ./gradlew --no-daemon build
+      - run: bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_sections runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: air-ray-regression
+          path: |
+            build/test-results/
+            run/logs/
+          if-no-files-found: warn
   compare:
+    needs: regression
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        clones: [100,300]
+        include:
+          - clones: 100
+            label: vs-original
+            baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
+          - clones: 100
+            label: vs-single-section
+            baseline: 6f34be48281c0a8544b367074cdce97174275494
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,12 +61,29 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - name: Compare original revision
-        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/air-ray"
+        run: python3 scripts/compare-population.py --baseline ${{ matrix.baseline }} --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/air-ray"
       - name: Screen
-        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/air-ray/comparison.csv" | tee "$RUNNER_TEMP/air-ray/screen.json" "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          python3 scripts/screen-world-core.py "$RUNNER_TEMP/air-ray/comparison.csv" | tee "$RUNNER_TEMP/air-ray/screen.json" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: air-ray-${{ matrix.clones }}
+          name: air-ray-${{ matrix.label }}
           path: ${{ runner.temp }}/air-ray/
           if-no-files-found: warn
+  report:
+    if: always()
+    needs: [announce, regression, compare]
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REGRESSION: ${{ needs.regression.result }}
+          COMPARE: ${{ needs.compare.result }}
+        run: |
+          state=failure
+          if [ "$REGRESSION" = success ] && [ "$COMPARE" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=rlclones/air-ray-validation -f description="Review regression and performance; not release approval" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
