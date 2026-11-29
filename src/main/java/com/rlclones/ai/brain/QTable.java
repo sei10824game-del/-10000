@@ -79,14 +79,19 @@ public final class QTable {
     }
 
     public static int argmax(Entry e, int mask, Random random) {
+        return argmax(e.q, mask, random);
+    }
+
+    /** Read-only prior evaluation: do not allocate counts or an entire temporary table. */
+    public static int argmax(float[] values, int mask, Random random) {
         int best = -1;
         float bestQ = Float.NEGATIVE_INFINITY;
         int ties = 0;
-        for (int a = 0; a < e.q.length; a++) {
+        for (int a = 0; a < values.length; a++) {
             if ((mask & (1 << a)) == 0) {
                 continue;
             }
-            float q = e.q[a];
+            float q = values[a];
             if (q > bestQ + 1e-6f) {
                 bestQ = q;
                 best = a;
