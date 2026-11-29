@@ -74,6 +74,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Compare isolated builds
         run: python3 scripts/compare-population.py --baseline ${{ matrix.baseline }} --candidate ${{ matrix.candidate }} --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/selected"
+      - name: Screen paired performance
+        run: |
+          set -o pipefail
+          python3 scripts/screen-world-core.py "$RUNNER_TEMP/selected/comparison.csv" | tee "$RUNNER_TEMP/selected/screen.json" "$GITHUB_STEP_SUMMARY"
       - name: Publish comparison
         if: always()
         run: |
