@@ -350,6 +350,7 @@ public final class Perception {
     }
 
     public boolean clearLine(Vec3 from, Vec3 to) {
+        if(com.rlclones.ai.util.AirRay.definitelyClear(self.level(),from,to))return true;
         BlockHitResult hit = self.level().clip(new ClipContext(from, to, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, self));
         return hit.getType() == HitResult.Type.MISS;
     }

@@ -286,4 +286,32 @@ public final class SectionSearchTests {
         h.succeed();
     }
 
+
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=80)
+    public static void emptyAirRayFallsBackImmediatelyAfterBlockPlacement(GameTestHelper h){
+        var level=h.getLevel();
+        var c=h.absolutePos(new BlockPos(7,2,7));
+        var origin=new BlockPos((c.getX()>>4)<<4,((level.getMaxBuildHeight()-48)>>4)<<4,(c.getZ()>>4)<<4);
+        var from=new net.minecraft.world.phys.Vec3(origin.getX()+2.5,origin.getY()+3.5,origin.getZ()+2.5);
+        var to=from.add(10,0,0);
+        var middle=origin.offset(7,3,2);
+        var old=level.getBlockState(middle);
+        var clone=GearRecipeTests.clone(h);
+        var vision=clone.controller().perception();
+        try{
+            h.assertTrue(com.rlclones.ai.util.AirRay.definitelyClear(level,from,to),"empty high section qualifies");
+            h.assertTrue(vision.clearLine(from,to),"empty ray clear");
+            level.setBlock(middle,Blocks.STONE.defaultBlockState(),2);
+            h.assertTrue(!com.rlclones.ai.util.AirRay.definitelyClear(level,from,to),"same-tick placement disables fast path");
+            h.assertTrue(!vision.clearLine(from,to),"stone blocks sight");
+            level.setBlock(middle,Blocks.GLASS.defaultBlockState(),2);
+            var hit=level.clip(new net.minecraft.world.level.ClipContext(from,to,net.minecraft.world.level.ClipContext.Block.VISUAL,net.minecraft.world.level.ClipContext.Fluid.NONE,clone));
+            h.assertTrue(vision.clearLine(from,to)==(hit.getType()==net.minecraft.world.phys.HitResult.Type.MISS),"glass uses vanilla shape");
+            level.setBlock(middle,Blocks.AIR.defaultBlockState(),2);
+            h.assertTrue(com.rlclones.ai.util.AirRay.definitelyClear(level,from,to),"removal restores fast path");
+            h.assertTrue(!com.rlclones.ai.util.AirRay.definitelyClear(level,from,from.add(16,0,0)),"cross-section ray falls back");
+            h.assertTrue(!com.rlclones.ai.util.AirRay.definitelyClear(level,from,new net.minecraft.world.phys.Vec3(Double.NaN,0,0)),"nonfinite ray falls back");
+        }finally{level.setBlock(middle,old,2);}
+        h.succeed();
+    }
 }
