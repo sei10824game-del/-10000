@@ -168,7 +168,10 @@ public final class WaterSource {
         BlockPos feet = self.blockPosition();
         BlockPos best = null;
         double bestD = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-32, -6, -32), feet.offset(32, 4, 32))) {
+        BlockPos min=feet.offset(-32,-6,-32),max=feet.offset(32,4,32);
+        var indexed=com.rlclones.ai.util.TerrainSections.positionsIfLoaded(level(),min,max,com.rlclones.ai.util.TerrainSections.Target.SOURCE_WATER);
+        Iterable<BlockPos> candidates=indexed!=null?indexed:BlockPos.betweenClosed(min,max);
+        for (BlockPos p : candidates) {
             if (!level().getFluidState(p).isSource()) {
                 continue;
             }

@@ -286,4 +286,20 @@ public final class SectionSearchTests {
         h.succeed();
     }
 
+
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=80)
+    public static void sourceWaterIndexTracksWaterloggingAndFlowChanges(GameTestHelper h) {
+        var level=h.getLevel();var p=h.absolutePos(new BlockPos(7,2,7));
+        var q=p.east();var min=p.offset(-2,-1,-2);var max=p.offset(2,1,2);
+        var oldP=level.getBlockState(p);var oldQ=level.getBlockState(q);
+        try {
+            level.setBlock(p,Blocks.WATER.defaultBlockState(),2);
+            level.setBlock(q,Blocks.OAK_STAIRS.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED,true),2);
+            terrainCompare(h,min,max,TerrainSections.Target.SOURCE_WATER);
+            level.setBlock(p,Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL,1),2);
+            level.setBlock(q,Blocks.OAK_STAIRS.defaultBlockState(),2);
+            terrainCompare(h,min,max,TerrainSections.Target.SOURCE_WATER);
+        } finally {level.setBlock(p,oldP,2);level.setBlock(q,oldQ,2);}
+        h.succeed();
+    }
 }

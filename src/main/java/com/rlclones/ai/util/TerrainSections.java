@@ -12,13 +12,14 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Geometry only: shared exact target locations, not a clone's discoveries or visibility decisions. */
 public final class TerrainSections {
     public enum Target {
-        ORE, TABLE, FURNACE, LIT_CAMPFIRE;
+        ORE, TABLE, FURNACE, LIT_CAMPFIRE, SOURCE_WATER;
         public boolean matches(BlockState s) {
             return switch(this) {
                 case ORE -> s.is(Tags.Blocks.ORES);
                 case TABLE -> s.is(Blocks.CRAFTING_TABLE);
                 case FURNACE -> s.is(Blocks.FURNACE);
                 case LIT_CAMPFIRE -> s.getBlock() instanceof CampfireBlock && s.getValue(CampfireBlock.LIT);
+                case SOURCE_WATER -> s.getFluidState().isSource() && s.getFluidState().is(net.minecraft.tags.FluidTags.WATER);
             };
         }
     }
@@ -99,6 +100,14 @@ public final class TerrainSections {
         }
         found.sort(ORDER);
         return found;
+    }
+    /** For callers that previously queried every block, never silently skip unloaded columns. */
+    @javax.annotation.Nullable
+    public static List<BlockPos> positionsIfLoaded(Level level,BlockPos min,BlockPos max,Target target) {
+        for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)
+            for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++)
+                if(!(level.getChunk(sx,sz,ChunkStatus.FULL,false) instanceof LevelChunk))return null;
+        return positions(level,min,max,target);
     }
     private TerrainSections() {}
 }
