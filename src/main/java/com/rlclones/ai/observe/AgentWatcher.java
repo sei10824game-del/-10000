@@ -129,7 +129,7 @@ public final class AgentWatcher {
             if (s.entity == agent || !Senses.isHostileTo(s.entity, agent)) {
                 continue;
             }
-            double g = Senses.gap(agent, s.entity);
+            double g = Senses.boundedGap(agent.getBoundingBox(),s.entity.getBoundingBox(),bestGap);
             if (g < bestGap) {
                 bestGap = g;
                 best = s.entity;
