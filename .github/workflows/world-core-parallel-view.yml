@@ -1,0 +1,40 @@
+name: World Core parallel view experiment
+on:
+  push:
+    branches: [optimization/world-core-parallel-view-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: world-core-parallel-view-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      RLCLONES_PARALLEL_VIEW: 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        clones: [100, 300]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare opt-in parallel view
+        run: python3 scripts/compare-population.py --baseline 9c1bb9f65df298de5688fd19798518d7e9c7f598 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/parallel-view"
+      - name: Screen performance
+        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/parallel-view/comparison.csv" | tee "$RUNNER_TEMP/parallel-view/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parallel-view-${{ matrix.clones }}
+          path: ${{ runner.temp }}/parallel-view/
+          if-no-files-found: warn
