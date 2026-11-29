@@ -31,6 +31,16 @@ public final class AgentEvents {
         final Range[] ranges = new Range[4];
         int next;
         boolean ordered=true;
+        int attacks, workSuccess;
+        void added(Event e) {
+            if(e.kind()==Kind.ATTACK) attacks++;
+            if(e.kind()==Kind.WORK_SUCCESS) workSuccess++;
+        }
+        void removeFirst() {
+            Event e=events.removeFirst();
+            if(e.kind()==Kind.ATTACK) attacks--;
+            if(e.kind()==Kind.WORK_SUCCESS) workSuccess--;
+        }
         void invalidate() { java.util.Arrays.fill(ranges, null); next = 0; }
     }
     private static final Map<UUID, AgentLog> LOGS = new HashMap<>();
@@ -43,10 +53,20 @@ public final class AgentEvents {
         entry.invalidate();
         ArrayDeque<Event> log = entry.events;
         if(!log.isEmpty()&&tick<log.peekLast().tick())entry.ordered=false;
-        log.addLast(new Event(tick, kind, amount, targetId, flags));
+        Event event=new Event(tick,kind,amount,targetId,flags);
+        log.addLast(event);
+        entry.added(event);
         while (!log.isEmpty() && (tick - log.peekFirst().tick() > KEEP_TICKS || log.size() > 256)) {
-            log.pollFirst();
+            entry.removeFirst();
         }
+    }
+
+    /** Exact absence proof over the entire retained log; a positive result still needs the usual range query. */
+    public static boolean hasAttack(UUID agent) {
+        AgentLog e=LOGS.get(agent);return e!=null&&e.attacks>0;
+    }
+    public static boolean hasWorkSuccess(UUID agent) {
+        AgentLog e=LOGS.get(agent);return e!=null&&e.workSuccess>0;
     }
 
     /** Events with {@code from < tick <= to}. */
@@ -92,7 +112,7 @@ public final class AgentEvents {
             ArrayDeque<Event> log = entry.events;
             boolean changed = false;
             while (!log.isEmpty() && now - log.peekFirst().tick() > KEEP_TICKS) {
-                log.pollFirst();
+                entry.removeFirst();
                 changed = true;
             }
             if (changed) entry.invalidate();
