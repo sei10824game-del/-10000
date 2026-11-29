@@ -1,7 +1,7 @@
-name: Adaptive farm fixed input comparison
+name: Packed adaptive farm four-way comparison
 on:
   push:
-    branches: [optimization/hotspot-adaptive-fixed-20261129]
+    branches: [optimization/hotspot-adaptive-packed-20261129]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,13 +25,13 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          grep -a 'FARM-ADAPTIVE density=' run/logs/latest.log | tee "$GITHUB_STEP_SUMMARY" farm-adaptive-results.txt
-          test "$(wc -l < farm-adaptive-results.txt)" -eq 12
+          grep -a 'FARM-PACKED density=' run/logs/latest.log | tee "$GITHUB_STEP_SUMMARY" farm-packed-results.txt
+          test "$(wc -l < farm-packed-results.txt)" -eq 12
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: adaptive-farm-fixed-results
+          name: packed-farm-fixed-results
           path: |
-            farm-adaptive-results.txt
+            farm-packed-results.txt
             run/logs/
           if-no-files-found: warn
