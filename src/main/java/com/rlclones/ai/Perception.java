@@ -157,9 +157,10 @@ public final class Perception {
         candidates.clear();
         if (full) farSeen.clear();
         for (Entity e : level.getEntities(self, self.getBoundingBox().inflate(reach), wanted)) {
-            double centerDistance = EntityGeometry.sample(e).center().distanceToSqr(eye);
+            var geometry = EntityGeometry.sample(e);
+            double centerDistance = geometry.center().distanceToSqr(eye);
             if (centerDistance <= reach * reach) {
-                offerInView(e, eye);
+                offerInView(e, eye, geometry, centerDistance);
                 if (full && centerDistance > NEAR * NEAR) {
                     farSeen.add(e);
                 }
@@ -167,9 +168,10 @@ public final class Perception {
         }
         if (!full) {
             for (Entity e : farSeen) {
-                double distance2 = EntityGeometry.sample(e).center().distanceToSqr(eye);
+                var geometry = EntityGeometry.sample(e);
+                double distance2 = geometry.center().distanceToSqr(eye);
                 if (e.isAlive() && e.level() == level && distance2 > NEAR * NEAR && distance2 <= range2) {
-                    offerInView(e, eye);
+                    offerInView(e, eye, geometry, distance2);
                 }
             }
         }
@@ -228,11 +230,10 @@ public final class Perception {
 
     /** Reject off-screen candidates before the bounded LOS budget; keep farSeen unfiltered
      * so turning the head still finds distant entities between full queries. */
-    private void offerInView(Entity e, Vec3 eye) {
-        var geometry = EntityGeometry.sample(e);
+    private void offerInView(Entity e, Vec3 eye, EntityGeometry.Sample geometry, double centerDistanceSquared) {
         Vec3 center = geometry.center();
         double radius = geometry.radius();
-        if (inFov(eye, center, radius, eye.distanceTo(center))) {
+        if (inFov(eye, center, radius, Math.sqrt(centerDistanceSquared))) {
             candidates.offer(e, e.distanceToSqr(eye));
         }
     }
@@ -338,15 +339,8 @@ public final class Perception {
         double dx = point.x - eye.x;
         double dy = point.y - eye.y;
         double dz = point.z - eye.z;
-        double horiz = Math.sqrt(dx * dx + dz * dz);
-        float yawTo = (float) Math.toDegrees(Mth.atan2(dz, dx)) - 90.0F;
-        float pitchTo = (float) -Math.toDegrees(Mth.atan2(dy, horiz));
-        double slack = Math.toDegrees(Math.atan2(radius, Math.max(0.2, dist)));
-        float yawDiff = Mth.degreesDifferenceAbs(self.getYHeadRot(), yawTo);
-        float pitchDiff = Math.abs(pitchTo - self.getXRot());
-        double hf = Config.get(Config.FOV_HORIZONTAL, 102.0) * 0.5;
-        double vf = Config.get(Config.FOV_VERTICAL, 70.0) * 0.5;
-        return yawDiff <= hf + slack && pitchDiff <= vf + slack;
+        return com.rlclones.ai.util.ViewKernel.inFov(dx,dy,dz,radius,dist,self.getYHeadRot(),self.getXRot(),
+                Config.get(Config.FOV_HORIZONTAL,102.0)*0.5,Config.get(Config.FOV_VERTICAL,70.0)*0.5);
     }
 
     public boolean clearLine(Vec3 from, Vec3 to) {
