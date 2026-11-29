@@ -25,7 +25,25 @@ public final class AgentEvents {
     }
 
     private static final long KEEP_TICKS = 200;
-    private record Range(long from, long to, List<Event> events) {}
+    // Immutable event contents, lazy pure summaries shared across observers. Server-thread only.
+    static final class Range {
+        final long from, to;
+        final List<Event> events;
+        private boolean combatReady, strategyReady;
+        private float combat, strategy;
+        Range(long from,long to,List<Event> events) {
+            this.from=from; this.to=to; this.events=events;
+        }
+        float combatReward() {
+            if (!combatReady) {combat=AgentWatcher.combatReward(events);combatReady=true;}
+            return combat;
+        }
+        float strategyReward() {
+            if (!strategyReady) {strategy=AgentWatcher.strategyReward(events);strategyReady=true;}
+            return strategy;
+        }
+    }
+    private static final Range EMPTY = new Range(0,0,List.of());
     private static final class AgentLog {
         final ArrayDeque<Event> events = new ArrayDeque<>();
         final Range[] ranges = new Range[4];
@@ -64,15 +82,20 @@ public final class AgentEvents {
 
     /** Immutable shared snapshot; recording or pruning invalidates every cached range for this agent. */
     public static List<Event> sharedBetween(UUID agent, long from, long to) {
+        return sharedRange(agent,from,to).events;
+    }
+
+    static Range sharedRange(UUID agent,long from,long to) {
         AgentLog entry = LOGS.get(agent);
-        if (entry == null || entry.events.isEmpty()) return List.of();
+        if (entry == null || entry.events.isEmpty()) return EMPTY;
         for (Range range : entry.ranges) {
-            if (range != null && range.from == from && range.to == to) return range.events;
+            if (range != null && range.from == from && range.to == to) return range;
         }
         List<Event> snapshot = List.copyOf(between(agent, from, to));
-        entry.ranges[entry.next] = new Range(from, to, snapshot);
+        Range range = new Range(from,to,snapshot);
+        entry.ranges[entry.next] = range;
         entry.next = (entry.next + 1) % entry.ranges.length;
-        return snapshot;
+        return range;
     }
 
     public static void prune(long now) {

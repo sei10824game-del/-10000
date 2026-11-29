@@ -160,12 +160,13 @@ public final class AgentWatcher {
             return;
         }
         Entity enemy = agent.level().getEntity(t.enemyId);
-        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.tick, now);
+        var range = AgentEvents.sharedRange(agent.getUUID(), t.tick, now);
+        List<AgentEvents.Event> events = range.events;
         int action = inferAction(agent, t, enemy, events);
         if (action < 0) {
             return;
         }
-        float reward = combatReward(events) - 0.01f * (now - t.tick);
+        float reward = range.combatReward() - 0.01f * (now - t.tick);
         boolean agentDied = !agent.isAlive();
         boolean enemyGone = enemy == null || !enemy.isAlive() || enemy.isRemoved();
         Brain b = brain.get();
@@ -183,7 +184,7 @@ public final class AgentWatcher {
         }
     }
 
-    private static float combatReward(List<AgentEvents.Event> events) {
+    static float combatReward(List<AgentEvents.Event> events) {
         float r = 0;
         for (AgentEvents.Event e : events) {
             switch (e.kind()) {
@@ -275,10 +276,11 @@ public final class AgentWatcher {
         if (t.stratState < 0) {
             return;
         }
-        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.stratTick, now);
+        var range = AgentEvents.sharedRange(agent.getUUID(), t.stratTick, now);
+        List<AgentEvents.Event> events = range.events;
         Option option = inferOption(agent, t, events, now);
         long dt = Math.max(1, now - t.stratTick);
-        float reward = strategyReward(events) - 0.005f * dt;
+        float reward = range.strategyReward() - 0.005f * dt;
         float dh = agent.getHealth() - t.stratHp;
         if (dh > 0) {
             reward += dh * 0.3f;
@@ -298,7 +300,7 @@ public final class AgentWatcher {
         }
     }
 
-    private static float strategyReward(List<AgentEvents.Event> events) {
+    static float strategyReward(List<AgentEvents.Event> events) {
         float r = 0;
         for (AgentEvents.Event e : events) {
             switch (e.kind()) {

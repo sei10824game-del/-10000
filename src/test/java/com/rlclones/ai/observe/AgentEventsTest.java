@@ -43,4 +43,25 @@ class AgentEventsTest {
         AgentEvents.clear(); assertTrue(AgentEvents.sharedBetween(id, 0, 100).isEmpty());
         record(id, 90); assertEquals(1, AgentEvents.sharedBetween(id, 0, 100).size());
     }
+
+    @Test void sharedRewardSummariesPreserveExactFloatOrderAndSameTickInvalidation() {
+        UUID id=UUID.randomUUID();
+        Random random=new Random(10824);
+        var kinds=AgentEvents.Kind.values();
+        for(int i=0;i<500;i++) {
+            long tick=i/3;
+            AgentEvents.record(id,tick,kinds[random.nextInt(kinds.length)],random.nextFloat()*50,9,random.nextInt(8));
+            var expected=AgentEvents.between(id,tick-40,tick);
+            var range=AgentEvents.sharedRange(id,tick-40,tick);
+            assertEquals(expected,range.events);
+            assertSame(range,AgentEvents.sharedRange(id,tick-40,tick));
+            assertEquals(Float.floatToRawIntBits(AgentWatcher.combatReward(expected)),Float.floatToRawIntBits(range.combatReward()));
+            assertEquals(Float.floatToRawIntBits(AgentWatcher.strategyReward(expected)),Float.floatToRawIntBits(range.strategyReward()));
+            AgentEvents.record(id,tick,AgentEvents.Kind.HURT,3,9,0);
+            var next=AgentEvents.sharedRange(id,tick-40,tick);
+            assertNotSame(range,next);
+            assertEquals(Float.floatToRawIntBits(AgentWatcher.combatReward(next.events)),Float.floatToRawIntBits(next.combatReward()));
+            assertEquals(Float.floatToRawIntBits(AgentWatcher.strategyReward(next.events)),Float.floatToRawIntBits(next.strategyReward()));
+        }
+    }
 }
