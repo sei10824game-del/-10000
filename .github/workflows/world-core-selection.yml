@@ -1,0 +1,56 @@
+name: World Core isolated selection
+on:
+  push:
+    branches: [optimization/world-core-event-isolated-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - label: event-only-100
+            clones: 100
+            baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
+            candidate: HEAD
+          - label: event-only-300
+            clones: 300
+            baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
+            candidate: HEAD
+          - label: reward-only-100
+            clones: 100
+            baseline: 1f351f21eab2fd30defc9c3319b88f2105008bd0
+            candidate: 05f1c9929252a54f127815e7f76c0d74aa7ce220
+          - label: water-increment-100
+            clones: 100
+            baseline: 05f1c9929252a54f127815e7f76c0d74aa7ce220
+            candidate: 8b4c51af4001dec5d77a812ea549c26f41ec3563
+          - label: geometry-increment-100
+            clones: 100
+            baseline: 8b4c51af4001dec5d77a812ea549c26f41ec3563
+            candidate: 94e7c5b310505b87e91d6f539bfee3441610d8c8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Measure separate change groups
+        run: python3 scripts/compare-population.py --baseline ${{ matrix.baseline }} --candidate ${{ matrix.candidate }} --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/selection"
+      - name: Screen without automatically adopting
+        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/selection/comparison.csv" | tee "$RUNNER_TEMP/selection/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selection-${{ matrix.label }}
+          path: ${{ runner.temp }}/selection/
+          if-no-files-found: warn

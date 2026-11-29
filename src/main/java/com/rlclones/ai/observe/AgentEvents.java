@@ -24,8 +24,57 @@ public final class AgentEvents {
     public record Event(long tick, Kind kind, float amount, int targetId, int flags) {
     }
 
+    static final int FOUGHT=1,HUNTED=2,ATE=4,PICKED=8,LOGS_BROKEN=16,ORES_BROKEN=32,CRAFTED=64;
+    /** Event-only observations; no observer-specific context or reward is stored here. */
+    record Facts(Event latestAttack,Kind firstSpecial,int flags) {
+        static Facts of(List<Event> events) {
+            Event attack=null;
+            Kind special=null;
+            int bits=0;
+            for(Event event:events){
+                switch(event.kind()){
+                    case ATTACK -> {
+                        attack=event;
+                        bits|=(event.flags()&FLAG_HOSTILE)!=0?FOUGHT:HUNTED;
+                    }
+                    case DEALT -> bits|=(event.flags()&FLAG_HOSTILE)!=0?FOUGHT:HUNTED;
+                    case KILL_HOSTILE -> bits|=FOUGHT;
+                    case KILL_ANIMAL -> bits|=HUNTED;
+                    case EAT -> bits|=ATE;
+                    case PICKUP -> bits|=PICKED;
+                    case BREAK_LOG -> bits|=LOGS_BROKEN;
+                    case BREAK_ORE -> bits|=ORES_BROKEN;
+                    case CRAFT -> bits|=CRAFTED;
+                    case PILLAR,SHOOT -> {if(special==null)special=event.kind();}
+                    default -> {}
+                }
+            }
+            return new Facts(attack,special,bits);
+        }
+        boolean has(int bit){return (flags&bit)!=0;}
+    }
     private static final long KEEP_TICKS = 200;
-    private record Range(long from, long to, List<Event> events) {}
+    // Immutable event contents, lazy pure summaries shared across observers. Server-thread only.
+    static final class Range {
+        final long from, to;
+        final List<Event> events;
+        private boolean combatReady, strategyReady;
+        private float combat, strategy;
+        private Facts facts;
+        Facts facts(){if(facts==null)facts=Facts.of(events);return facts;}
+        Range(long from,long to,List<Event> events) {
+            this.from=from; this.to=to; this.events=events;
+        }
+        float combatReward() {
+            if (!combatReady) {combat=AgentWatcher.combatReward(events);combatReady=true;}
+            return combat;
+        }
+        float strategyReward() {
+            if (!strategyReady) {strategy=AgentWatcher.strategyReward(events);strategyReady=true;}
+            return strategy;
+        }
+    }
+    private static final Range EMPTY = new Range(0,0,List.of());
     private static final class AgentLog {
         final ArrayDeque<Event> events = new ArrayDeque<>();
         final Range[] ranges = new Range[4];
@@ -64,15 +113,20 @@ public final class AgentEvents {
 
     /** Immutable shared snapshot; recording or pruning invalidates every cached range for this agent. */
     public static List<Event> sharedBetween(UUID agent, long from, long to) {
+        return sharedRange(agent,from,to).events;
+    }
+
+    static Range sharedRange(UUID agent,long from,long to) {
         AgentLog entry = LOGS.get(agent);
-        if (entry == null || entry.events.isEmpty()) return List.of();
+        if (entry == null || entry.events.isEmpty()) return EMPTY;
         for (Range range : entry.ranges) {
-            if (range != null && range.from == from && range.to == to) return range.events;
+            if (range != null && range.from == from && range.to == to) return range;
         }
         List<Event> snapshot = List.copyOf(between(agent, from, to));
-        entry.ranges[entry.next] = new Range(from, to, snapshot);
+        Range range = new Range(from,to,snapshot);
+        entry.ranges[entry.next] = range;
         entry.next = (entry.next + 1) % entry.ranges.length;
-        return snapshot;
+        return range;
     }
 
     public static void prune(long now) {

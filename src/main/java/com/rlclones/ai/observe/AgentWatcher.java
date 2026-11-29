@@ -160,12 +160,12 @@ public final class AgentWatcher {
             return;
         }
         Entity enemy = agent.level().getEntity(t.enemyId);
-        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.tick, now);
-        int action = inferAction(agent, t, enemy, events);
+        var range = AgentEvents.sharedRange(agent.getUUID(), t.tick, now);
+        int action = inferAction(agent, t, enemy, range.facts());
         if (action < 0) {
             return;
         }
-        float reward = combatReward(events) - 0.01f * (now - t.tick);
+        float reward = range.combatReward() - 0.01f * (now - t.tick);
         boolean agentDied = !agent.isAlive();
         boolean enemyGone = enemy == null || !enemy.isAlive() || enemy.isRemoved();
         Brain b = brain.get();
@@ -183,7 +183,7 @@ public final class AgentWatcher {
         }
     }
 
-    private static float combatReward(List<AgentEvents.Event> events) {
+    static float combatReward(List<AgentEvents.Event> events) {
         float r = 0;
         for (AgentEvents.Event e : events) {
             switch (e.kind()) {
@@ -201,27 +201,15 @@ public final class AgentWatcher {
     }
 
     /** Infer the discrete combat action from what was visible during the interval. */
-    private int inferAction(Player agent, Trace t, Entity enemy, List<AgentEvents.Event> events) {
-        for (int i = events.size() - 1; i >= 0; i--) {
-            AgentEvents.Event e = events.get(i);
-            if (e.kind() == AgentEvents.Kind.ATTACK) {
-                if ((e.flags() & AgentEvents.FLAG_CRIT) != 0) {
-                    return CombatAction.CRIT_ATTACK.ordinal();
-                }
-                if ((e.flags() & AgentEvents.FLAG_SPRINT) != 0) {
-                    return CombatAction.SPRINT_ATTACK.ordinal();
-                }
-                return CombatAction.ATTACK.ordinal();
-            }
+    private int inferAction(Player agent, Trace t, Entity enemy, AgentEvents.Facts facts) {
+        AgentEvents.Event attack=facts.latestAttack();
+        if(attack!=null){
+            if((attack.flags()&AgentEvents.FLAG_CRIT)!=0)return CombatAction.CRIT_ATTACK.ordinal();
+            if((attack.flags()&AgentEvents.FLAG_SPRINT)!=0)return CombatAction.SPRINT_ATTACK.ordinal();
+            return CombatAction.ATTACK.ordinal();
         }
-        for (AgentEvents.Event e : events) {
-            if (e.kind() == AgentEvents.Kind.PILLAR) {
-                return CombatAction.PILLAR.ordinal();
-            }
-            if (e.kind() == AgentEvents.Kind.SHOOT) {
-                return CombatAction.SHOOT.ordinal();
-            }
-        }
+        if(facts.firstSpecial()==AgentEvents.Kind.PILLAR)return CombatAction.PILLAR.ordinal();
+        if(facts.firstSpecial()==AgentEvents.Kind.SHOOT)return CombatAction.SHOOT.ordinal();
         if (agent.isBlocking()) {
             return CombatAction.BLOCK.ordinal();
         }
@@ -275,10 +263,10 @@ public final class AgentWatcher {
         if (t.stratState < 0) {
             return;
         }
-        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.stratTick, now);
-        Option option = inferOption(agent, t, events, now);
+        var range = AgentEvents.sharedRange(agent.getUUID(), t.stratTick, now);
+        Option option = inferOption(agent, t, range.facts(), now);
         long dt = Math.max(1, now - t.stratTick);
-        float reward = strategyReward(events) - 0.005f * dt;
+        float reward = range.strategyReward() - 0.005f * dt;
         float dh = agent.getHealth() - t.stratHp;
         if (dh > 0) {
             reward += dh * 0.3f;
@@ -298,7 +286,7 @@ public final class AgentWatcher {
         }
     }
 
-    private static float strategyReward(List<AgentEvents.Event> events) {
+    static float strategyReward(List<AgentEvents.Event> events) {
         float r = 0;
         for (AgentEvents.Event e : events) {
             switch (e.kind()) {
@@ -318,54 +306,14 @@ public final class AgentWatcher {
         return r;
     }
 
-    private Option inferOption(Player agent, Trace t, List<AgentEvents.Event> events, long now) {
-        boolean fought = false;
-        boolean hunted = false;
-        boolean ate = false;
-        boolean picked = false;
-        boolean logs = false;
-        boolean ores = false;
-        boolean crafted = false;
-        for (AgentEvents.Event e : events) {
-            switch (e.kind()) {
-                case ATTACK, DEALT, KILL_HOSTILE -> {
-                    if (e.kind() == AgentEvents.Kind.KILL_HOSTILE || (e.flags() & AgentEvents.FLAG_HOSTILE) != 0) {
-                        fought = true;
-                    } else {
-                        hunted = true;
-                    }
-                }
-                case KILL_ANIMAL -> hunted = true;
-                case EAT -> ate = true;
-                case PICKUP -> picked = true;
-                case BREAK_LOG -> logs = true;
-                case BREAK_ORE -> ores = true;
-                case CRAFT -> crafted = true;
-                default -> {
-                }
-            }
-        }
-        if (ate || (agent.isUsingItem() && agent.getUseItem().isEdible())) {
-            return Option.EAT;
-        }
-        if (fought) {
-            return Option.FIGHT;
-        }
-        if (crafted || agent.containerMenu != agent.inventoryMenu) {
-            return Option.CRAFT;
-        }
-        if (hunted) {
-            return Option.HUNT;
-        }
-        if (logs) {
-            return Option.GATHER_WOOD;
-        }
-        if (ores) {
-            return Option.MINE;
-        }
-        if (picked) {
-            return Option.COLLECT;
-        }
+    private Option inferOption(Player agent, Trace t, AgentEvents.Facts facts, long now) {
+        if(facts.has(AgentEvents.ATE)||(agent.isUsingItem()&&agent.getUseItem().isEdible()))return Option.EAT;
+        if(facts.has(AgentEvents.FOUGHT))return Option.FIGHT;
+        if(facts.has(AgentEvents.CRAFTED)||agent.containerMenu!=agent.inventoryMenu)return Option.CRAFT;
+        if(facts.has(AgentEvents.HUNTED))return Option.HUNT;
+        if(facts.has(AgentEvents.LOGS_BROKEN))return Option.GATHER_WOOD;
+        if(facts.has(AgentEvents.ORES_BROKEN))return Option.MINE;
+        if(facts.has(AgentEvents.PICKED))return Option.COLLECT;
         Vec3 moved = agent.position().subtract(t.stratPos);
         double dist = Math.sqrt(moved.x * moved.x + moved.z * moved.z);
         List<Perception.Seen> threats = Senses.threats(perception, agent, now, 24);
