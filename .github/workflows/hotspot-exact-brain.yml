@@ -1,0 +1,29 @@
+name: Exact fixed-input Brain replay lab
+on:
+  push:
+    branches: [optimization/hotspot-exact-brain-replay-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare baseline and lazy replay branch
+        run: python3 scripts/compare-exact-brain.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate 4dda3107fe0f4a8a5240341fd0a60e2ca391a80b --output "$RUNNER_TEMP/exact-brain"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-brain-replay
+          path: ${{ runner.temp }}/exact-brain/
+          if-no-files-found: warn
