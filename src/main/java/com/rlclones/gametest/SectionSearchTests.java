@@ -331,4 +331,80 @@ public final class SectionSearchTests {
         }finally{saved.forEach((p,state)->level.setBlock(p,state,2));}
         h.succeed();
     }
+
+    // Compare all three traversal strategies on exactly the same world state.
+    private static volatile long adaptiveBenchSink;
+    private static Iterable<BlockPos> adaptiveCandidates(ServerLevel level,BlockPos min,BlockPos max,TerrainSections.Target target,int mode){
+        return switch(mode){
+            case 0 -> BlockPos.betweenClosed(min,max);
+            case 1 -> TerrainSections.positions(level,min,max,target);
+            case 2 -> TerrainSections.positionsOrLive(level,min,max,target);
+            default -> throw new IllegalArgumentException("unknown traversal");
+        };
+    }
+    private static long adaptiveScan(ServerLevel level,BlockPos min,BlockPos max,TerrainSections.Target target,int mode){
+        long hash=1;
+        for(var p:adaptiveCandidates(level,min,max,target,mode))
+            if(target.matches(level.getBlockState(p)))hash=31*hash+p.asLong();
+        return hash;
+    }
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=200)
+    public static void adaptiveFarmFixedInputThreeWayBenchmark(GameTestHelper h){
+        var level=h.getLevel();
+        var center=h.absolutePos(new BlockPos(7,2,7)).atY(level.getMaxBuildHeight()-40);
+        var min=center.offset(-6,-2,-6);var max=center.offset(6,1,6);
+        var saved=new LinkedHashMap<BlockPos,BlockState>();
+        for(var p:BlockPos.betweenClosed(min,max))saved.put(p.immutable(),level.getBlockState(p));
+        try{
+            for(int cx=min.getX()>>4;cx<=max.getX()>>4;cx++)
+                for(int cz=min.getZ()>>4;cz<=max.getZ()>>4;cz++)
+                    h.assertTrue(level.getChunk(cx,cz,net.minecraft.world.level.chunk.ChunkStatus.FULL,false)
+                        instanceof net.minecraft.world.level.chunk.LevelChunk,"fixed benchmark requires loaded chunks");
+            for(String density:List.of("empty","sparse","mixed","soil","dense","empty")){
+                int n=0;
+                for(var p:saved.keySet()){
+                    var state=switch(density){
+                        case "sparse" -> n%19==0?Blocks.HAY_BLOCK.defaultBlockState():Blocks.AIR.defaultBlockState();
+                        case "mixed" -> p.getY()==center.getY()-1?Blocks.DIRT.defaultBlockState():
+                            p.getY()==center.getY()&&n%3==0?Blocks.HAY_BLOCK.defaultBlockState():Blocks.AIR.defaultBlockState();
+                        case "soil" -> p.getY()==center.getY()-1?Blocks.DIRT.defaultBlockState():Blocks.AIR.defaultBlockState();
+                        case "dense" -> Blocks.DIRT.defaultBlockState();
+                        default -> Blocks.AIR.defaultBlockState();
+                    };
+                    level.setBlock(p,state,2);n++;
+                }
+                for(var target:List.of(TerrainSections.Target.FARM_PLANTS,TerrainSections.Target.FARM_TILLABLE)){
+                    var expected=terrainReference(level,min,max,target);
+                    for(int mode=0;mode<3;mode++){
+                        var actual=new ArrayList<BlockPos>();
+                        for(var p:adaptiveCandidates(level,min,max,target,mode))
+                            if(target.matches(level.getBlockState(p)))actual.add(p.immutable());
+                        h.assertTrue(expected.equals(actual),"matching positions and traversal order: "+density+" "+target+" "+mode);
+                    }
+                    var candidate=TerrainSections.positionsOrLive(level,min,max,target);
+                    long volume=(max.getX()-min.getX()+1L)*(max.getY()-min.getY()+1L)*(max.getZ()-min.getZ()+1L);
+                    int budget=(int)Math.max(1,Math.min(256,volume/3));
+                    h.assertTrue((candidate instanceof List)==(expected.size()<=budget),"adaptive density path");
+                    long hash=adaptiveScan(level,min,max,target,0);
+                    for(int k=0;k<100;k++)for(int mode=0;mode<3;mode++)adaptiveBenchSink=adaptiveScan(level,min,max,target,mode);
+                    long[][] times=new long[3][9];
+                    for(int round=0;round<9;round++)for(int pass=0;pass<3;pass++){
+                        int mode=(round+pass)%3;
+                        long sum=0,start=System.nanoTime();
+                        for(int k=0;k<100;k++)sum+=adaptiveScan(level,min,max,target,mode);
+                        times[mode][round]=System.nanoTime()-start;
+                        adaptiveBenchSink=sum;
+                        h.assertTrue(sum==100L*hash,"fixed input checksum");
+                    }
+                    for(var samples:times)Arrays.sort(samples);
+                    System.out.printf(Locale.ROOT,
+                        "FARM-ADAPTIVE density=%s target=%s matches=%d path=%s live_ns=%d index_ns=%d adaptive_ns=%d index_ratio=%.4f adaptive_ratio=%.4f%n",
+                        density,target,expected.size(),candidate instanceof List?"index":"live",
+                        times[0][4],times[1][4],times[2][4],(double)times[1][4]/times[0][4],(double)times[2][4]/times[0][4]);
+                }
+            }
+        }finally{saved.forEach((p,state)->level.setBlock(p,state,2));}
+        h.succeed();
+    }
+
 }
