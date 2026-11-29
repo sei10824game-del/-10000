@@ -1,0 +1,9 @@
+import java.util.*;
+import jdk.incubator.vector.*;
+public final class VectorGeometryAudit {
+    static final VectorSpecies<Double> S=DoubleVector.SPECIES_PREFERRED;
+    static void vector(PackedGeometryAudit.Packed p,double x,double y,double z,double[] out){int i=0,n=p.x.length;for(;i<S.loopBound(n);i+=S.length()){var a=DoubleVector.fromArray(S,p.x,i).sub(x);var b=DoubleVector.fromArray(S,p.y,i).sub(y);var c=DoubleVector.fromArray(S,p.z,i).sub(z);a.mul(a).add(b.mul(b)).add(c.mul(c)).intoArray(out,i);}for(;i<n;i++){double a=p.x[i]-x,b=p.y[i]-y,c=p.z[i]-z;out[i]=a*a+b*b+c*c;}}
+    static volatile double sink;
+    static long bench(boolean vector,int n){var p=new PackedGeometryAudit.Packed(PackedGeometryAudit.points(n,new Random(31),0));double[] out=new double[n];double sum=0;long t=System.nanoTime();for(int j=0;j<30000;j++){double x=j*.001;if(vector)vector(p,x,1,2,out);else PackedGeometryAudit.packed(p,x,1,2,out);sum+=out[j%n];}sink=sum;return System.nanoTime()-t;}
+    public static void main(String[] args){Random r=new Random(32);long checks=0;for(int n:new int[]{1,7,31,128,257,1024})for(int j=0;j<1000;j++){double c=j%2==0?0:29_999_000;var p=new PackedGeometryAudit.Packed(PackedGeometryAudit.points(n,r,c));double[] a=new double[n],b=new double[n];PackedGeometryAudit.packed(p,c,c,c,a);vector(p,c,c,c,b);for(int i=0;i<n;i++){if(Double.doubleToRawLongBits(a[i])!=Double.doubleToRawLongBits(b[i]))throw new AssertionError();checks++;}}System.out.println("VECTOR lanes="+S.length()+" raw-bit checks="+checks);for(int n:new int[]{32,256,1024}){for(int i=0;i<5;i++){bench(false,n);bench(true,n);}long[] a=new long[7],b=new long[7];for(int i=0;i<7;i++){if(i%2==0){a[i]=bench(false,n);b[i]=bench(true,n);}else{b[i]=bench(true,n);a[i]=bench(false,n);}}Arrays.sort(a);Arrays.sort(b);System.out.printf("n=%d scalar=%.3f vector=%.3f ratio=%.3f%n",n,a[3]/1e6,b[3]/1e6,(double)a[3]/b[3]);}}
+}
