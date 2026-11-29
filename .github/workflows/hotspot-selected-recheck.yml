@@ -1,0 +1,36 @@
+name: Selected hotspots independent confirmation
+on:
+  push:
+    branches: [optimization/hotspot-selected-recheck-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        clones: [100,300]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Confirm combined candidate with five pairs
+        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 5 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/selection"
+      - name: Screen
+        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/selection/comparison.csv" | tee "$RUNNER_TEMP/selection/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selected-${{ matrix.clones }}
+          path: ${{ runner.temp }}/selection/
+          if-no-files-found: warn
