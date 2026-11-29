@@ -12,10 +12,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
@@ -45,7 +43,7 @@ public final class AgentWatcher {
     private final Supplier<Brain> brain;
     private final ToLongFunction<Entity> sinceEnemyAttack;
     private final Map<UUID, Trace> traces = new HashMap<>();
-    private final Set<UUID> seen = new HashSet<>();
+    private final ObservationMarks seen = new ObservationMarks(MAX_WATCHED);
     public long observedTransitions;
 
     public AgentWatcher(ServerPlayer self, Perception perception, Supplier<Brain> brain, ToLongFunction<Entity> sinceEnemyAttack) {
@@ -96,7 +94,8 @@ public final class AgentWatcher {
             t.tick = now;
             t.pos = agent.position();
         }
-        traces.keySet().retainAll(seen);
+        traces.keySet().removeIf(seen::missing);
+        seen.clear();
     }
 
     private void observeWork(ServerPlayer agent,long from,long now) {
