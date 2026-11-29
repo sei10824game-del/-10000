@@ -1,0 +1,102 @@
+name: Profiling tools bootstrap
+on:
+  push:
+    branches: [optimization/hotspot-jvm-lab-20261129]
+    paths: [.github/workflows/profiling-tools.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  spark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch official Forge 1.20.1 release and verify SHA-512
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/spark"
+          cd "$RUNNER_TEMP/spark"
+          curl --fail --location --retry 3 --max-time 90 --proto '=https' \
+            -A 'rlclones-profiling-tools/1.0' \
+            https://api.modrinth.com/v2/version/4FXHDE9F -o release.json
+          jq -e '.id == "4FXHDE9F" and (.loaders | index("forge") != null) and (.game_versions | index("1.20.1") != null)' release.json >/dev/null
+          url=$(jq -er '.files[] | select(.primary == true and .filename == "spark-1.10.53-forge.jar") | .url' release.json)
+          hash=$(jq -er '.files[] | select(.primary == true and .filename == "spark-1.10.53-forge.jar") | .hashes.sha512' release.json)
+          test "$url" = "https://cdn.modrinth.com/data/l6YH9Als/versions/4FXHDE9F/spark-1.10.53-forge.jar"
+          curl --fail --location --retry 3 --max-time 120 --proto '=https' "$url" -o spark-1.10.53-forge.jar
+          printf '%s  %s\n' "$hash" spark-1.10.53-forge.jar | sha512sum --check
+          unzip -tq spark-1.10.53-forge.jar
+          printf '%s\n' "$hash" > spark-sha512.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spark-forge-1.20.1-verified
+          path: |
+            ${{ runner.temp }}/spark/spark-1.10.53-forge.jar
+            ${{ runner.temp }}/spark/spark-sha512.txt
+          if-no-files-found: error
+  java-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Fetch pinned async-profiler Linux x64 release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/profiling-tools"
+          cd "$RUNNER_TEMP/profiling-tools"
+          gh api repos/async-profiler/async-profiler/releases/tags/v4.6 > release.json
+          asset=async-profiler-4.6-linux-x64.tar.gz
+          url=$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .browser_download_url' release.json)
+          digest=$(jq -er --arg n "$asset" '.assets[] | select(.name == $n) | .digest // empty' release.json)
+          test "$url" = "https://github.com/async-profiler/async-profiler/releases/download/v4.6/$asset"
+          test "${digest%%:*}" = sha256
+          curl --fail --location --retry 3 --max-time 120 --proto '=https' "$url" -o "$asset"
+          printf '%s  %s\n' "${digest#sha256:}" "$asset" | sha256sum --check
+          mkdir extracted
+          tar -xzf "$asset" -C extracted
+          asprof=$(find extracted -type f -name asprof -print -quit)
+          test -x "$asprof"
+          "$asprof" --version | tee async-profiler-version.txt
+          sha256sum "$asset" > async-profiler-sha256.txt
+      - name: Record a synthetic Java workload with JFR and async-profiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/profiling-tools"
+          java -version
+          cat > ProfilerSmoke.java <<'JAVA'
+          public class ProfilerSmoke {
+              public static void main(String[] args) {
+                  long end = System.nanoTime() + 3000000000L;
+                  long n = 1;
+                  while (System.nanoTime() < end) n = n * 31 + 17;
+                  System.out.println(n);
+              }
+          }
+          JAVA
+          javac ProfilerSmoke.java
+          java "-XX:StartFlightRecording=filename=$PWD/jdk-smoke.jfr,settings=profile,dumponexit=true" ProfilerSmoke
+          jfr summary jdk-smoke.jfr > jdk-jfr-summary.txt
+          lib=$(find "$PWD/extracted" -type f -name libasyncProfiler.so -print -quit)
+          test -f "$lib"
+          java "-agentpath:$lib=start,event=wall,file=$PWD/async-smoke.html" ProfilerSmoke
+          test -s async-smoke.html
+          test -s jdk-smoke.jfr
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: java-profiling-tools-and-smoke-results
+          path: |
+            ${{ runner.temp }}/profiling-tools/async-profiler-4.6-linux-x64.tar.gz
+            ${{ runner.temp }}/profiling-tools/async-profiler-sha256.txt
+            ${{ runner.temp }}/profiling-tools/async-profiler-version.txt
+            ${{ runner.temp }}/profiling-tools/jdk-jfr-summary.txt
+            ${{ runner.temp }}/profiling-tools/async-smoke.html
+          if-no-files-found: warn
