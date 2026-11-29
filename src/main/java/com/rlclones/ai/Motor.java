@@ -1084,17 +1084,25 @@ public final class Motor {
         // Vanilla treats progress >= 1 as instant breaking. Zero-hardness blocks
         // (grass, flowers, torches...) may legitimately return positive infinity.
         boolean instant = progress >= 1.0F;
+        // A denied/invalid break must not create a stage-zero crack or leave
+        // a stale mining claim. Positive infinity is a valid instant break.
+        if (!instant && (!(progress > 0.0F) || !Float.isFinite(progress))) {
+            resetMining();
+            mineDebug = "no valid breaking progress";
+            mineDebugNumber = 0;
+            return false;
+        }
         if (instant) {
             breakProgress = 1.0F;
-            lastProgressAt = lastMineCall;
-        } else if (progress > 0 && Float.isFinite(progress)) {
+            mineDebug = "instant break";
+        } else {
             breakProgress += progress;
-            lastProgressAt = lastMineCall;
         }
+        lastProgressAt = lastMineCall;
         if (instant || self.tickCount % 4 == 0) {
             self.swing(InteractionHand.MAIN_HAND);
         }
-        if (!instant) {
+        if (!instant && breakProgress < 1.0F) {
             int stage = (int) (breakProgress * 10.0F);
             if (stage != breakStage) {
                 level.destroyBlockProgress(self.getId(), pos, Math.min(stage, 9));
