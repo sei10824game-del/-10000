@@ -37,3 +37,10 @@ No implementation merge or test run is represented by this documentation commit.
 - Exact replay test and comparison script copied from c519e14 into the canonical branch (191818a, 5553c10). Verification workflow 0699eea now compares the actual checked-out HEAD for 10/100/300 clones, adds build/unit tests, fixed-input replay comparison and in-game regression. No production optimization changes in this batch.
 - Previous workflow compared a pinned old candidate rather than the evolving branch. The new workflow fixes this.
 - CI execution/results not yet obtained; do not treat 0699eea as a released build. Next: obtain logs, check baseline failures, then port eligible optimizations one at a time.
+
+## ReplayBuffer consolidation audit
+- Source blobs verified locally: eager 61776604923926aba356777b8dbc368fbeeea523; lazy 7a446468addf356f929dd862b2e7a3ee909f5b3b. Compiled both with javac --release 17 and executed on OpenJDK 21.
+- Standalone comparison: 369152 seeded samples, 369 serialization/restore/merge checkpoints across 9 capacities, identical SHA-256 03faae468b97c2ff9b5d0880cf69f02c634d580ab6b82890051095116760939e.
+- Actual ReplayBuffer capacity in Brain is 4096; observed backing array slots eager/lazy: empty 4096/16, 64 transitions 4096/64, 256 transitions 4096/256, 1024 transitions 4096/1024, full 4096/4096. This is reference-array slot count, not total JVM heap or MSPT.
+- Regression test ReplayBufferParityTest added at 6ddf743; the standalone equivalent passed, repository JUnit/Forge CI not yet verified. Lazy implementation remains on existing hotspot-brain-compression branch; do not adopt solely on slot savings because previous reported MSPT improvements were below screening threshold. No new branch, no production code modified.
+- Canonical workflow run lookup returned no PR runs; push logs remain unavailable through that lookup.
