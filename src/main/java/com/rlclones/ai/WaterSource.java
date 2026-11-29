@@ -51,7 +51,7 @@ public final class WaterSource {
     private int tracedStage = -1;
     @Nullable
     private BlockPos lastStand;
-    private int waitFrom;
+    private long waitFrom;
 
     /** Which of the four cells are springs (diagnostics). */
     private String springs() {
@@ -403,9 +403,9 @@ public final class WaterSource {
                         break;
                     }
                 }
-                if (corner == null || source(cells.get(0)) && source(cells.get(3))) {
+                if (corner == null) {
                     stage = 4;
-                    waitFrom = ticks;
+                    waitFrom = level().getGameTime();
                     return Status.WORKING;
                 }
                 if (!hasBucket(self, true)) {
@@ -420,7 +420,7 @@ public final class WaterSource {
                         debug = "poured " + pours + " at " + corner.toShortString();
                         trace("pour" + cells.indexOf(corner) + (source(corner) ? "+" : "-") + springs());
                         stage = source(cells.get(0)) && source(cells.get(3)) ? 4 : 2;
-                        waitFrom = ticks;
+                        waitFrom = level().getGameTime();
                     }
                 }
             }
@@ -432,7 +432,7 @@ public final class WaterSource {
                     }
                 }
                 if (sources < 4) {
-                    if (ticks - waitFrom < 60) {
+                    if (level().getGameTime() - waitFrom < 60) {
                         return Status.WORKING; // the other two corners fill in a moment
                     }
                     if (ticks < 2900) {
