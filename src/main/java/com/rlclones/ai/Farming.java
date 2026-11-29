@@ -1,6 +1,7 @@
 package com.rlclones.ai;
 
 import com.rlclones.Config;
+import com.rlclones.ai.util.WaterMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -198,7 +199,7 @@ public final class Farming {
     /** R-25: the plot being worked: tilled and sown cell by cell, nothing else in between, until it is done. */
     private final java.util.ArrayDeque<BlockPos> lot = new java.util.ArrayDeque<>();
 
-    private void planLot(ServerLevel level, BlockPos first) {
+    private void planLot(ServerLevel level, BlockPos first, WaterMap water) {
         lot.clear();
         java.util.ArrayDeque<BlockPos> todo = new java.util.ArrayDeque<>();
         java.util.Set<BlockPos> seen = new java.util.HashSet<>();
@@ -207,7 +208,7 @@ public final class Farming {
         int n = Math.max(1, seedCount());
         while (!todo.isEmpty() && lot.size() < n) {
             BlockPos p = todo.poll();
-            if (!tillable(level, p)) {
+            if (!tillable(level, p, water)) {
                 continue;
             }
             lot.add(p);
@@ -245,11 +246,15 @@ public final class Farming {
     }
 
     private boolean tillable(ServerLevel level, BlockPos pos) {
+        return tillable(level,pos,null);
+    }
+
+    private boolean tillable(ServerLevel level, BlockPos pos, WaterMap water) {
         BlockState st = level.getBlockState(pos);
         if (!(st.is(Blocks.GRASS_BLOCK) || st.is(Blocks.DIRT) || st.is(Blocks.DIRT_PATH) || st.is(Blocks.COARSE_DIRT) || st.is(Blocks.ROOTED_DIRT))) {
             return false;
         }
-        return level.getBlockState(pos.above()).isAir() && nearWater(level, pos) && bright(level, pos.above());
+        return level.getBlockState(pos.above()).isAir() && (water==null?nearWater(level,pos):water.near(pos)) && bright(level, pos.above());
     }
 
     /** Crops only take where there is light (sky or a lamp). */
@@ -301,6 +306,7 @@ public final class Farming {
         boolean hoe = hoeSlot(self) >= 0;
         boolean breaking = Config.get(Config.ALLOW_BLOCK_BREAKING, true);
         BlockPos feet = self.blockPosition();
+        WaterMap water=new WaterMap(feet,p->level.getFluidState(p).is(FluidTags.WATER));
         BlockPos best = null;
         double bestScore = Double.MAX_VALUE;
         while (!lot.isEmpty() && seeds) {
@@ -311,7 +317,7 @@ public final class Farming {
             } else if (st(level, p).getBlock() instanceof FarmBlock && level.getBlockState(p.above()).isAir()) {
                 out[0] = Job.PLANT;
                 return p;
-            } else if (hoe && tillable(level, p)) {
+            } else if (hoe && tillable(level, p, water)) {
                 out[0] = Job.TILL;
                 return p;
             } else {
@@ -325,7 +331,7 @@ public final class Farming {
                 j = Job.HARVEST;
             } else if (seeds && st.getBlock() instanceof FarmBlock && level.getBlockState(p.above()).isAir() && bright(level, p.above())) {
                 j = Job.PLANT;
-            } else if (seeds && hoe && tillable(level, p)) {
+            } else if (seeds && hoe && tillable(level, p, water)) {
                 j = Job.TILL;
             } else if (breaking && seedCount() < 4 && isGrass(st)) {
                 j = Job.SEEDS; // cut grass: wheat seeds drop from it
@@ -372,7 +378,7 @@ public final class Farming {
             boolean wantDirt = false;
             for (BlockPos p : BlockPos.betweenClosed(feet.offset(-RADIUS, -2, -RADIUS), feet.offset(RADIUS, 1, RADIUS))) {
                 BlockState st = level.getBlockState(p);
-                boolean darkSoil = soilish(st) && level.getBlockState(p.above()).isAir() && nearWater(level, p) && !bright(level, p.above());
+                boolean darkSoil = soilish(st) && level.getBlockState(p.above()).isAir() && water.near(p) && !bright(level, p.above());
                 boolean bankSpot = !darkSoil && bank(level, p);
                 if (!darkSoil && !bankSpot) {
                     continue;
@@ -415,7 +421,7 @@ public final class Farming {
             }
         }
         if (best != null && out[0] == Job.TILL && lot.isEmpty()) {
-            planLot(level, best); // R-25: as many cells as there are seeds, in one go
+            planLot(level, best, water); // R-25: as many cells as there are seeds, in one go
         }
         return best;
     }
