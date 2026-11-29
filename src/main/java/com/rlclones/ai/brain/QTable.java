@@ -68,7 +68,20 @@ public final class QTable {
         return map.int2ObjectEntrySet();
     }
 
+    private static int validMask(int length, int mask) {
+        return length == Integer.SIZE ? mask : mask & ((1 << length) - 1);
+    }
+
     public static float max(Entry e, int mask) {
+        int allowed = validMask(e.q.length, mask);
+        if (Integer.bitCount(allowed) * 2 <= e.q.length) {
+            float best = Float.NEGATIVE_INFINITY;
+            for (int m = allowed; m != 0; m &= m - 1) {
+                int a = Integer.numberOfTrailingZeros(m);
+                if (e.q[a] > best) best = e.q[a];
+            }
+            return best == Float.NEGATIVE_INFINITY ? 0f : best;
+        }
         float best = Float.NEGATIVE_INFINITY;
         for (int a = 0; a < e.q.length; a++) {
             if ((mask & (1 << a)) != 0 && e.q[a] > best) {
@@ -79,6 +92,24 @@ public final class QTable {
     }
 
     public static int argmax(Entry e, int mask, Random random) {
+        int allowed = validMask(e.q.length, mask);
+        if (Integer.bitCount(allowed) * 2 <= e.q.length) {
+            int best = -1, ties = 0;
+            float bestQ = Float.NEGATIVE_INFINITY;
+            for (int m = allowed; m != 0; m &= m - 1) {
+                int a = Integer.numberOfTrailingZeros(m);
+                float q = e.q[a];
+                if (q > bestQ + 1e-6f) {
+                    bestQ = q;
+                    best = a;
+                    ties = 1;
+                } else if (Math.abs(q - bestQ) <= 1e-6f) {
+                    ties++;
+                    if (random.nextInt(ties) == 0) best = a;
+                }
+            }
+            return best;
+        }
         int best = -1;
         float bestQ = Float.NEGATIVE_INFINITY;
         int ties = 0;
