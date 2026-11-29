@@ -75,6 +75,10 @@ public final class AgentEvents {
         if (entry == null || entry.events.isEmpty()) {
             return List.of();
         }
+        return between(entry, from, to);
+    }
+
+    private static List<Event> between(AgentLog entry, long from, long to) {
         List<Event> out = new ArrayList<>();
         if(entry.ordered){
             // Most readers ask for the last few ticks. Scan from the newest
@@ -96,10 +100,16 @@ public final class AgentEvents {
     public static List<Event> sharedBetween(UUID agent, long from, long to) {
         AgentLog entry = LOGS.get(agent);
         if (entry == null || entry.events.isEmpty()) return List.of();
+        // No event can satisfy an empty interval, or an interval disjoint
+        // from an ordered log. Keep these misses out of the shared cache.
+        if (from >= to || (entry.ordered &&
+                (entry.events.peekLast().tick() <= from || entry.events.peekFirst().tick() > to))) {
+            return List.of();
+        }
         for (Range range : entry.ranges) {
             if (range != null && range.from == from && range.to == to) return range.events;
         }
-        List<Event> snapshot = List.copyOf(between(agent, from, to));
+        List<Event> snapshot = List.copyOf(between(entry, from, to));
         entry.ranges[entry.next] = new Range(from, to, snapshot);
         entry.next = (entry.next + 1) % entry.ranges.length;
         return snapshot;

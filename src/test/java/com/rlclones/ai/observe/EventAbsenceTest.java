@@ -38,6 +38,34 @@ class EventAbsenceTest {
             }
         } finally {AgentEvents.clear();}
     }
+    @Test void sharedRangeBoundsPreserveInclusiveEndAndOutOfOrderEvents() {
+        UUID id = new UUID(8, 9);
+        AgentEvents.clear();
+        try {
+            var kind = AgentEvents.Kind.ATTACK;
+            AgentEvents.record(id, 10, kind, 1, 1, 0);
+            AgentEvents.record(id, 20, kind, 1, 2, 0);
+            assertTrue(AgentEvents.sharedBetween(id, 20, 30).isEmpty());
+            assertTrue(AgentEvents.sharedBetween(id, 0, 9).isEmpty());
+            assertTrue(AgentEvents.sharedBetween(id, 10, 10).isEmpty());
+            assertTrue(AgentEvents.sharedBetween(id, 20, 10).isEmpty());
+            assertEquals(List.of(new AgentEvents.Event(10, kind, 1, 1, 0)),
+                    AgentEvents.sharedBetween(id, 0, 10));
+            var snapshot = AgentEvents.sharedBetween(id, 10, 20);
+            assertEquals(List.of(new AgentEvents.Event(20, kind, 1, 2, 0)), snapshot);
+            assertThrows(UnsupportedOperationException.class, snapshot::clear);
+            AgentEvents.record(id, 5, kind, 1, 3, 0);
+            assertEquals(List.of(new AgentEvents.Event(5, kind, 1, 3, 0)),
+                    AgentEvents.sharedBetween(id, 0, 9));
+            assertEquals(List.of(new AgentEvents.Event(20, kind, 1, 2, 0)),
+                    AgentEvents.sharedBetween(id, 15, 25));
+            AgentEvents.record(id, 25, kind, 1, 4, 0);
+            assertEquals(2, AgentEvents.sharedBetween(id, 15, 25).size());
+            assertEquals(1, snapshot.size());
+            AgentEvents.prune(226);
+            assertTrue(AgentEvents.sharedBetween(id, 0, 100).isEmpty());
+        } finally { AgentEvents.clear(); }
+    }
     @Test void capacityEvictionRemovesLastKind(){
         UUID id=new UUID(4,5);
         AgentEvents.clear();
