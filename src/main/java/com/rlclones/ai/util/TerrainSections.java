@@ -31,12 +31,13 @@ public final class TerrainSections {
     private static final class Matches {
         final BitSet bits=new BitSet(4096);
         int[] offsets;
+        SharedClip sharedClip;
         int[] offsets() {
             if(offsets==null)offsets=bits.stream().toArray();
             return offsets;
         }
         void update(int index,boolean match) {
-            if(bits.get(index)!=match){bits.set(index,match);offsets=null;}
+            if(bits.get(index)!=match){bits.set(index,match);offsets=null;if(sharedClip!=null)sharedClip.changed(index);}
         }
     }
     private static final class Entry {
@@ -122,7 +123,7 @@ public final class TerrainSections {
      * No BlockPos is constructed for a rejected dense query. Relative coordinates
      * avoid BlockPos.asLong coordinate truncation; sorting ordinals preserves Z/Y/X.
      */
-    private static List<BlockPos> packedBoundedPositions(Level level,BlockPos min,BlockPos max,Target target,int limit,boolean clipped) {
+    private static List<BlockPos> packedBoundedPositions(Level level,BlockPos min,BlockPos max,Target target,int limit,boolean clipped,boolean share) {
         int lowY=Math.max(min.getY(),level.getMinBuildHeight()),highY=Math.min(max.getY(),level.getMaxBuildHeight()-1);
         if(lowY>highY)return List.of();
         long wx=max.getX()-(long)min.getX()+1,hy=highY-(long)lowY+1,dz=max.getZ()-(long)min.getZ()+1;
@@ -138,7 +139,7 @@ public final class TerrainSections {
                 var section=chunk.getSection(chunk.getSectionIndex(sy<<4));
                 if(section.hasOnlyAir())continue;
                 if(clipped){
-                    if(!appendClipped(section,target,sx<<4,sy<<4,sz<<4,min,max,lowY,highY,width,height,buffer))return null;
+                    if(!appendClipped(section,target,sx<<4,sy<<4,sz<<4,min,max,lowY,highY,width,height,buffer,share))return null;
                 }else for(int packed:offsets(section,target)){
                     int x=(sx<<4)+(packed&15),z=(sz<<4)+((packed>>4)&15),y=(sy<<4)+(packed>>8);
                     if(x<min.getX()||x>max.getX()||y<lowY||y>highY||z<min.getZ()||z>max.getZ())continue;
@@ -170,11 +171,23 @@ public final class TerrainSections {
     /** Read the versioned bitset under the same monitor as cache updates.
      * No full section offset array is allocated on this path. */
     private static synchronized boolean appendClipped(LevelChunkSection section,Target target,int ox,int oy,int oz,
-            BlockPos min,BlockPos max,int lowY,int highY,int width,int height,OrdinalBuffer buffer){
+            BlockPos min,BlockPos max,int lowY,int highY,int width,int height,OrdinalBuffer buffer,boolean share){
         int lx=Math.max(0,min.getX()-ox),hx=Math.min(15,max.getX()-ox);
         int ly=Math.max(0,lowY-oy),hy=Math.min(15,highY-oy);
         int lz=Math.max(0,min.getZ()-oz),hz=Math.min(15,max.getZ()-oz);
-        BitSet bits=matches(section,target).bits;
+        Matches match=matches(section,target);
+        BitSet bits=match.bits;
+        if(share){
+            if(match.sharedClip==null)match.sharedClip=new SharedClip();
+            int[] cached=match.sharedClip.lookup(bits,lx,hx,lz,hz,ly,hy);
+            if(cached!=null){
+                for(int p:cached){
+                    int x=ox+(p&15),y=oy+(p>>8),z=oz+((p>>4)&15);
+                    if(!buffer.add(((z-min.getZ())*height+(y-lowY))*width+(x-min.getX())))return false;
+                }
+                return true;
+            }
+        }
         for(int p=SectionBits.nextClipped(bits,0,lx,hx,lz,hz,ly,hy);p>=0;
                 p=SectionBits.nextClipped(bits,p+1,lx,hx,lz,hz,ly,hy)){
             int x=ox+(p&15),y=oy+(p>>8),z=oz+((p>>4)&15);
@@ -184,7 +197,7 @@ public final class TerrainSections {
     }
     /** Preserve callers that formerly used live reads if any chunk is not already loaded. */
     public static Iterable<BlockPos> positionsOrLive(Level level,BlockPos min,BlockPos max,Target target) {
-        return adaptivePositions(level,min,max,target,2);
+        return adaptivePositions(level,min,max,target,3);
     }
     /** Experimental benchmark control; never used by production AI callers. */
     public static Iterable<BlockPos> positionsOrLiveObjectBaseline(Level level,BlockPos min,BlockPos max,Target target) {
@@ -193,6 +206,9 @@ public final class TerrainSections {
     public static Iterable<BlockPos> positionsOrLivePackedBaseline(Level level,BlockPos min,BlockPos max,Target target) {
         return adaptivePositions(level,min,max,target,1);
     }
+    public static Iterable<BlockPos> positionsOrLiveClippedBaseline(Level level,BlockPos min,BlockPos max,Target target) {
+        return adaptivePositions(level,min,max,target,2);
+    }
     private static Iterable<BlockPos> adaptivePositions(Level level,BlockPos min,BlockPos max,Target target,int mode) {
         for(int x=min.getX()>>4;x<=max.getX()>>4;x++)
             for(int z=min.getZ()>>4;z<=max.getZ()>>4;z++)
@@ -200,7 +216,7 @@ public final class TerrainSections {
                     return BlockPos.betweenClosed(min,max);
         long volume=(max.getX()-(long)min.getX()+1)*(max.getY()-(long)min.getY()+1)*(max.getZ()-(long)min.getZ()+1);
         int budget=(int)Math.max(1,Math.min(256,volume/3));
-        var sparse=mode==0?boundedPositions(level,min,max,target,budget):packedBoundedPositions(level,min,max,target,budget,mode==2);
+        var sparse=mode==0?boundedPositions(level,min,max,target,budget):packedBoundedPositions(level,min,max,target,budget,mode>=2,mode==3);
         return sparse==null?BlockPos.betweenClosed(min,max):sparse;
     }
     private TerrainSections() {}
