@@ -28,3 +28,12 @@ The stable/default branch is not changed until release gates are met.
 6. Release a JAR only after integration gates pass. Do not claim tests were run without logs.
 
 No implementation merge or test run is represented by this documentation commit.
+
+## Consolidation progress (2026-11-29)
+- Canonical branch retained; no new branches.
+- Initial audit compared the selected branch against 15 other candidate tips (one tool batch reached its call limit). RL-save-integrated d734053 differs from its common ancestor 217eb662 only by a workflow, so do not copy the whole old branch.
+- Current TerrainSections contains natural-leaf acceleration absent from the experimental farm lineage. Do not replace the whole file with the farm branch version; port isolated changes only after benchmarks.
+- Current ReplayBuffer has the original eager capacity allocation; lazy growth (4dda310) is not integrated. Prior user-reported exact replay passed, but whole-world performance benefit is not established; hold.
+- Exact replay test and comparison script copied from c519e14 into the canonical branch (191818a, 5553c10). Verification workflow 0699eea now compares the actual checked-out HEAD for 10/100/300 clones, adds build/unit tests, fixed-input replay comparison and in-game regression. No production optimization changes in this batch.
+- Previous workflow compared a pinned old candidate rather than the evolving branch. The new workflow fixes this.
+- CI execution/results not yet obtained; do not treat 0699eea as a released build. Next: obtain logs, check baseline failures, then port eligible optimizations one at a time.
