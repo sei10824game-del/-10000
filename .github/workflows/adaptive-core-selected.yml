@@ -25,6 +25,7 @@ jobs:
             -f description="Validation started; open Actions run" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
   regression:
+    if: ${{ !contains(github.event.head_commit.message || '', '[targeted-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -54,6 +55,7 @@ jobs:
             ${{ runner.temp }}/exact-brain/
           if-no-files-found: warn
   baseline-regression:
+    if: ${{ !contains(github.event.head_commit.message || '', '[targeted-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -81,7 +83,7 @@ jobs:
           path: run/logs/
           if-no-files-found: warn
   compare:
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[regression-only]') }}
+    if: ${{ github.event_name != 'push' || (!contains(github.event.head_commit.message, '[regression-only]') && !contains(github.event.head_commit.message, '[targeted-only]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -133,9 +135,71 @@ jobs:
           path: ${{ runner.temp }}/selected/
           if-no-files-found: warn
 
+  targeted:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[targeted-only]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        revision: [baseline, candidate]
+        repeat: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision == 'baseline' && '1f351f21eab2fd30defc9c3319b88f2105008bd0' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Select original two test methods only in disposable checkout
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("src/main/java/com/rlclones/gametest/CloneGameTests.java")
+          s = p.read_text()
+          keep = {"twoClonesTakeDifferentBlocks", "buildsAHomeWhenItHasPlentyOfWood"}
+          seen = set()
+          pattern = r"(?m)^([ \t]*@GameTest\([^)]*\)\s*\n)([ \t]*public static void ([A-Za-z0-9_]+)\s*\()"
+          def select(m):
+              if m.group(3) in keep:
+                  seen.add(m.group(3))
+                  return m.group(0)
+              return m.group(2)
+          s = re.sub(pattern, select, s)
+          if seen != keep or len(re.findall(r"(?m)^\s*@GameTest\(", s)) != 2:
+              raise SystemExit("unexpected source layout; refusing incomplete selection")
+          p.write_text(s)
+          PY
+      - name: Run isolated diagnostic
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones runGameTestServer 2>&1 | tee targeted.log
+      - name: Check that both original tests executed
+        if: always()
+        run: |
+          if test -f targeted.log; then
+            sed -n '/GAME TESTS COMPLETE/,+10p' targeted.log | tee "$GITHUB_STEP_SUMMARY"
+            grep -q '2 GAME TESTS COMPLETE' targeted.log
+          else
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: targeted-${{ matrix.revision }}-${{ matrix.repeat }}
+          path: |
+            targeted.log
+            run/logs/
+          if-no-files-found: warn
+
   report:
     if: always()
-    needs: [announce, regression, baseline-regression, compare]
+    needs: [announce, regression, baseline-regression, compare, targeted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -147,6 +211,7 @@ jobs:
           REGRESSION: ${{ needs.regression.result }}
           COMPARE: ${{ needs.compare.result }}
           BASELINE: ${{ needs.baseline-regression.result }}
+          TARGETED: ${{ needs.targeted.result }}
         run: |
           state=failure
           description="Validation incomplete or failed; inspect logs"
@@ -157,7 +222,10 @@ jobs:
             state=error
             description="Validation cancelled; no adoption decision"
           fi
-          if [ "$COMPARE" = skipped ]; then
+          if [ "$TARGETED" != skipped ]; then
+            state=failure
+            description="Targeted diagnostic only; review test logs"
+          elif [ "$COMPARE" = skipped ]; then
             state=failure
             description="Regression-only run; inspect baseline and candidate logs"
           fi
