@@ -155,6 +155,7 @@ public final class Perception {
                 && (e instanceof LivingEntity || e instanceof ItemEntity || e instanceof PrimedTnt || e instanceof net.minecraft.world.entity.AreaEffectCloud
                 || isRetrievable(e));
         candidates.clear();
+        clearViewBatch();
         if (full) farSeen.clear();
         for (Entity e : level.getEntities(self, self.getBoundingBox().inflate(reach), wanted)) {
             var geometry = EntityGeometry.sample(e);
@@ -175,6 +176,7 @@ public final class Perception {
                 }
             }
         }
+        flushViewBatch(eye);
         candidates.sort();
         Prof.add(Prof.P_ENTITIES, pe);
         long pv = Prof.t();
@@ -230,12 +232,38 @@ public final class Perception {
 
     /** Reject off-screen candidates before the bounded LOS budget; keep farSeen unfiltered
      * so turning the head still finds distant entities between full queries. */
-    private void offerInView(Entity e, Vec3 eye, EntityGeometry.Sample geometry, double centerDistanceSquared) {
-        Vec3 center = geometry.center();
-        double radius = geometry.radius();
-        if (inFov(eye, center, radius, Math.sqrt(centerDistanceSquared))) {
-            candidates.offer(e, e.distanceToSqr(eye));
+    private com.rlclones.ai.util.ViewKernel.Batch viewBatch;
+    private Entity[] viewEntities;
+
+    private void clearViewBatch() {
+        if(viewBatch!=null){
+            java.util.Arrays.fill(viewEntities,0,viewBatch.size(),null);
+            viewBatch.clear();
         }
+    }
+
+    private void flushViewBatch(Vec3 eye) {
+        if(viewBatch==null||viewBatch.size()==0)return;
+        int mask=viewBatch.visibleMask();
+        while(mask!=0){
+            int i=Integer.numberOfTrailingZeros(mask);
+            Entity e=viewEntities[i];
+            candidates.offer(e,e.distanceToSqr(eye));
+            mask&=mask-1;
+        }
+        clearViewBatch();
+    }
+
+    private void offerInView(Entity e, Vec3 eye, EntityGeometry.Sample geometry, double centerDistanceSquared) {
+        if(viewBatch==null){
+            viewBatch=new com.rlclones.ai.util.ViewKernel.Batch();
+            viewEntities=new Entity[com.rlclones.ai.util.ViewKernel.Batch.CAPACITY];
+        }
+        Vec3 center=geometry.center();
+        viewEntities[viewBatch.size()]=e;
+        viewBatch.add(center.x-eye.x,center.y-eye.y,center.z-eye.z,geometry.radius(),Math.sqrt(centerDistanceSquared),
+                self.getYHeadRot(),self.getXRot(),Config.get(Config.FOV_HORIZONTAL,102.0)*0.5,Config.get(Config.FOV_VERTICAL,70.0)*0.5);
+        if(viewBatch.size()==com.rlclones.ai.util.ViewKernel.Batch.CAPACITY)flushViewBatch(eye);
     }
 
     private static final double NEAR = 24.0;

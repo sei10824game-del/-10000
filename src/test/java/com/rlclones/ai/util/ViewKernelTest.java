@@ -22,4 +22,30 @@ class ViewKernelTest {
             assertEquals(original(x,y,z,radius,dist,yaw,pitch,hf,vf),ViewKernel.inFov(x,y,z,radius,dist,yaw,pitch,hf,vf));
         }
     }
+
+    @Test void earlyRejectionAndBatchesMatchReferenceBitForBit() {
+        Random r=new Random(10824);
+        var batch=new ViewKernel.Batch();
+        double[] special={Double.NaN,Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY,-0.0,0.0,0.2,1,100};
+        for(int n=0;n<10000;n++){
+            int size=n%17,expected=0;
+            for(int i=0;i<size;i++){
+                double x=r.nextDouble()*512-256,y=r.nextDouble()*512-256,z=r.nextDouble()*512-256;
+                double radius=r.nextDouble()*10,dist=Math.sqrt(x*x+y*y+z*z);
+                float yaw=r.nextFloat()*720-360,pitch=r.nextFloat()*180-90;
+                double hf=15+r.nextDouble()*75,vf=15+r.nextDouble()*40;
+                if(n%7==0)x=special[r.nextInt(special.length)];
+                if(n%11==0)dist=special[r.nextInt(special.length)];
+                if(n%13==0)yaw=(float)special[r.nextInt(special.length)];
+                boolean ref=original(x,y,z,radius,dist,yaw,pitch,hf,vf);
+                assertEquals(ref,ViewKernel.inFovEarly(x,y,z,radius,dist,yaw,pitch,hf,vf));
+                batch.add(x,y,z,radius,dist,yaw,pitch,hf,vf);
+                if(ref)expected|=1<<i;
+            }
+            assertEquals(size,batch.size());
+            assertEquals(expected,batch.visibleMask());
+            batch.clear();
+            assertEquals(0,batch.visibleMask());
+        }
+    }
 }
