@@ -1,0 +1,41 @@
+name: Spark tracking call diagnosis
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/spark-tracking-diagnosis.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tracking-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Count real tracking calls without skipping updates
+        run: |
+          python3 scripts/diagnose-tracking.py --revision 7456db8bd9ca0ac0280c38426bcec4af4d4757e3 --count ${{ matrix.count }} --output "$RUNNER_TEMP/tracking"
+      - name: Report diagnostic
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/tracking/tracking-probe.json"; then
+            cat "$RUNNER_TEMP/tracking/tracking-probe.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracking-probe-${{ matrix.count }}
+          path: ${{ runner.temp }}/tracking/
+          if-no-files-found: warn
