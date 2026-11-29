@@ -109,4 +109,30 @@ public final class RecoveryTests {
             h.assertTrue(c.getCloneBrain().recovery.trials()==0,"new goal cannot give credit to an earlier trial");h.succeed();
         });
     }
+
+    @GameTest(template="arena",batch="recovery",timeoutTicks=40)
+    public static void motorLeaseResetPreservesHarvestIntent(GameTestHelper h) {
+        var c=GearRecipeTests.clone(h);
+        var level=h.getLevel();
+        var p=h.absolutePos(new BlockPos(9,2,7));
+        h.setBlock(new BlockPos(9,2,7),Blocks.STONE);
+        var me=c.getUUID();
+        var other=java.util.UUID.randomUUID();
+        long now=level.getGameTime();
+        try {
+            h.assertTrue(com.rlclones.ai.BlockClaims.claim(level,p,me,now),"controller reserves target");
+            h.assertTrue(com.rlclones.ai.BlockClaims.active(level,p,c,now),"motor starts mining");
+            com.rlclones.ai.BlockClaims.releaseActive(level,p,me);
+            h.assertTrue(com.rlclones.ai.BlockClaims.takenByOther(level,p,other,now),"motor reset retains controller intent");
+            h.assertFalse(com.rlclones.ai.BlockClaims.claim(level,p,other,now),"second clone cannot acquire reserved target");
+            h.assertTrue(com.rlclones.ai.BlockClaims.takenByOther(level,p,other,now+3),"intent outlasts short motor lease");
+            com.rlclones.ai.BlockClaims.release(level,p,me);
+            h.assertFalse(com.rlclones.ai.BlockClaims.takenByOther(level,p,other,now),"abandoned target released");
+            h.assertTrue(com.rlclones.ai.BlockClaims.active(level,p,c,now),"standalone mining lease");
+            h.assertFalse(com.rlclones.ai.BlockClaims.takenByOther(level,p,other,now+3),"standalone lease still expires");
+        } finally {
+            com.rlclones.ai.BlockClaims.release(level,p,me);
+        }
+        h.succeed();
+    }
 }
