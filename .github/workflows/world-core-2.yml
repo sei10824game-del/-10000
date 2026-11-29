@@ -1,0 +1,39 @@
+name: World Core 2 experimental validation
+on:
+  push:
+    branches: [optimization/world-core-2-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: world-core-2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        clones: [10, 100, 300]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare fixed world seed population
+        run: python3 scripts/compare-population.py --baseline 1f351f21eab2fd30defc9c3319b88f2105008bd0 --candidate HEAD --counts ${{ matrix.clones }} --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/world-core"
+      - name: Screen performance without claiming behavior equivalence
+        run: python3 scripts/screen-world-core.py "$RUNNER_TEMP/world-core/comparison.csv" | tee "$RUNNER_TEMP/world-core/screen.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: world-core-${{ matrix.clones }}
+          path: ${{ runner.temp }}/world-core/
+          if-no-files-found: warn
