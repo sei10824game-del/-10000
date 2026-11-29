@@ -23,6 +23,7 @@ minecraft {
         configureEach {
             workingDirectory project.file('run')
             property 'forge.logging.console.level', 'info'
+            property 'rlclones.parallelView', System.getenv('RLCLONES_PARALLEL_VIEW') ?: 'false'
             mods {
                 "${mod_id}" {
                     source sourceSets.main

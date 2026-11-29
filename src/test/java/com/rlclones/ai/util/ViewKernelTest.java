@@ -48,4 +48,26 @@ class ViewKernelTest {
             assertEquals(0,batch.visibleMask());
         }
     }
+
+    @Test void parallelAndSerialLargeBatchesMatchOriginal(){
+        Random r=new Random(10824);
+        var batch=new ViewKernel.Batch(1024);
+        boolean[] expected=new boolean[1024],serial=new boolean[1024],parallel=new boolean[1024];
+        for(int n=0;n<128;n++){
+            int count=switch(n%6){case 0->0;case 1->255;case 2->256;case 3->257;case 4->1024;default->r.nextInt(1025);};
+            for(int k=0;k<count;k++){
+                double x=r.nextDouble()*512-256,y=r.nextDouble()*512-256,z=r.nextDouble()*512-256;
+                double radius=r.nextDouble()*8,dist=Math.sqrt(x*x+y*y+z*z);
+                float yaw=r.nextFloat()*720-360,pitch=r.nextFloat()*180-90;
+                if(k%97==0)x=Double.NaN;
+                expected[k]=original(x,y,z,radius,dist,yaw,pitch,51,35);
+                batch.add(x,y,z,radius,dist,yaw,pitch,51,35);
+            }
+            batch.fillVisible(serial,false);batch.fillVisible(parallel,true);
+            for(int k=0;k<count;k++){
+                assertEquals(expected[k],serial[k]);assertEquals(expected[k],parallel[k]);
+            }
+            batch.clear();
+        }
+    }
 }

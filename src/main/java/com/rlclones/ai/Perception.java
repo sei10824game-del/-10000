@@ -234,6 +234,8 @@ public final class Perception {
      * so turning the head still finds distant entities between full queries. */
     private com.rlclones.ai.util.ViewKernel.Batch viewBatch;
     private Entity[] viewEntities;
+    private boolean[] parallelViewResults;
+    private static final boolean PARALLEL_VIEW=Boolean.getBoolean("rlclones.parallelView");
 
     private void clearViewBatch() {
         if(viewBatch!=null){
@@ -244,6 +246,15 @@ public final class Perception {
 
     private void flushViewBatch(Vec3 eye) {
         if(viewBatch==null||viewBatch.size()==0)return;
+        if(PARALLEL_VIEW){
+            viewBatch.fillVisible(parallelViewResults,true);
+            for(int i=0;i<viewBatch.size();i++)if(parallelViewResults[i]){
+                Entity e=viewEntities[i];
+                candidates.offer(e,e.distanceToSqr(eye));
+            }
+            clearViewBatch();
+            return;
+        }
         int mask=viewBatch.visibleMask();
         while(mask!=0){
             int i=Integer.numberOfTrailingZeros(mask);
@@ -256,14 +267,16 @@ public final class Perception {
 
     private void offerInView(Entity e, Vec3 eye, EntityGeometry.Sample geometry, double centerDistanceSquared) {
         if(viewBatch==null){
-            viewBatch=new com.rlclones.ai.util.ViewKernel.Batch();
-            viewEntities=new Entity[com.rlclones.ai.util.ViewKernel.Batch.CAPACITY];
+            int capacity=PARALLEL_VIEW?256:com.rlclones.ai.util.ViewKernel.Batch.CAPACITY;
+            viewBatch=new com.rlclones.ai.util.ViewKernel.Batch(capacity);
+            viewEntities=new Entity[capacity];
+            if(PARALLEL_VIEW)parallelViewResults=new boolean[capacity];
         }
         Vec3 center=geometry.center();
         viewEntities[viewBatch.size()]=e;
         viewBatch.add(center.x-eye.x,center.y-eye.y,center.z-eye.z,geometry.radius(),Math.sqrt(centerDistanceSquared),
                 self.getYHeadRot(),self.getXRot(),Config.get(Config.FOV_HORIZONTAL,102.0)*0.5,Config.get(Config.FOV_VERTICAL,70.0)*0.5);
-        if(viewBatch.size()==com.rlclones.ai.util.ViewKernel.Batch.CAPACITY)flushViewBatch(eye);
+        if(viewBatch.size()==viewBatch.capacity())flushViewBatch(eye);
     }
 
     private static final double NEAR = 24.0;
