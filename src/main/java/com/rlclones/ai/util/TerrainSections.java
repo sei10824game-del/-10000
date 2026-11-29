@@ -12,13 +12,14 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Geometry only: shared exact target locations, not a clone's discoveries or visibility decisions. */
 public final class TerrainSections {
     public enum Target {
-        ORE, TABLE, FURNACE, LIT_CAMPFIRE;
+        ORE, TABLE, FURNACE, LIT_CAMPFIRE, CAKE;
         public boolean matches(BlockState s) {
             return switch(this) {
                 case ORE -> s.is(Tags.Blocks.ORES);
                 case TABLE -> s.is(Blocks.CRAFTING_TABLE);
                 case FURNACE -> s.is(Blocks.FURNACE);
                 case LIT_CAMPFIRE -> s.getBlock() instanceof CampfireBlock && s.getValue(CampfireBlock.LIT);
+                case CAKE -> s.getBlock() instanceof CakeBlock;
             };
         }
     }
@@ -99,6 +100,33 @@ public final class TerrainSections {
         }
         found.sort(ORDER);
         return found;
+    }
+    public record First(boolean complete,BlockPos pos) {}
+    /** First matching block in original Z/Y/X traversal. No candidate list or sort.
+     * Incomplete means a chunk was unavailable: callers must retain their live fallback. */
+    public static First firstIfLoaded(Level level,BlockPos min,BlockPos max,Target target) {
+        int lowY=Math.max(min.getY(),level.getMinBuildHeight()),highY=Math.min(max.getY(),level.getMaxBuildHeight()-1);
+        if(lowY>highY)return new First(true,null);
+        for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++)
+            if(!(level.getChunk(sx,sz,ChunkStatus.FULL,false) instanceof LevelChunk))return new First(false,null);
+        int bx=0,by=0,bz=0;
+        boolean found=false;
+        for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++){
+            var chunk=level.getChunk(sx,sz,ChunkStatus.FULL,false);
+            if(!(chunk instanceof LevelChunk))return new First(false,null);
+            for(int sy=lowY>>4;sy<=highY>>4;sy++){
+                var section=chunk.getSection(chunk.getSectionIndex(sy<<4));
+                if(section.hasOnlyAir())continue;
+                for(int packed:offsets(section,target)){
+                    int x=(sx<<4)+(packed&15),z=(sz<<4)+((packed>>4)&15),y=(sy<<4)+(packed>>8);
+                    if(x<min.getX()||x>max.getX()||y<lowY||y>highY||z<min.getZ()||z>max.getZ())continue;
+                    if(!found||z<bz||z==bz&&(y<by||y==by&&x<bx)){
+                        found=true;bx=x;by=y;bz=z;
+                    }
+                }
+            }
+        }
+        return new First(true,found?new BlockPos(bx,by,bz):null);
     }
     private TerrainSections() {}
 }

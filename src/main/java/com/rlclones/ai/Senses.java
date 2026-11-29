@@ -281,7 +281,16 @@ public final class Senses {
     public static BlockPos cakeNearby(net.minecraft.world.level.Level level, BlockPos feet, int r) {
         BlockPos min = feet.offset(-r, -1, -r);
         BlockPos max = feet.offset(r, 1, r);
-        // Limit the prefilter to normal server scans; preserve unusual callers and client behaviour.
+        // Reuse the versioned sparse cake index only for ordinary loaded server scans.
+        if(level instanceof net.minecraft.server.level.ServerLevel&&r>=3&&r<=16){
+            var first=com.rlclones.ai.util.TerrainSections.firstIfLoaded(level,min,max,
+                    com.rlclones.ai.util.TerrainSections.Target.CAKE);
+            if(first.complete()){
+                if(first.pos()==null)return null;
+                if(CAKE.test(level.getBlockState(first.pos())))return first.pos();
+            }
+        }
+        // Keep the original live fallback for unloaded chunks and unusual callers.
         var sections = level instanceof net.minecraft.server.level.ServerLevel && r >= 3 && r <= 16
                 ? new com.rlclones.ai.util.SectionPresence(level, min, max, CAKE) : null;
         for (BlockPos p : BlockPos.betweenClosed(min, max)) {

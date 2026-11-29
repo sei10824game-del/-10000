@@ -286,4 +286,30 @@ public final class SectionSearchTests {
         h.succeed();
     }
 
+
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=80)
+    public static void sparseFirstPreservesCakeTraversalAndLiveEdits(GameTestHelper h){
+        var level=h.getLevel();
+        var center=h.absolutePos(new BlockPos(7,2,7)).atY(level.getMaxBuildHeight()-40);
+        var min=center.offset(-5,-1,-5);var max=center.offset(5,1,5);
+        var a=center.offset(5,1,-4);var b=center.offset(-5,-1,4);var c=center.offset(-4,1,-4);
+        var saved=new LinkedHashMap<BlockPos,BlockState>();
+        for(var p:List.of(a,b,c))saved.put(p,level.getBlockState(p));
+        var target=TerrainSections.Target.CAKE;
+        try{
+            for(int phase=0;phase<6;phase++){
+                var p=List.of(a,b,c,c,a,b).get(phase);
+                level.setBlock(p,phase<3?Blocks.CAKE.defaultBlockState():Blocks.AIR.defaultBlockState(),2);
+                var expected=terrainReference(level,min,max,target);
+                var actual=TerrainSections.firstIfLoaded(level,min,max,target);
+                h.assertTrue(actual.complete(),"local query is loaded");
+                h.assertTrue(Objects.equals(expected.isEmpty()?null:expected.get(0),actual.pos()),"first match preserves order");
+                h.assertTrue(Objects.equals(cakeReference(level,center,5),com.rlclones.ai.Senses.cakeNearby(level,center,5)),"cake search matches live reference");
+            }
+        }finally{saved.forEach((p,state)->level.setBlock(p,state,2));}
+        var far=new BlockPos(29999984,level.getMinBuildHeight()+32,29999984);
+        h.assertTrue(!TerrainSections.firstIfLoaded(level,far,far.offset(3,2,3),target).complete(),"unknown chunk falls back");
+        h.assertTrue(level.getChunk(far.getX()>>4,far.getZ()>>4,net.minecraft.world.level.chunk.ChunkStatus.FULL,false)==null,"no chunk loaded");
+        h.succeed();
+    }
 }
