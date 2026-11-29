@@ -135,4 +135,32 @@ public final class RecoveryTests {
         }
         h.succeed();
     }
+
+    @GameTest(template="arena",batch="recovery",timeoutTicks=40)
+    public static void resourceExistenceMatchesNearestSelection(GameTestHelper h) {
+        var c=GearRecipeTests.clone(h);
+        var observer=c.controller().perception();
+        var level=h.getLevel();
+        var points=new BlockPos[]{h.absolutePos(new BlockPos(5,2,5)),h.absolutePos(new BlockPos(9,2,9)),h.absolutePos(new BlockPos(7,1,7))};
+        var previous=new net.minecraft.world.level.block.state.BlockState[points.length];
+        for(int i=0;i<points.length;i++)previous[i]=level.getBlockState(points[i]);
+        try {
+            for(int phase=0;phase<4;phase++){
+                for(int i=0;i<points.length;i++){
+                    var state=phase==0?Blocks.AIR.defaultBlockState():phase==1?Blocks.OAK_LOG.defaultBlockState():phase==2?Blocks.STONE.defaultBlockState():i%2==0?Blocks.OAK_LOG.defaultBlockState():Blocks.STONE.defaultBlockState();
+                    level.setBlock(points[i],state,2);
+                    observer.forgetBlock(points[i]);
+                    if(!state.isAir())observer.noteBlock(points[i]);
+                }
+                for(var kind:new com.rlclones.ai.Perception.BlockKind[]{com.rlclones.ai.Perception.BlockKind.LOG,com.rlclones.ai.Perception.BlockKind.STONE})
+                    for(double radius:new double[]{0,1,2,4,8,16,24,32,40}){
+                        boolean expected=com.rlclones.ai.Senses.nearestBlock(observer,c,kind,radius)!=null;
+                        h.assertTrue(expected==com.rlclones.ai.Senses.hasKnownResource(observer,c,kind,radius),"existence must match nearest result: "+kind+" radius "+radius+" phase "+phase);
+                    }
+            }
+        } finally {
+            for(int i=0;i<points.length;i++){observer.forgetBlock(points[i]);level.setBlock(points[i],previous[i],2);}
+        }
+        h.succeed();
+    }
 }
