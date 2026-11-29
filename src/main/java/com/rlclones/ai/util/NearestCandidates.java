@@ -24,6 +24,18 @@ public final class NearestCandidates<T> {
         return size;
     }
 
+    /** When full, a candidate that cannot displace the worst retained entry
+     * cannot affect this batch even if it passes the caller's expensive filter.
+     * Equal distances favor the earlier encounter, as in offer(). */
+    public boolean mayAccept(double distance) {
+        if(sorted)throw new IllegalStateException("clear before offering another batch");
+        if(size<heap.length)return true;
+        heapify();
+        return Double.compare(distance,heap[0].distance)<0;
+    }
+
+    public boolean full(){return size==heap.length;}
+
     public void offer(T value, double distance) {
         if (sorted) throw new IllegalStateException("clear before offering another batch");
         long arrival = sequence++;

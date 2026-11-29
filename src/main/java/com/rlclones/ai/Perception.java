@@ -229,11 +229,16 @@ public final class Perception {
     /** Reject off-screen candidates before the bounded LOS budget; keep farSeen unfiltered
      * so turning the head still finds distant entities between full queries. */
     private void offerInView(Entity e, Vec3 eye) {
+        // Do not change the vision budget or encounter order. Once the existing
+        // nearest-candidate buffer is full, distant candidates cannot displace it.
+        boolean full=candidates.full();
+        double distance=full?e.distanceToSqr(eye):0;
+        if(full&&!candidates.mayAccept(distance))return;
         var geometry = EntityGeometry.sample(e);
         Vec3 center = geometry.center();
         double radius = geometry.radius();
         if (inFov(eye, center, radius, eye.distanceTo(center))) {
-            candidates.offer(e, e.distanceToSqr(eye));
+            candidates.offer(e, full?distance:e.distanceToSqr(eye));
         }
     }
 

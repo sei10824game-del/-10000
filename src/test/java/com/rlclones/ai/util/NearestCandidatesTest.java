@@ -83,4 +83,27 @@ class NearestCandidatesTest {
         nearest.sort();
         assertEquals("b", nearest.get(0));
     }
+
+    @Test void cutoffBeforeExpensiveFilterPreservesStableSelection() {
+        Random random=new Random(10824);
+        double[] special={Double.NaN,Double.POSITIVE_INFINITY,Double.NEGATIVE_INFINITY,-0.0,0.0,1.0,2.0};
+        for(int limit:new int[]{1,2,16,64}){
+            var original=new NearestCandidates<Candidate>(limit);
+            var optimized=new NearestCandidates<Candidate>(limit);
+            for(int round=0;round<500;round++){
+                int count=random.nextInt(1025);
+                for(int j=0;j<count;j++){
+                    double d=round%3==0?special[random.nextInt(special.length)]:round%3==1?random.nextInt(100):random.nextDouble();
+                    Candidate candidate=new Candidate(j,d);
+                    boolean passes=random.nextBoolean();
+                    if(passes)original.offer(candidate,d);
+                    if((!optimized.full()||optimized.mayAccept(d))&&passes)optimized.offer(candidate,d);
+                }
+                original.sort();optimized.sort();
+                assertEquals(original.size(),optimized.size());
+                for(int j=0;j<original.size();j++)assertSame(original.get(j),optimized.get(j));
+                original.clear();optimized.clear();
+            }
+        }
+    }
 }
