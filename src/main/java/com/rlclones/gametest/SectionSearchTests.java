@@ -309,4 +309,55 @@ public final class SectionSearchTests {
         }finally{level.setBlock(p,oldP,2);level.setBlock(q,oldQ,2);}
         h.succeed();
     }
+
+    // Benchmark fixed world states, not diverging autonomous simulations.
+    private static volatile long farmBenchSink;
+    private static long farmScan(ServerLevel level,BlockPos min,BlockPos max,TerrainSections.Target target,boolean indexed){
+        long sum=1;
+        Iterable<BlockPos> positions=indexed?TerrainSections.positionsOrLive(level,min,max,target):BlockPos.betweenClosed(min,max);
+        for(var pos:positions)if(target.matches(level.getBlockState(pos)))sum=31*sum+pos.asLong();
+        return sum;
+    }
+    @GameTest(template="arena",batch="terrain-cache",timeoutTicks=200)
+    public static void farmFixedInputBenchmark(GameTestHelper h){
+        var level=h.getLevel();
+        var center=h.absolutePos(new BlockPos(7,2,7)).atY(level.getMaxBuildHeight()-40);
+        var min=center.offset(-6,-2,-6);var max=center.offset(6,1,6);
+        var saved=new LinkedHashMap<BlockPos,BlockState>();
+        for(var p:BlockPos.betweenClosed(min,max))saved.put(p.immutable(),level.getBlockState(p));
+        try{
+            for(String density:List.of("empty","sparse","soil","dense")){
+                int n=0;
+                for(var p:saved.keySet()){
+                    var state=switch(density){
+                        case "sparse" -> n%19==0?Blocks.HAY_BLOCK.defaultBlockState():Blocks.AIR.defaultBlockState();
+                        case "soil" -> p.getY()==center.getY()-1?Blocks.DIRT.defaultBlockState():Blocks.AIR.defaultBlockState();
+                        case "dense" -> Blocks.DIRT.defaultBlockState();
+                        default -> Blocks.AIR.defaultBlockState();
+                    };
+                    level.setBlock(p,state,2);n++;
+                }
+                for(var target:List.of(TerrainSections.Target.FARM_PLANTS,TerrainSections.Target.FARM_TILLABLE)){
+                    var expected=terrainReference(level,min,max,target);
+                    var actual=new ArrayList<BlockPos>();
+                    for(var p:TerrainSections.positionsOrLive(level,min,max,target))
+                        if(target.matches(level.getBlockState(p)))actual.add(p.immutable());
+                    h.assertTrue(expected.equals(actual),"fixed farm candidate set and order");
+                    for(int k=0;k<100;k++){farmBenchSink=farmScan(level,min,max,target,false);farmBenchSink=farmScan(level,min,max,target,true);}
+                    long[] old=new long[7],fresh=new long[7];
+                    for(int round=0;round<7;round++)for(int pass=0;pass<2;pass++){
+                        boolean indexed=(round+pass)%2!=0;
+                        long start=System.nanoTime(),sum=0;
+                        for(int k=0;k<200;k++)sum+=farmScan(level,min,max,target,indexed);
+                        (indexed?fresh:old)[round]=System.nanoTime()-start;
+                        farmBenchSink=sum;
+                    }
+                    Arrays.sort(old);Arrays.sort(fresh);
+                    System.out.printf(Locale.ROOT,"FARM-FIXED density=%s target=%s matches=%d old_ns=%d index_ns=%d ratio=%.4f%n",
+                        density,target,expected.size(),old[3],fresh[3],(double)fresh[3]/old[3]);
+                }
+            }
+        }finally{saved.forEach((p,state)->level.setBlock(p,state,2));}
+        h.succeed();
+    }
 }

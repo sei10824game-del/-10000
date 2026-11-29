@@ -1,0 +1,32 @@
+name: Fixed input farm index benchmark
+on:
+  push:
+    branches: [optimization/hotspot-farm-fixed-input-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run section tests and fixed-input benchmark
+        run: bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_sections runGameTestServer
+      - name: Report measurements
+        if: always()
+        run: |
+          grep -a 'FARM-FIXED' run/logs/latest.log | tee "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: farm-fixed-logs
+          path: run/logs/
+          if-no-files-found: warn
