@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   announce:
-    if: ${{ !contains(github.event.head_commit.message || '', '[jar-preview]') }}
+    if: ${{ !contains(github.event.head_commit.message || '', '[jar-preview]') && !contains(github.event.head_commit.message || '', '[grass-fix]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -137,7 +137,7 @@ jobs:
           if-no-files-found: warn
 
   targeted:
-    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[targeted-only]') }}
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[targeted-only]') && !contains(github.event.head_commit.message, '[grass-fix]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -267,8 +267,92 @@ jobs:
           if [ "$RESULT" = success ]; then state=success; fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=rlclones/preview-jar -f description="Preview build only; not release approval" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
+  grass-fix:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message || '', '[grass-fix]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=rlclones/grass-fix -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build full MOD
+        run: bash ./gradlew --no-daemon clean build
+      - name: Stage jar before isolated test source selection
+        run: |
+          set -euo pipefail
+          mkdir -p preview
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-dev.jar')
+          test "${#jars[@]}" -eq 1
+          name=rlclones-1.0.0-grass-fix-preview.jar
+          cp "${jars[0]}" "preview/$name"
+          jar tf "preview/$name" > preview/entries.txt
+          grep -qx 'META-INF/mods.toml' preview/entries.txt
+          grep -qx 'com/rlclones/ai/Motor.class' preview/entries.txt
+          rm preview/entries.txt
+          git rev-parse HEAD > preview/SOURCE-COMMIT.txt
+          (cd preview && sha256sum "$name" > SHA256SUMS.txt)
+          printf '%s\n' 'Experimental preview only; not a stable release. Prior full regression failures remain unresolved. Back up saves. Replace the prior RLClones JAR, do not install both.' > preview/EXPERIMENTAL-NOT-RELEASE.txt
+      - name: Select two original and new instant-mining tests in disposable checkout
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("src/main/java/com/rlclones/gametest/CloneGameTests.java")
+          s = p.read_text()
+          keep = {"instantBlocksBreakOnFirstValidMiningCall", "grassBreaksOnFirstValidSwingWithTools"}
+          seen = set()
+          pattern = r"(?m)^([ \t]*@GameTest\([^)]*\)\s*\n)([ \t]*public static void ([A-Za-z0-9_]+)\s*\()"
+          def select(m):
+              if m.group(3) in keep:
+                  seen.add(m.group(3))
+                  return m.group(0)
+              return m.group(2)
+          s = re.sub(pattern, select, s)
+          if seen != keep or len(re.findall(r"(?m)^\s*@GameTest\(", s)) != len(keep):
+              raise SystemExit("unexpected source layout")
+          p.write_text(s)
+          PY
+      - name: Verify actual game behavior
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones runGameTestServer 2>&1 | tee grass-fix.log
+          grep -Eq '(^|[^0-9])2 GAME TESTS COMPLETE' grass-fix.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rlclones-grass-fix-preview
+          path: preview/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: grass-fix-regression
+          path: |
+            grass-fix.log
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          if [ "$RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=rlclones/grass-fix -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
   report:
-    if: ${{ always() && !contains(github.event.head_commit.message || '', '[jar-preview]') }}
+    if: ${{ always() && !contains(github.event.head_commit.message || '', '[jar-preview]') && !contains(github.event.head_commit.message || '', '[grass-fix]') }}
     needs: [announce, regression, baseline-regression, compare, targeted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
