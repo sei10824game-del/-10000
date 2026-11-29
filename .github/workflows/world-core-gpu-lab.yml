@@ -1,0 +1,35 @@
+name: World Core OpenCL compatibility lab
+on:
+  push:
+    branches: [optimization/world-core-gpu-lab-20261129]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-opencl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU OpenCL runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pocl-opencl-icd ocl-icd-libopencl1
+          python -m pip install numpy pyopencl
+      - name: Verify kernel on CPU OpenCL only
+        run: python experiments/gpu/distance_opencl.py --device cpu --require-device | tee "$RUNNER_TEMP/opencl-cpu.json" "$GITHUB_STEP_SUMMARY"
+      - name: Detect GPU without CPU fallback
+        run: python experiments/gpu/distance_opencl.py --device gpu | tee "$RUNNER_TEMP/opencl-gpu.json" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opencl-lab
+          path: |
+            ${{ runner.temp }}/opencl-cpu.json
+            ${{ runner.temp }}/opencl-gpu.json
+          if-no-files-found: warn
