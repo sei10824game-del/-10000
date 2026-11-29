@@ -43,4 +43,29 @@ class AgentEventsTest {
         AgentEvents.clear(); assertTrue(AgentEvents.sharedBetween(id, 0, 100).isEmpty());
         record(id, 90); assertEquals(1, AgentEvents.sharedBetween(id, 0, 100).size());
     }
+
+    @Test void recentCursorMatchesOriginalScanWithEqualAndOutOfOrderTicks(){
+        var random=new Random(10824);
+        UUID id=new UUID(1,2);
+        var reference=new ArrayDeque<AgentEvents.Event>();
+        long tick=0;
+        for(int i=0;i<10000;i++){
+            tick+=random.nextInt(3);
+            long at=i>=5000&&i%17==0?tick-12:tick;
+            var e=new AgentEvents.Event(at,AgentEvents.Kind.ATTACK,1,i,0);
+            AgentEvents.record(id,at,e.kind(),e.amount(),e.targetId(),e.flags());
+            reference.addLast(e);
+            while(!reference.isEmpty()&&(at-reference.peekFirst().tick()>200||reference.size()>256))reference.pollFirst();
+            if(i%31==0){
+                AgentEvents.prune(tick);
+                while(!reference.isEmpty()&&tick-reference.peekFirst().tick()>200)reference.pollFirst();
+            }
+            for(int j=0;j<4;j++){
+                long from=tick-random.nextInt(240),to=tick-random.nextInt(60);
+                var expected=reference.stream().filter(v->v.tick()>from&&v.tick()<=to).toList();
+                assertEquals(expected,AgentEvents.between(id,from,to));
+                assertEquals(expected,AgentEvents.sharedBetween(id,from,to));
+            }
+        }
+    }
 }

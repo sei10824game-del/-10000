@@ -30,6 +30,7 @@ public final class AgentEvents {
         final ArrayDeque<Event> events = new ArrayDeque<>();
         final Range[] ranges = new Range[4];
         int next;
+        boolean ordered=true;
         void invalidate() { java.util.Arrays.fill(ranges, null); next = 0; }
     }
     private static final Map<UUID, AgentLog> LOGS = new HashMap<>();
@@ -41,6 +42,7 @@ public final class AgentEvents {
         AgentLog entry = LOGS.computeIfAbsent(agent, k -> new AgentLog());
         entry.invalidate();
         ArrayDeque<Event> log = entry.events;
+        if(!log.isEmpty()&&tick<log.peekLast().tick())entry.ordered=false;
         log.addLast(new Event(tick, kind, amount, targetId, flags));
         while (!log.isEmpty() && (tick - log.peekFirst().tick() > KEEP_TICKS || log.size() > 256)) {
             log.pollFirst();
@@ -54,10 +56,18 @@ public final class AgentEvents {
             return List.of();
         }
         List<Event> out = new ArrayList<>();
-        for (Event e : entry.events) {
-            if (e.tick() > from && e.tick() <= to) {
-                out.add(e);
+        if(entry.ordered){
+            // Most readers ask for the last few ticks. Scan from the newest
+            // event and stop at the lower bound, then restore insertion order.
+            for(var it=entry.events.descendingIterator();it.hasNext();){
+                Event e=it.next();
+                if(e.tick()<=from)break;
+                if(e.tick()<=to)out.add(e);
             }
+            java.util.Collections.reverse(out);
+        }else{
+            // Retain original behavior for clock resets or out-of-order input.
+            for(Event e:entry.events)if(e.tick()>from&&e.tick()<=to)out.add(e);
         }
         return out;
     }
