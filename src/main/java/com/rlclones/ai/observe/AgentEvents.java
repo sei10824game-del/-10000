@@ -25,7 +25,52 @@ public final class AgentEvents {
     }
 
     private static final long KEEP_TICKS = 200;
-    private record Range(long from, long to, List<Event> events) {}
+    // Only event-derived facts are shared; observer state and Q-learning remain local.
+    record StrategyEvidence(float reward, boolean fought, boolean hunted, boolean ate,
+                            boolean picked, boolean logs, boolean ores, boolean crafted) {
+        static StrategyEvidence of(List<Event> events) {
+            float r = 0;
+            boolean fought = false, hunted = false, ate = false, picked = false;
+            boolean logs = false, ores = false, crafted = false;
+            for (Event e : events) {
+                switch (e.kind()) {
+                    case HURT -> r -= e.amount();
+                    case DEALT -> {
+                        r += (e.flags() & FLAG_HOSTILE) != 0 ? e.amount() * 0.2f : 0f;
+                        if ((e.flags() & FLAG_HOSTILE) != 0) fought = true; else hunted = true;
+                    }
+                    case ATTACK -> {
+                        if ((e.flags() & FLAG_HOSTILE) != 0) fought = true; else hunted = true;
+                    }
+                    case KILL_HOSTILE -> { r += 6f; fought = true; }
+                    case KILL_ANIMAL -> { r += 2f; hunted = true; }
+                    case DEATH -> r -= 30f;
+                    case PICKUP -> { r += Math.min(e.amount(), 5f) * 0.2f; picked = true; }
+                    case BREAK_LOG -> { r += 0.5f; logs = true; }
+                    case BREAK_ORE -> { r += 0.8f; ores = true; }
+                    case CRAFT -> { r += e.amount(); crafted = true; }
+                    case EAT -> ate = true;
+                    default -> {}
+                }
+            }
+            return new StrategyEvidence(r, fought, hunted, ate, picked, logs, ores, crafted);
+        }
+    }
+    private static final StrategyEvidence EMPTY_STRATEGY = StrategyEvidence.of(List.of());
+    private static final class Range {
+        final long from, to;
+        final List<Event> events;
+        private StrategyEvidence strategy;
+        Range(long from, long to, List<Event> events) {
+            this.from = from; this.to = to; this.events = events;
+        }
+        StrategyEvidence strategy() {
+            if (events.isEmpty()) return EMPTY_STRATEGY;
+            if (strategy == null) strategy = StrategyEvidence.of(events);
+            return strategy;
+        }
+    }
+    private static final Range EMPTY_RANGE = new Range(0, 0, List.of());
     private static final class AgentLog {
         final ArrayDeque<Event> events = new ArrayDeque<>();
         final Range[] ranges = new Range[4];
@@ -98,21 +143,27 @@ public final class AgentEvents {
 
     /** Immutable shared snapshot; recording or pruning invalidates every cached range for this agent. */
     public static List<Event> sharedBetween(UUID agent, long from, long to) {
+        return sharedRange(agent, from, to).events;
+    }
+
+    static StrategyEvidence sharedStrategy(UUID agent, long from, long to) {
+        return sharedRange(agent, from, to).strategy();
+    }
+
+    private static Range sharedRange(UUID agent, long from, long to) {
         AgentLog entry = LOGS.get(agent);
-        if (entry == null || entry.events.isEmpty()) return List.of();
-        // No event can satisfy an empty interval, or an interval disjoint
-        // from an ordered log. Keep these misses out of the shared cache.
+        if (entry == null || entry.events.isEmpty()) return EMPTY_RANGE;
         if (from >= to || (entry.ordered &&
                 (entry.events.peekLast().tick() <= from || entry.events.peekFirst().tick() > to))) {
-            return List.of();
+            return EMPTY_RANGE;
         }
         for (Range range : entry.ranges) {
-            if (range != null && range.from == from && range.to == to) return range.events;
+            if (range != null && range.from == from && range.to == to) return range;
         }
-        List<Event> snapshot = List.copyOf(between(entry, from, to));
-        entry.ranges[entry.next] = new Range(from, to, snapshot);
+        Range range = new Range(from, to, List.copyOf(between(entry, from, to)));
+        entry.ranges[entry.next] = range;
         entry.next = (entry.next + 1) % entry.ranges.length;
-        return snapshot;
+        return range;
     }
 
     public static void prune(long now) {

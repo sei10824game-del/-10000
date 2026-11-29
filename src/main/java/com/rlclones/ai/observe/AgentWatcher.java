@@ -277,10 +277,10 @@ public final class AgentWatcher {
         if (t.stratState < 0) {
             return;
         }
-        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.stratTick, now);
-        Option option = inferOption(agent, t, events, now);
+        AgentEvents.StrategyEvidence evidence = AgentEvents.sharedStrategy(agent.getUUID(), t.stratTick, now);
+        Option option = inferOption(agent, t, evidence, now);
         long dt = Math.max(1, now - t.stratTick);
-        float reward = strategyReward(events) - 0.005f * dt;
+        float reward = evidence.reward() - 0.005f * dt;
         float dh = agent.getHealth() - t.stratHp;
         if (dh > 0) {
             reward += dh * 0.3f;
@@ -300,72 +300,26 @@ public final class AgentWatcher {
         }
     }
 
-    private static float strategyReward(List<AgentEvents.Event> events) {
-        float r = 0;
-        for (AgentEvents.Event e : events) {
-            switch (e.kind()) {
-                case HURT -> r -= e.amount();
-                case DEALT -> r += (e.flags() & AgentEvents.FLAG_HOSTILE) != 0 ? e.amount() * 0.2f : 0f;
-                case KILL_HOSTILE -> r += 6f;
-                case KILL_ANIMAL -> r += 2f;
-                case DEATH -> r -= 30f;
-                case PICKUP -> r += Math.min(e.amount(), 5f) * 0.2f;
-                case BREAK_LOG -> r += 0.5f;
-                case BREAK_ORE -> r += 0.8f;
-                case CRAFT -> r += e.amount();
-                default -> {
-                }
-            }
-        }
-        return r;
-    }
-
-    private Option inferOption(Player agent, Trace t, List<AgentEvents.Event> events, long now) {
-        boolean fought = false;
-        boolean hunted = false;
-        boolean ate = false;
-        boolean picked = false;
-        boolean logs = false;
-        boolean ores = false;
-        boolean crafted = false;
-        for (AgentEvents.Event e : events) {
-            switch (e.kind()) {
-                case ATTACK, DEALT, KILL_HOSTILE -> {
-                    if (e.kind() == AgentEvents.Kind.KILL_HOSTILE || (e.flags() & AgentEvents.FLAG_HOSTILE) != 0) {
-                        fought = true;
-                    } else {
-                        hunted = true;
-                    }
-                }
-                case KILL_ANIMAL -> hunted = true;
-                case EAT -> ate = true;
-                case PICKUP -> picked = true;
-                case BREAK_LOG -> logs = true;
-                case BREAK_ORE -> ores = true;
-                case CRAFT -> crafted = true;
-                default -> {
-                }
-            }
-        }
-        if (ate || (agent.isUsingItem() && agent.getUseItem().isEdible())) {
+    private Option inferOption(Player agent, Trace t, AgentEvents.StrategyEvidence evidence, long now) {
+        if (evidence.ate() || (agent.isUsingItem() && agent.getUseItem().isEdible())) {
             return Option.EAT;
         }
-        if (fought) {
+        if (evidence.fought()) {
             return Option.FIGHT;
         }
-        if (crafted || agent.containerMenu != agent.inventoryMenu) {
+        if (evidence.crafted() || agent.containerMenu != agent.inventoryMenu) {
             return Option.CRAFT;
         }
-        if (hunted) {
+        if (evidence.hunted()) {
             return Option.HUNT;
         }
-        if (logs) {
+        if (evidence.logs()) {
             return Option.GATHER_WOOD;
         }
-        if (ores) {
+        if (evidence.ores()) {
             return Option.MINE;
         }
-        if (picked) {
+        if (evidence.picked()) {
             return Option.COLLECT;
         }
         Vec3 moved = agent.position().subtract(t.stratPos);

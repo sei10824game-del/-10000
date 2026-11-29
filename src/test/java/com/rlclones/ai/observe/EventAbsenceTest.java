@@ -66,6 +66,47 @@ class EventAbsenceTest {
             assertTrue(AgentEvents.sharedBetween(id, 0, 100).isEmpty());
         } finally { AgentEvents.clear(); }
     }
+    @Test void strategyFactsShareExactRewardAndInvalidateWithHistory() {
+        UUID id = new UUID(10, 11);
+        AgentEvents.clear();
+        try {
+            AgentEvents.record(id, 10, AgentEvents.Kind.HURT, 2f, 0, 0);
+            AgentEvents.record(id, 11, AgentEvents.Kind.DEALT, 3f, 0, AgentEvents.FLAG_HOSTILE);
+            AgentEvents.record(id, 12, AgentEvents.Kind.ATTACK, 0f, 0, 0);
+            AgentEvents.record(id, 13, AgentEvents.Kind.PICKUP, 9f, 0, 0);
+            AgentEvents.record(id, 14, AgentEvents.Kind.BREAK_LOG, 1f, 0, 0);
+            AgentEvents.record(id, 15, AgentEvents.Kind.BREAK_ORE, 1f, 0, 0);
+            AgentEvents.record(id, 16, AgentEvents.Kind.CRAFT, 0.3f, 0, 0);
+            AgentEvents.record(id, 17, AgentEvents.Kind.EAT, 1f, 0, 0);
+            AgentEvents.record(id, 18, AgentEvents.Kind.KILL_HOSTILE, 1f, 0, 0);
+            AgentEvents.record(id, 19, AgentEvents.Kind.KILL_ANIMAL, 1f, 0, 0);
+            AgentEvents.record(id, 20, AgentEvents.Kind.DEATH, 1f, 0, 0);
+            float expected = 0;
+            expected -= 2f;
+            expected += 3f * 0.2f;
+            expected += 5f * 0.2f;
+            expected += 0.5f;
+            expected += 0.8f;
+            expected += 0.3f;
+            expected += 6f;
+            expected += 2f;
+            expected -= 30f;
+            var evidence = AgentEvents.sharedStrategy(id, 0, 20);
+            assertEquals(Float.floatToIntBits(expected), Float.floatToIntBits(evidence.reward()));
+            assertTrue(evidence.fought() && evidence.hunted() && evidence.ate()
+                    && evidence.picked() && evidence.logs() && evidence.ores() && evidence.crafted());
+            assertSame(evidence, AgentEvents.sharedStrategy(id, 0, 20));
+            var empty = AgentEvents.sharedStrategy(id, 20, 30);
+            assertEquals(0f, empty.reward());
+            assertFalse(empty.fought() || empty.hunted() || empty.ate());
+            AgentEvents.record(id, 9, AgentEvents.Kind.HURT, 1f, 0, 0);
+            assertEquals(Float.floatToIntBits(expected - 1f),
+                    Float.floatToIntBits(AgentEvents.sharedStrategy(id, 0, 20).reward()));
+            assertEquals(Float.floatToIntBits(expected), Float.floatToIntBits(evidence.reward()));
+            AgentEvents.prune(221);
+            assertEquals(0f, AgentEvents.sharedStrategy(id, 0, 20).reward());
+        } finally { AgentEvents.clear(); }
+    }
     @Test void capacityEvictionRemovesLastKind(){
         UUID id=new UUID(4,5);
         AgentEvents.clear();
