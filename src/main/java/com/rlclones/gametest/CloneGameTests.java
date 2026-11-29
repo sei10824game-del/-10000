@@ -3616,6 +3616,39 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r17cave")
+    public static void nearbyEntranceFindsAdjacentPocketButNotSealedShaft(GameTestHelper h) {
+        var level=h.getLevel();
+        var c=clone(h,7.5,7.5,0f,false);
+        var local=h.absolutePos(new BlockPos(7,2,7));
+        var origin=new BlockPos(local.getX(),level.getMaxBuildHeight()-16,local.getZ());
+        var saved=new java.util.LinkedHashMap<BlockPos,net.minecraft.world.level.block.state.BlockState>();
+        java.util.function.BiConsumer<BlockPos,net.minecraft.world.level.block.state.BlockState> set=(p,state)->{
+            saved.putIfAbsent(p.immutable(),level.getBlockState(p));
+            level.setBlock(p,state,3);
+        };
+        for(int x=-1;x<=2;x++)for(int z=-1;z<=1;z++)for(int y=-1;y<=3;y++)
+            set.accept(origin.offset(x,y,z),Blocks.STONE.defaultBlockState());
+        for(int y=0;y<16;y++)set.accept(origin.above(y),Blocks.AIR.defaultBlockState());
+        set.accept(origin.east(),Blocks.AIR.defaultBlockState());
+        set.accept(origin.east().above(),Blocks.AIR.defaultBlockState());
+        c.teleportTo(level,origin.getX()+.5,origin.getY(),origin.getZ()+.5,0f,0f);
+        h.runAfterDelay(20,()->{
+            try {
+                var found=com.rlclones.ai.Caves.nearbyEntrance(c);
+                h.assertTrue(found!=null && BlockPos.containing(found).equals(origin.east()),
+                        "local open shaft finds the adjacent covered floor pocket: "+found);
+                set.accept(origin.above(3),Blocks.STONE.defaultBlockState());
+                h.assertTrue(com.rlclones.ai.Caves.nearbyEntrance(c)==null,
+                        "a sealed shaft must not count as an open entrance even in the same tick");
+            } finally {
+                saved.forEach((p,state)->level.setBlock(p,state,3));
+                finish(h,c);
+            }
+            h.succeed();
+        });
+    }
+
     /** A villager in plain sight: the clone knows there is a village and tells the others where (VILLAGE x y z); one told takes it as a place to visit. */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "r17village")
     public static void reportsAVillageItSees(GameTestHelper h) {
