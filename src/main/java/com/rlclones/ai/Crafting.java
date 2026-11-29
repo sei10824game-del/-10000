@@ -356,14 +356,31 @@ public final class Crafting {
         }
     }
 
-    public static boolean armorImproves(Player p, ItemStack target) {
-        if (!(target.getItem() instanceof ArmorItem armor)) return false;
-        var slot = armor.getEquipmentSlot();
+    private static double currentArmorScore(Player p,net.minecraft.world.entity.EquipmentSlot slot) {
         double best = Equipment.armorScore(p.getItemBySlot(slot));
         for (ItemStack stack : p.getInventory().items)
             if (stack.getItem() instanceof ArmorItem other && other.getEquipmentSlot() == slot)
                 best = Math.max(best, Equipment.armorScore(stack));
+        return best;
+    }
+
+    public static boolean armorImproves(Player p, ItemStack target) {
+        if (!(target.getItem() instanceof ArmorItem armor)) return false;
+        double best=currentArmorScore(p,armor.getEquipmentSlot());
         return Equipment.armorScore(target) > best + 0.01;
+    }
+
+    /** Scope limited to a single read-only recipe enumeration. No cross-call or tick cache. */
+    public static final class ArmorComparison {
+        private final Player player;
+        private final java.util.EnumMap<net.minecraft.world.entity.EquipmentSlot,Double> current=
+            new java.util.EnumMap<>(net.minecraft.world.entity.EquipmentSlot.class);
+        public ArmorComparison(Player player){this.player=player;}
+        public boolean improves(ItemStack target){
+            if(!(target.getItem() instanceof ArmorItem armor))return false;
+            double best=current.computeIfAbsent(armor.getEquipmentSlot(),slot->currentArmorScore(player,slot));
+            return Equipment.armorScore(target)>best+0.01;
+        }
     }
 
     /** Items that would improve the clone, most important first. */
@@ -767,7 +784,8 @@ public final class Crafting {
 
     /** Real crafting recipes usable for cooperative armor production; no hard-coded material IDs. */
     public static List<CraftingRecipe> armorRecipes(ServerPlayer receiver){
-        return index(receiver).stream().filter(e->e.result().getItem() instanceof ArmorItem&&(!(receiver instanceof com.rlclones.clone.ClonePlayer c)||!c.controller().crafting().blocked(e.recipe()))&&armorImproves(receiver,e.result())&&e.recipe().canCraftInDimensions(3,3))
+        var comparison=new ArmorComparison(receiver);
+        return index(receiver).stream().filter(e->e.result().getItem() instanceof ArmorItem&&(!(receiver instanceof com.rlclones.clone.ClonePlayer c)||!c.controller().crafting().blocked(e.recipe()))&&comparison.improves(e.result())&&e.recipe().canCraftInDimensions(3,3))
                 .sorted(java.util.Comparator.<Entry>comparingInt(e->(int)e.recipe().getIngredients().stream().filter(g->!g.isEmpty()).count()).thenComparing(e->e.recipe().getId().toString())).map(Entry::recipe).toList();
     }
     public static boolean armorWorkshop(Player p){return count(p,Items.CRAFTING_TABLE)>0||tableNearby(p)||woodUnits(p)>=4;}

@@ -237,4 +237,22 @@ public final class GearRecipeTests {
         }
         h.succeed();
     }
+
+    @GameTest(template="arena",batch="gear-reload",timeoutTicks=40)
+    public static void armorComparisonMatchesLiveReferenceForEachEnumeration(GameTestHelper h){
+        var c=clone(h);
+        var candidates=List.of(Items.LEATHER_HELMET,Items.IRON_HELMET,Items.DIAMOND_HELMET,
+                Items.NETHERITE_HELMET,Items.IRON_CHESTPLATE,Items.DIAMOND_CHESTPLATE,
+                Items.IRON_LEGGINGS,Items.DIAMOND_LEGGINGS,Items.IRON_BOOTS,Items.DIAMOND_BOOTS,Items.STICK);
+        for(int i=0;i<40;i++){
+            c.getInventory().setItem(i%36,new ItemStack(candidates.get(i%candidates.size())));
+            c.setItemSlot(EquipmentSlot.HEAD,new ItemStack(i%2==0?Items.IRON_HELMET:Items.NETHERITE_HELMET));
+            var comparison=new Crafting.ArmorComparison(c);
+            for(var item:candidates){
+                var stack=new ItemStack(item);
+                h.assertTrue(comparison.improves(stack)==Crafting.armorImproves(c,stack),"equipment comparison matches live scan "+i);
+            }
+        }
+        h.succeed();
+    }
 }
