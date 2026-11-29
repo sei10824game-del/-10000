@@ -381,6 +381,23 @@ public final class Senses {
         return best;
     }
 
+    /** Existence only: stop at the first qualifying remembered log/stone. Target selection is unchanged. */
+    public static boolean hasKnownResource(Perception observer, Player agent, Perception.BlockKind kind, double radius) {
+        if ((kind != Perception.BlockKind.LOG && kind != Perception.BlockKind.STONE) || !Double.isFinite(radius)
+                || !Double.isFinite(radius * radius) || !Double.isFinite(agent.getX())
+                || !Double.isFinite(agent.getY()) || !Double.isFinite(agent.getZ())) {
+            return nearestBlock(observer, agent, kind, radius) != null;
+        }
+        if (!Config.get(Config.ALLOW_BLOCK_BREAKING, true) && kind == Perception.BlockKind.LOG) return false;
+        double limit = radius * radius;
+        for (BlockPos p : observer.knownBlocks(kind)) {
+            double d = p.distToCenterSqr(agent.position());
+            if (kind == Perception.BlockKind.STONE && p.getY() < agent.getBlockY()) d += 64;
+            if (d < limit) return true;
+        }
+        return false;
+    }
+
     public static BlockPos nearestBlock(Perception observer, Player agent, Perception.BlockKind kind, double radius) {
         return nearestBlock(observer, agent, kind, radius, p -> true);
     }
@@ -427,7 +444,7 @@ public final class Senses {
         }
         boolean food() { if(food==null) food=hasFood(agent); return food; }
         boolean items() { if(items==null) items=nearestItem(observer,agent,now,16)!=null; return items; }
-        boolean logs() { if(logs==null) logs=nearestBlock(observer,agent,Perception.BlockKind.LOG,32)!=null; return logs; }
+        boolean logs() { if(logs==null) logs=hasKnownResource(observer,agent,Perception.BlockKind.LOG,32); return logs; }
         boolean ores() { if(ores==null) ores=nearestBlock(observer,agent,Perception.BlockKind.ORE,24)!=null; return ores; }
         boolean animals() { if(animals==null) animals=nearestAnimal(observer,agent,now,24)!=null; return animals; }
     }
