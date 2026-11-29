@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   announce:
+    if: ${{ !contains(github.event.head_commit.message || '', '[jar-preview]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -25,7 +26,7 @@ jobs:
             -f description="Validation started; open Actions run" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
   regression:
-    if: ${{ !contains(github.event.head_commit.message || '', '[targeted-only]') }}
+    if: ${{ !contains(github.event.head_commit.message || '', '[targeted-only]') && !contains(github.event.head_commit.message || '', '[jar-preview]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -55,7 +56,7 @@ jobs:
             ${{ runner.temp }}/exact-brain/
           if-no-files-found: warn
   baseline-regression:
-    if: ${{ !contains(github.event.head_commit.message || '', '[targeted-only]') }}
+    if: ${{ !contains(github.event.head_commit.message || '', '[targeted-only]') && !contains(github.event.head_commit.message || '', '[jar-preview]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -83,7 +84,7 @@ jobs:
           path: run/logs/
           if-no-files-found: warn
   compare:
-    if: ${{ github.event_name != 'push' || (!contains(github.event.head_commit.message, '[regression-only]') && !contains(github.event.head_commit.message, '[targeted-only]')) }}
+    if: ${{ github.event_name != 'push' || (!contains(github.event.head_commit.message, '[regression-only]') && !contains(github.event.head_commit.message, '[targeted-only]') && !contains(github.event.head_commit.message, '[jar-preview]')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -197,8 +198,77 @@ jobs:
             run/logs/
           if-no-files-found: warn
 
+  preview-jar:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message || '', '[jar-preview]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - name: Announce preview build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=rlclones/preview-jar -f description="Experimental JAR only; not a release" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: actions/checkout@v4
+        with:
+          ref: 60dde0654cb2be0041f8d1cc50908722982392fc
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build previously measured integration revision
+        run: bash ./gradlew --no-daemon clean build
+      - name: Prepare clearly marked experimental JAR and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p preview
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-dev.jar')
+          test "${#jars[@]}" -eq 1
+          name=rlclones-1.0.0-optimization-preview-60dde06.jar
+          cp "${jars[0]}" "preview/$name"
+          jar tf "preview/$name" > preview/entries.txt
+          grep -qx 'META-INF/mods.toml' preview/entries.txt
+          grep -qx 'com/rlclones/ai/Senses.class' preview/entries.txt
+          rm preview/entries.txt
+          git rev-parse HEAD > preview/SOURCE-COMMIT.txt
+          cat > preview/EXPERIMENTAL-NOT-RELEASE.txt <<'EOF'
+          Minecraft 1.20.1 Forge 47.4.0, Java 17.
+          This is an experimental test JAR, NOT an approved stable release.
+          Prior validation run 46265664809 for this exact source revision:
+          Brain checkpoints 40/40 matched. In-game tests 462/470 passed;
+          original baseline also had 5 required test failures.
+          Population performance screening: hold at 10, 100 and 300 clones.
+          Isolated resource existence change: 100 clones, mean MSPT -2.492%,
+          p95 MSPT -7.888%, sampled heap -8.876%.
+          Back up saves; test in a separate profile/world. Do not install two
+          RLClones JARs simultaneously. Sparse action and shared clip experiments
+          are not included in this JAR.
+          EOF
+          (cd preview && sha256sum "$name" > SHA256SUMS.txt)
+          cat preview/EXPERIMENTAL-NOT-RELEASE.txt >> "$GITHUB_STEP_SUMMARY"
+          cat preview/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rlclones-experimental-preview-60dde06
+          path: preview/
+          if-no-files-found: error
+      - name: Report preview build status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          if [ "$RESULT" = success ]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=rlclones/preview-jar -f description="Preview build only; not release approval" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
   report:
-    if: always()
+    if: ${{ always() && !contains(github.event.head_commit.message || '', '[jar-preview]') }}
     needs: [announce, regression, baseline-regression, compare, targeted]
     runs-on: ubuntu-latest
     timeout-minutes: 5
