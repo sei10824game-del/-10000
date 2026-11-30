@@ -1,6 +1,5 @@
 package com.rlclones.ai;
 
-import com.rlclones.clone.CloneManager;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -14,12 +13,12 @@ class AdaptiveBreedingPolicyTest {
     }
 
     @Test void localFoodControlsPriority() {
-        assertEquals(0f, CloneManager.localBreedingPriority(0, 0, 0));
-        assertEquals(0f, CloneManager.localBreedingPriority(4, 1, 100));
-        assertEquals(.15f, CloneManager.localBreedingPriority(5, 1, 100));
-        assertEquals(.15f, CloneManager.localBreedingPriority(5, 0, 14));
-        assertEquals(.50f, CloneManager.localBreedingPriority(5, 0, 15));
-        assertEquals(.90f, CloneManager.localBreedingPriority(5, 0, 20));
-        assertEquals(.95f, CloneManager.localBreedingPriority(5, 0, 40));
+        assertEquals(0f, BreedingPolicy.localPriority(0, 0, 0));
+        assertEquals(0f, BreedingPolicy.localPriority(4, 1, 100));
+        assertEquals(.15f, BreedingPolicy.localPriority(5, 1, 100));
+        assertEquals(.15f, BreedingPolicy.localPriority(5, 0, 14));
+        assertEquals(.50f, BreedingPolicy.localPriority(5, 0, 15));
+        assertEquals(.90f, BreedingPolicy.localPriority(5, 0, 20));
+        assertEquals(.95f, BreedingPolicy.localPriority(5, 0, 40));
     }
 }
