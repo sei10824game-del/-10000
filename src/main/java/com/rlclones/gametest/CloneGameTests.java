@@ -256,6 +256,29 @@ public final class CloneGameTests {
         }
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "physical-bow")
+    public static void alliedPhysicalBodyBlocksProjectile(GameTestHelper h) {
+        ClonePlayer shooter = clone(h, 2.5, 7.5, -90f, false);
+        shooter.setCloneTeam("blue-shot");
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), EntityType.ZOMBIE, h.absoluteVec(new Vec3(6.5, 2, 7.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null && com.rlclones.clone.CloneMobs.bodyOf(soul) == body, "linked physical body");
+        soul.setAiEnabled(false);
+        soul.setCloneTeam("blue-shot");
+        // Deliberate geometry mismatch: the soul is off the ray, the physical body is on it.
+        Vec3 off = h.absoluteVec(new Vec3(6.5, 2, 11.5));
+        soul.setPos(off.x, off.y, off.z);
+        Vec3 on = h.absoluteVec(new Vec3(6.5, 2, 7.5));
+        body.setPos(on.x, on.y, on.z);
+        var enemy = h.spawn(EntityType.HUSK, new Vec3(11.5, 2, 7.5));
+        var bow = shooter.controller().rangedBow();
+        h.assertTrue(bow.friendInLine(enemy,bow.origin()) == body, "ally physical body must block shot");
+        soul.setCloneTeam("red-shot");
+        h.assertTrue(bow.friendInLine(enemy,bow.origin()) == null, "rival body must not block shot as ally");
+        finish(h, shooter, soul);
+        h.succeed();
+    }
+
     private static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
         holdUpTheCeiling(h);
         // the arenas are dark: without this, zombies would spawn in them and wander into unrelated tests

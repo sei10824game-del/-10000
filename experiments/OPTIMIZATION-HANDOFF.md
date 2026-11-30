@@ -203,3 +203,6 @@ No implementation merge or test run is represented by this documentation commit.
 
 ## Water project candidate
 - 46352362124: baseline 0/3, water fix 3/3 original behavioral assertions; all three traces 308 -> 219 world tick, three -> two pours, four sources in both. Controlled mob-peace test 3/3 both variants, so do not port the mob target modification. Port only tested water changes; verify normal and emergency bucket functions plus 400-clone paired performance. Active project reservation may persist if a project is abandoned without clearing stage; inspect lifecycle if tests reveal it. No release.
+
+## Physical ally projectile safety
+- 46354484348: baseline fails the new physical ally line-of-fire test, candidate passes including rival exclusion. Port exact tested main-body patch and add permanent regression. Extra chimera bodies, other native or modded projectiles and capacity remain to verify. Water integration 46353429188: all five focused tests passed, capacity pending. MOD capability tag experiment 46355182596 pending; do not merge until validated.

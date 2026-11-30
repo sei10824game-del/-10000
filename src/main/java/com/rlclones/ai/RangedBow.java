@@ -24,7 +24,22 @@ public final class RangedBow {
     public RangedBow(ClonePlayer self,Motor motor){this.self=self;this.motor=motor;}
     public Vec3 origin(){return self.getEyePosition().add(0,-.1,0);}
     public Vec3 inherited(){Vec3 v=self.getDeltaMovement();return new Vec3(v.x,self.onGround()?0:v.y,v.z);}
-    private List<? extends net.minecraft.world.entity.player.Player> friends(){return self.level().players().stream().filter(p->p!=self&&p.isAlive()&&Senses.isAllyOf(p,self)).toList();}
+    private boolean protectedAlly(Entity entity) {
+        if (entity == self) return false;
+        if (entity instanceof net.minecraft.world.entity.player.Player) return Senses.isAllyOf(entity,self);
+        var soul = com.rlclones.clone.CloneMobs.soulOf(entity);
+        return soul != null && soul != self && Senses.isAllyOf(soul,self);
+    }
+    private List<Entity> friends() {
+        List<Entity> result = new ArrayList<>();
+        for (var p : self.level().players()) {
+            if (!protectedAlly(p)) continue;
+            result.add(p);
+            var body = com.rlclones.clone.CloneMobs.bodyOf(p);
+            if (body != null && body.level() == self.level() && body.isAlive()) result.add(body);
+        }
+        return result;
+    }
     public Entity friendInLine(Entity enemy,Vec3 eye){
         Vec3 end=enemy.getBoundingBox().getCenter();
         for(var p:friends())if(p!=enemy&&p.getBoundingBox().expandTowards(velocity(p).scale(8)).inflate(.6).clip(eye,end).isPresent())return p;
@@ -106,10 +121,10 @@ public final class RangedBow {
         selectedAt=now-101;
         flights.put(arrow.getUUID(),new Flight(self.getCloneBrain(),self.level().dimension(),state,method,pending.getUUID(),now,arrow));pending=null;
     }
-    public void impact(AbstractArrow arrow,long now,HitResult result){if(flights.containsKey(arrow.getUUID())){impacts.put(arrow.getUUID(),now);if(result instanceof EntityHitResult hit&&Senses.isAllyOf(hit.getEntity(),self))friendly.add(arrow.getUUID());}}
+    public void impact(AbstractArrow arrow,long now,HitResult result){if(flights.containsKey(arrow.getUUID())){impacts.put(arrow.getUUID(),now);if(result instanceof EntityHitResult hit&&protectedAlly(hit.getEntity()))friendly.add(arrow.getUUID());}}
     public void damage(AbstractArrow arrow,LivingEntity victim,float amount){
         Flight f=flights.get(arrow.getUUID());if(f==null||amount<=0)return;
-        if(Senses.isAllyOf(victim,self))friendly.add(arrow.getUUID());else if(victim.getUUID().equals(f.target))hits.merge(arrow.getUUID(),amount,Float::sum);
+        if(protectedAlly(victim))friendly.add(arrow.getUUID());else if(victim.getUUID().equals(f.target))hits.merge(arrow.getUUID(),amount,Float::sum);
     }
     public void tick(long now){
         for(var it=flights.entrySet().iterator();it.hasNext();){var e=it.next();Flight f=e.getValue();UUID id=e.getKey();

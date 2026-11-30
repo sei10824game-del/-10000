@@ -12,6 +12,8 @@ TESTS = {
     "fall-water": ("waterBucketBreaksALongFall", 400),
     "fire-water": ("waterBucketPutsOutFire", 300),
     "milk": ("milkCuresPoison", 200),
+    "physical-bow": ("alliedPhysicalBodyBlocksProjectile", 100),
+    "bow-switch": ("takesTheBowWhenAFriendBlocksTheCrossbow", 600),
     "mining": ("cloneMinesLikePlayer", 400),
     "food-aid": ("asksForFoodAndAFriendBringsSome", 1600),
     "child-food": ("parentsFeedTheirChildFirst", 1600),
