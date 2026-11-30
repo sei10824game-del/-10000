@@ -4770,7 +4770,7 @@ public final class CloneGameTests {
             }
             h.assertTrue(child != null, "a new clone born of the two (" + a.controller().optionLog + " / " + b.controller().optionLog + ")");
             h.assertTrue(child.getCloneBrain().hasFlag("test:from_a") && child.getCloneBrain().hasFlag("test:from_b"), "knowing what both parents knew");
-            h.assertTrue(a.getFoodData().getFoodLevel() <= 6 && b.getFoodData().getFoodLevel() <= 6, "the parents gave up their food gauge");
+            h.assertTrue(m.coolingDown(a) && m.coolingDown(b) && m.coolingDown(child), "parents and child retain the breeding cooldown");
             m.setBreeding(false);
             finish(h, a, b, child);
         });
@@ -4786,7 +4786,11 @@ public final class CloneGameTests {
         net.minecraft.world.entity.player.Player player = h.makeMockPlayer();
         Vec3 p = h.absoluteVec(new Vec3(8.5, 2, 7.5));
         player.moveTo(p.x, p.y, p.z, 0f, 0f);
-        player.getInventory().add(new ItemStack(Items.BREAD, 8));
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.BREAD, 3));
+        c.getFoodData().setFoodLevel(16);
+        player.getFoodData().setFoodLevel(16);
+        player.getInventory().add(new ItemStack(Items.BREAD, 3));
         var ev = new net.minecraftforge.event.entity.player.PlayerInteractEvent.EntityInteract(player, InteractionHand.MAIN_HAND, c);
         com.rlclones.event.ServerEvents.onInteract(ev);
         ClonePlayer child = null;
@@ -4798,7 +4802,8 @@ public final class CloneGameTests {
         m.setBreeding(false);
         h.assertTrue(child != null, "right-clicking a clone with breeding on makes a child");
         h.assertTrue(child.getCloneBrain().hasFlag("test:clone_parent"), "that knows what the clone parent knew");
-        h.assertTrue(player.getFoodData().getFoodLevel() <= 6 && c.getFoodData().getFoodLevel() <= 6, "both gave up their food gauge");
+        h.assertTrue(player.getFoodData().getFoodLevel() == 12 && c.getFoodData().getFoodLevel() == 12, "both pay exactly four hunger points");
+        h.assertTrue(m.coolingDown(player) && m.coolingDown(c) && m.coolingDown(child), "both parents and newborn have cooldown");
         finish(h, c, child);
         h.succeed();
     }
