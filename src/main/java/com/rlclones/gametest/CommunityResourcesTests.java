@@ -230,6 +230,38 @@ public final class CommunityResourcesTests {
         h.succeedWhen(()->{h.assertTrue(ended[0],"empty sources terminate the delivery attempt");h.assertTrue(work.completed==0&&total(List.of(recipient,courier),Items.IRON_INGOT)==0,"no cargo is fabricated from remembered stock");});
     }
 
+    @AfterBatch(batch="intersettlement-courier") public static void intersettlementCleanup(ServerLevel level){haulCleanup(level);}
+    @GameTest(template="arena",batch="intersettlement-courier",timeoutTicks=40)
+    public static void longHaulRequiresAlliedDistinctBasesAndRealSurplus(GameTestHelper h){
+        arena(h);
+        var courier=actor(h,5,7);var recipient=actor(h,8,7);
+        var original=recipient.position();
+        courier.setCloneTeam("haul-allied");recipient.setCloneTeam("haul-allied");
+        courier.getInventory().setItem(0,new ItemStack(Items.IRON_INGOT,16));
+        var bases=Bases.get(h.getLevel().getServer());
+        var from=new Bases.Base(h.getLevel().dimension(),courier.blockPosition(),courier.getGameProfile().getName());
+        recipient.setPos(original.x+80,original.y,original.z);
+        var to=new Bases.Base(h.getLevel().dimension(),recipient.blockPosition(),recipient.getGameProfile().getName());
+        var work=courier.controller().civicWork();
+        var board=CloneManager.get(h.getLevel().getServer()).workBoard();
+        var key=com.rlclones.ai.civilization.CivicWork.key(recipient,"minecraft:iron_ingot");
+        try {
+            com.rlclones.ai.civilization.CivicWork.post(recipient,"minecraft:iron_ingot",4);
+            h.assertTrue(!work.begin(),"no long haul without known settlement endpoints");
+            bases.bases.add(from);haulBases.add(from);bases.bases.add(to);haulBases.add(to);
+            h.assertTrue(work.begin()&&work.intersettlementTrips==1,"two known allied bases allow carried material delivery");
+            h.assertTrue(courier.getInventory().countItem(Items.IRON_INGOT)==16,"accepting does not create or remove materials");
+            recipient.setCloneTeam("haul-rival");
+            h.assertTrue(!work.tick(),"team change cancels active delivery");
+            h.assertTrue(board.find(key,h.getLevel().getGameTime()).worker(h.getLevel().getGameTime())==null,"cancel releases claim");
+            h.assertTrue(courier.getInventory().countItem(Items.IRON_INGOT)==16&&recipient.getInventory().countItem(Items.IRON_INGOT)==0,"no cargo transferred or lost");
+            recipient.setCloneTeam("haul-allied");
+            courier.getInventory().setItem(0,new ItemStack(Items.IRON_INGOT,8));
+            h.assertTrue(!work.begin(),"no long haul without surplus");
+        } finally {work.cancel();board.cancel(key);recipient.setPos(original.x,original.y,original.z);}
+        h.succeed();
+    }
+
     @AfterBatch(batch="haul-full") public static void fullHaulCleanup(ServerLevel level){haulCleanup(level);}
     @GameTest(template="arena",batch="haul-full",timeoutTicks=240)
     public static void fullBagCanTopUpItsExistingStackWithoutOverdrawing(GameTestHelper h){

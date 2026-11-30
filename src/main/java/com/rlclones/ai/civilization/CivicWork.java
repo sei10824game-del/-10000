@@ -17,7 +17,8 @@ public final class CivicWork {
     private final Storage warehouse;
     private WorkBoard.Job active;
     private final java.util.ArrayDeque<WorkBoard.Job> bundled = new java.util.ArrayDeque<>();
-    public int bundledDeliveries, toppedUpTrips;
+    public int bundledDeliveries, toppedUpTrips, intersettlementTrips;
+    private boolean intersettlement;
     private boolean fetching, dropped;
     private int beforeFetch, cargo, ticks, deliveryTicks;
     private int foodBeforeDrop, foodReceived;
@@ -65,6 +66,33 @@ public final class CivicWork {
         return WorkBoard.FOOD.equals(job.key.item()) ? Math.max(0, count(self, job) - FoodAid.RESERVE)
                 : ItemAid.spare(self, job.key.item());
     }
+    /** Conservative first inter-settlement routes: both founders are currently
+     * identifiable allies, both endpoints are near distinct registered bases.
+     * Never force-load a chunk or rely on an unverified founder name. */
+    private com.rlclones.clone.Bases.Base alliedBase(ServerPlayer at) {
+        var bases=com.rlclones.clone.Bases.get(self.getServer());
+        com.rlclones.clone.Bases.Base best=null;
+        double bestD=24*24;
+        for(var base:bases.bases) {
+            if(base.dimension!=self.level().dimension())continue;
+            double d=at.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(base.center));
+            if(d>=bestD)continue;
+            var founder=self.getServer().getPlayerList().getPlayerByName(base.founder);
+            if(founder==null||!founder.isAlive()||founder.isSpectator()
+                    ||!team(founder).equals(team(self))||!Senses.isAllyOf(founder,self))continue;
+            best=base;bestD=d;
+        }
+        return best;
+    }
+    private boolean intersettlementRoute(ServerPlayer recipient, WorkBoard.Job job) {
+        if(CloneManager.battleRoyaleOn()||recipient.level()!=self.level()
+                ||!team(recipient).equals(team(self))||!Senses.isAllyOf(recipient,self)
+                ||recipient.distanceToSqr(self)>=160*160||self.getFoodData().getFoodLevel()<=12
+                ||self.getHealth()<self.getMaxHealth()*.75f||WorkBoard.FOOD.equals(job.key.item())
+                ||spare(job)<job.count-count(recipient,job))return false;
+        var from=alliedBase(self);var to=alliedBase(recipient);
+        return from!=null&&to!=null&&from!=to&&from.center.distSqr(to.center)>=32*32;
+    }
     private WorkBoard.Job pick() {
         if (!com.rlclones.clone.CloneMobs.canUseHands(self) || self.isCreative() || self.getFoodData().getFoodLevel() <= 6 || now() < retryAfter) return null;
         WorkBoard.Job best = null;
@@ -83,9 +111,10 @@ public final class CivicWork {
                 continue;
             }
             double d = recipient.distanceToSqr(self);
-            if (d >= 64 * 64 || spare(job) == 0 && !warehouse.canSupply(wanted(job))) continue;
+            boolean distant=d>=64*64;
+            if(distant ? !intersettlementRoute(recipient,job) : spare(job)==0 && !warehouse.canSupply(wanted(job)))continue;
             // Preserve parental food priority across both the local and civic aid planners.
-            double score = Math.sqrt(d) - (WorkBoard.FOOD.equals(job.key.item())
+            double score = Math.sqrt(d) + (distant ? 160 : 0) - (WorkBoard.FOOD.equals(job.key.item())
                     && CloneManager.isParentOf(self, recipient) ? 1000 : 0);
             if (score >= bestScore) continue;
             best = job; bestScore = score;
@@ -101,13 +130,15 @@ public final class CivicWork {
     public boolean begin() {
         active = pick();
         if (active == null || !board().claim(active.key, self.getUUID(), now())) { active = null; return false; }
+        intersettlement=requester(active).distanceToSqr(self)>=64*64;
+        if(intersettlement)intersettlementTrips++;
         ticks = cargo = deliveryTicks = 0; dropped = false;
         resetFoodReceipt();
         foodReceipts.expire(now());
         int shortage=active.count-count(requester(active),active);
         int carried=spare(active);
         // Food already in hand goes immediately. Materials can fill the requested load before leaving.
-        fetching = carried==0 || !WorkBoard.FOOD.equals(active.key.item()) && carried<shortage && warehouse.canSupply(wanted(active));
+        fetching = !intersettlement && (carried==0 || !WorkBoard.FOOD.equals(active.key.item()) && carried<shortage && warehouse.canSupply(wanted(active)));
         if(fetching && carried>0)toppedUpTrips++;
         bundleCarried();
         if (fetching) {
@@ -127,6 +158,7 @@ public final class CivicWork {
         bundled.removeIf(job->board().find(job.key,now())!=job || !board().claim(job.key,self.getUUID(),now()));
         ServerPlayer recipient = requester(active);
         if (board().find(active.key,now())!=active || recipient == null || self.getFoodData().getFoodLevel() <= 6 || ++ticks > 1800
+                || intersettlement && (CloneManager.battleRoyaleOn() || self.getFoodData().getFoodLevel() <= 8 || self.getHealth()<self.getMaxHealth()*.5f || recipient.distanceToSqr(self)>=192*192)
                 || !board().claim(active.key, self.getUUID(), now())) { cancel(); retryAfter = now() + 200; return false; }
         if (count(recipient, active) >= active.count || (dropped && WorkBoard.FOOD.equals(active.key.item())
                 && foodBeforeDrop + foodReceived >= active.count)) {
@@ -199,7 +231,7 @@ public final class CivicWork {
     /** Combine only already-carried, disjoint materials for the same recipient, at most four jobs per trip. */
     private void bundleCarried() {
         bundled.clear();
-        if(WorkBoard.FOOD.equals(active.key.item()))return; // never delay an urgent food request
+        if(intersettlement||WorkBoard.FOOD.equals(active.key.item()))return; // first long-haul route carries one order; never delay urgent food
         for(var job:board().jobs(now())) {
             if(bundled.size()>=3)break;
             if(job==active || !job.key.requester().equals(active.key.requester()) || !job.key.dimension().equals(active.key.dimension())
@@ -237,7 +269,7 @@ public final class CivicWork {
         for(var job:bundled)board().release(job.key,self.getUUID());
         bundled.clear();
         if (fetching) warehouse.reset();
-        active = null; fetching = false;
+        active = null; fetching = false; intersettlement=false;
         resetFoodReceipt();
     }
 }
