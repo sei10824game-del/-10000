@@ -1,0 +1,64 @@
+name: Natural and direct special damage evidence
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/natural-special-evidence.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: fireball
+            variant: baseline
+          - case: sonic
+            variant: baseline
+          - case: sonic
+            variant: candidate
+          - case: beam
+            variant: baseline
+          - case: beam
+            variant: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run genuine ability damage and verify attribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/natural-special"
+          git worktree add --detach "$work" bf50129d3d410ab44d417a7c382d8756ad8350b1
+          python3 scripts/natural-special-evidence.py --root "$work" --case ${{ matrix.case }} --variant ${{ matrix.variant }}
+          mkdir -p "$work/run"
+          printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+          rc=0
+          (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_natural_special runGameTestServer) > "$RUNNER_TEMP/natural-special.log" 2>&1 || rc=$?
+          grep -aE 'GAME TESTS COMPLETE|required tests|LogTestReporter.* failed!' "$RUNNER_TEMP/natural-special.log" | tail -20 || true
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' "$RUNNER_TEMP/natural-special.log"
+          if [[ "${{ matrix.case }}" != fireball && "${{ matrix.variant }}" == baseline ]]; then
+            test "$rc" != 0
+            grep -q 'direct ability damage evidence' "$RUNNER_TEMP/natural-special.log"
+          else
+            test "$rc" = 0
+            grep -q 'All 1 required tests passed' "$RUNNER_TEMP/natural-special.log"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: natural-special-${{ matrix.case }}-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/natural-special.log
+            ${{ runner.temp }}/natural-special/run/logs/
+          if-no-files-found: warn
