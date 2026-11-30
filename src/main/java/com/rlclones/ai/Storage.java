@@ -650,7 +650,7 @@ public final class Storage {
             case 1 -> {
                 Builder.Status b = builder.tick();
                 if (b == Builder.Status.DONE || (b == Builder.Status.FAILED && builder.placed >= 30)) {
-                    base = bases.add(self.level().dimension(), builder.center(), self.getGameProfile().getName());
+                    base = bases.addOwned(self.level().dimension(), builder.center(), self);
                     report("BASE", "rlclones.chat.base", builder.center(), Map.of());
                     stage = 2;
                     openTries = 0;
@@ -691,7 +691,7 @@ public final class Storage {
                 }
                 Equipment.select(self, slotOf(Items.CHEST));
                 if (motor.placeBlockAt(spot)) {
-                    base = bases.add(self.level().dimension(), home, self.getGameProfile().getName());
+                    base = bases.addOwned(self.level().dimension(), home, self);
                     report("BASE", "rlclones.chat.base", home, Map.of());
                     bases.addChest(base, spot);
                     perception.noteBlock(spot);
@@ -756,7 +756,7 @@ public final class Storage {
                     mergeTries = 0;
                     joinChests(spot);
                     if (stage == 10) {
-                        base = bases.add(self.level().dimension(), spot, self.getGameProfile().getName());
+                        base = bases.addOwned(self.level().dimension(), spot, self);
                         report("BASE", "rlclones.chat.base", spot, Map.of());
                     }
                     bases.addChest(base, spot);

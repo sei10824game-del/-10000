@@ -67,7 +67,7 @@ public final class CivicWork {
                 : ItemAid.spare(self, job.key.item());
     }
     /** Conservative first inter-settlement routes: both founders are currently
-     * identifiable allies, both endpoints are near distinct registered bases.
+     * verified allied ownership, both endpoints near distinct registered bases.
      * Never force-load a chunk or rely on an unverified founder name. */
     private com.rlclones.clone.Bases.Base alliedBase(ServerPlayer at) {
         var bases=com.rlclones.clone.Bases.get(self.getServer());
@@ -77,9 +77,10 @@ public final class CivicWork {
             if(base.dimension!=self.level().dimension())continue;
             double d=at.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(base.center));
             if(d>=bestD)continue;
-            var founder=self.getServer().getPlayerList().getPlayerByName(base.founder);
-            if(founder==null||!founder.isAlive()||founder.isSpectator()
-                    ||!team(founder).equals(team(self))||!Senses.isAllyOf(founder,self))continue;
+            if(!base.verified()||!base.team.equals(team(self)))continue;
+            var founder=self.getServer().getPlayerList().getPlayer(base.founderId);
+            if(founder!=null&&(!founder.isAlive()||founder.isSpectator()
+                    ||!team(founder).equals(team(self))||!Senses.isAllyOf(founder,self)))continue;
             best=base;bestD=d;
         }
         return best;

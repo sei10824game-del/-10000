@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Clone bases (small houses with storage chests) shared by all clones, plus what they last saw inside each
@@ -34,16 +35,29 @@ public class Bases extends SavedData {
         public final ResourceKey<Level> dimension;
         public final BlockPos center;
         public final String founder;
+        @Nullable public final UUID founderId;
+        @Nullable public final UUID settlementId;
+        public final String team;
         public final List<BlockPos> chests = new ArrayList<>();
 
         public Base(ResourceKey<Level> dimension, BlockPos center, String founder) {
+            this(dimension,center,founder,null,null,"");
+        }
+        public Base(ResourceKey<Level> dimension, BlockPos center, String founder, UUID founderId, UUID settlementId, String team) {
             this.dimension = dimension;
             this.center = center.immutable();
             this.founder = founder;
+            this.founderId = founderId;
+            this.settlementId = settlementId;
+            this.team = team;
+        }
+        public boolean verified() {
+            return founderId!=null&&settlementId!=null&&!team.isBlank();
         }
     }
 
     public final List<Base> bases = new ArrayList<>();
+    private final Map<UUID,UUID> homes = new LinkedHashMap<>();
 
     /** A fenced 5x5 animal pen (origin = north-west corner, gate in the middle of the north side). */
     public record Pen(ResourceKey<Level> dimension, BlockPos origin, String kind, int size) {
@@ -508,6 +522,34 @@ public class Bases extends SavedData {
         return b;
     }
 
+    /** Register only a base actually built/claimed by this live founder. Legacy names remain unverified. */
+    public Base addOwned(ResourceKey<Level> dim, BlockPos center, net.minecraft.server.level.ServerPlayer founder) {
+        if(founder.level().dimension()!=dim)throw new IllegalArgumentException("founder dimension mismatch");
+        String team=com.rlclones.ai.Senses.teamOf(founder);
+        Base b=new Base(dim,center,founder.getGameProfile().getName(),founder.getUUID(),UUID.randomUUID(),team);
+        bases.add(b);
+        if(founder instanceof ClonePlayer clone && homeOf(clone)==null)assignHome(clone,b);
+        setDirty();
+        return b;
+    }
+
+    @Nullable public Base homeOf(ClonePlayer clone) {
+        UUID id=homes.get(clone.getUUID());
+        if(id==null)return null;
+        for(Base b:bases)if(b.verified()&&id.equals(b.settlementId)&&b.team.equals(clone.cloneTeam()))return b;
+        return null;
+    }
+
+    /** Membership changes only after physical arrival, never from a remote plan. */
+    public boolean assignHome(ClonePlayer clone,Base destination) {
+        if(CloneManager.battleRoyaleOn()||!clone.isAlive()||clone.isSpectator()
+                ||!bases.contains(destination)||!destination.verified()
+                ||clone.level().dimension()!=destination.dimension||!clone.cloneTeam().equals(destination.team)
+                ||clone.position().distanceToSqr(Vec3.atCenterOf(destination.center))>=24*24)return false;
+        if(!destination.settlementId.equals(homes.put(clone.getUUID(),destination.settlementId)))setDirty();
+        return true;
+    }
+
     public void addChest(Base base, BlockPos chest) {
         if (!base.chests.contains(chest)) {
             base.chests.add(chest.immutable());
@@ -564,12 +606,19 @@ public class Bases extends SavedData {
         for (int i = 0; i < list.size(); i++) {
             CompoundTag b = list.getCompound(i);
             ResourceKey<Level> dim = ResourceKey.create(Registries.DIMENSION, new ResourceLocation(b.getString("dim")));
-            Base base = new Base(dim, NbtUtils.readBlockPos(b.getCompound("center")), b.getString("founder"));
+            boolean verified=b.hasUUID("founderId")&&b.hasUUID("settlementId")&&!b.getString("team").isBlank();
+            Base base = new Base(dim, NbtUtils.readBlockPos(b.getCompound("center")), b.getString("founder"),
+                    verified?b.getUUID("founderId"):null,verified?b.getUUID("settlementId"):null,verified?b.getString("team"):"");
             ListTag chests = b.getList("chests", Tag.TAG_COMPOUND);
             for (int j = 0; j < chests.size(); j++) {
                 base.chests.add(NbtUtils.readBlockPos(chests.getCompound(j)));
             }
             r.bases.add(base);
+        }
+        ListTag memberships=tag.getList("settlementHomes",Tag.TAG_COMPOUND);
+        for(int i=0;i<memberships.size();i++){
+            CompoundTag m=memberships.getCompound(i);
+            if(m.hasUUID("clone")&&m.hasUUID("settlement"))r.homes.put(m.getUUID("clone"),m.getUUID("settlement"));
         }
         ListTag pens = tag.getList("pens", Tag.TAG_COMPOUND);
         for (int i = 0; i < pens.size(); i++) {
@@ -620,6 +669,11 @@ public class Bases extends SavedData {
             b.putString("dim", base.dimension.location().toString());
             b.put("center", NbtUtils.writeBlockPos(base.center));
             b.putString("founder", base.founder);
+            if(base.verified()){
+                b.putUUID("founderId",base.founderId);
+                b.putUUID("settlementId",base.settlementId);
+                b.putString("team",base.team);
+            }
             ListTag chests = new ListTag();
             for (BlockPos p : base.chests) {
                 chests.add(NbtUtils.writeBlockPos(p));
@@ -628,6 +682,15 @@ public class Bases extends SavedData {
             list.add(b);
         }
         tag.put("bases", list);
+        if(!homes.isEmpty()){
+            ListTag memberships=new ListTag();
+            homes.forEach((clone,settlement)->{
+                CompoundTag m=new CompoundTag();
+                m.putUUID("clone",clone);m.putUUID("settlement",settlement);
+                memberships.add(m);
+            });
+            tag.put("settlementHomes",memberships);
+        }
         ListTag penList = new ListTag();
         for (Pen p : pens) {
             CompoundTag pt = new CompoundTag();

@@ -239,9 +239,9 @@ public final class CommunityResourcesTests {
         courier.setCloneTeam("haul-allied");recipient.setCloneTeam("haul-allied");
         courier.getInventory().setItem(0,new ItemStack(Items.IRON_INGOT,16));
         var bases=Bases.get(h.getLevel().getServer());
-        var from=new Bases.Base(h.getLevel().dimension(),courier.blockPosition(),courier.getGameProfile().getName());
+        var from=new Bases.Base(h.getLevel().dimension(),courier.blockPosition(),courier.getGameProfile().getName(),courier.getUUID(),UUID.randomUUID(),courier.cloneTeam());
         recipient.setPos(original.x+80,original.y,original.z);
-        var to=new Bases.Base(h.getLevel().dimension(),recipient.blockPosition(),recipient.getGameProfile().getName());
+        var to=new Bases.Base(h.getLevel().dimension(),recipient.blockPosition(),recipient.getGameProfile().getName(),recipient.getUUID(),UUID.randomUUID(),recipient.cloneTeam());
         var work=courier.controller().civicWork();
         var board=CloneManager.get(h.getLevel().getServer()).workBoard();
         var key=com.rlclones.ai.civilization.CivicWork.key(recipient,"minecraft:iron_ingot");
@@ -259,6 +259,32 @@ public final class CommunityResourcesTests {
             courier.getInventory().setItem(0,new ItemStack(Items.IRON_INGOT,8));
             h.assertTrue(!work.begin(),"no long haul without surplus");
         } finally {work.cancel();board.cancel(key);recipient.setPos(original.x,original.y,original.z);}
+        h.succeed();
+    }
+
+    @AfterBatch(batch="settlement-identity") public static void identityCleanup(ServerLevel level){cleanup(level);}
+    @GameTest(template="arena",batch="settlement-identity",timeoutTicks=40)
+    public static void verifiedSettlementIdentityAndMembershipSurviveSave(GameTestHelper h){
+        arena(h);var a=actor(h,5,7);var b=actor(h,8,7);
+        a.setCloneTeam("settlement-alpha");b.setCloneTeam("settlement-beta");
+        var data=new Bases();var dim=h.getLevel().dimension();
+        var home=data.addOwned(dim,a.blockPosition(),a);
+        var legacy=data.add(dim,b.blockPosition(),b.getGameProfile().getName());
+        h.assertTrue(data.homeOf(a)==home&&home.verified(),"founder gets first verified home");
+        h.assertTrue(!data.assignHome(a,legacy)&&!data.assignHome(b,home),"unknown and rival ownership rejected");
+        var far=data.addOwned(dim,a.blockPosition().east(80),a);
+        h.assertTrue(data.homeOf(a)==home&&!data.assignHome(a,far),"remote destination cannot become home");
+        var restored=Bases.load(data.save(new net.minecraft.nbt.CompoundTag()));
+        h.assertTrue(restored.homeOf(a)!=null&&restored.homeOf(a).settlementId.equals(home.settlementId),"persistent membership and identity round trip");
+        h.assertTrue(restored.homeOf(a).founderId.equals(a.getUUID())&&!restored.bases.get(1).verified(),"legacy name never grants ownership");
+        var original=a.position();
+        try {
+            a.setPos(far.center.getX()+.5,far.center.getY(),far.center.getZ()+.5);
+            h.assertTrue(restored.assignHome(a,restored.bases.get(2)),"physical arrival can change membership");
+            h.assertTrue(restored.homeOf(a).settlementId.equals(far.settlementId),"one current home");
+            a.setCloneTeam("settlement-beta");
+            h.assertTrue(restored.homeOf(a)==null,"team change invalidates old home");
+        } finally {a.setPos(original.x,original.y,original.z);}
         h.succeed();
     }
 
