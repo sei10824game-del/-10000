@@ -453,7 +453,9 @@ public final class Consumables {
             return false;
         }
         boolean hasWater = slotOf(s -> s.is(Items.WATER_BUCKET)) >= 0;
-        if (!hasWater) {
+        // The active spring project owns ordinary water filling until it finishes.
+        // Emergency bucket handling and milk acquisition are unaffected.
+        if (!hasWater && (self.controller() == null || !self.controller().water().buildingSpring())) {
             BlockPos water = visibleWaterSource();
             if (water != null) {
                 Equipment.select(self, empty);

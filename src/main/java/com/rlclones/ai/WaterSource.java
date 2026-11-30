@@ -158,7 +158,7 @@ public final class WaterSource {
     @Nullable
     private BlockPos findSpring() {
         long now = level().getGameTime();
-        if (spring != null && endless(spring)) {
+        if (spring != null && !cells.contains(spring) && endless(spring)) {
             return spring;
         }
         if (now - springAt < 100) {
@@ -169,7 +169,7 @@ public final class WaterSource {
         BlockPos best = null;
         double bestD = Double.MAX_VALUE;
         for (BlockPos p : BlockPos.betweenClosed(feet.offset(-32, -6, -32), feet.offset(32, 4, 32))) {
-            if (!level().getFluidState(p).isSource()) {
+            if (cells.contains(p) || !level().getFluidState(p).isSource()) {
                 continue;
             }
             double d = p.distSqr(feet);
@@ -183,6 +183,10 @@ public final class WaterSource {
     }
 
     /** A bucket in the bag, a base without water beside it, and somewhere to fill the bucket (or it is full already). */
+    public boolean buildingSpring() {
+        return site != null && stage > 0;
+    }
+
     public boolean hasWork() {
         long now = level().getGameTime();
         if (now - checkedAt < 40) {

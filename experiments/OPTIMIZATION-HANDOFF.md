@@ -200,3 +200,6 @@ No implementation merge or test run is represented by this documentation commit.
 
 ## Food receipt integration candidate
 - Trace 46337855994: food 6/6, child food 2/6. Confirmed partial and late pickups lost credit. Temporary patch 46340886239: 12/12 original isolated GameTests and all six ledger probe executions passed. Identical CivicWork baseline blob c35096eb1edf3f379340c17e1bb5390272f5429c. Ported the tested patch and added JUnit coverage. Broader civic, full regression and performance not verified. Receipts are in-memory, expired on next aid start or pickup; no persistence across reload. No release JAR.
+
+## Water project candidate
+- 46352362124: baseline 0/3, water fix 3/3 original behavioral assertions; all three traces 308 -> 219 world tick, three -> two pours, four sources in both. Controlled mob-peace test 3/3 both variants, so do not port the mob target modification. Port only tested water changes; verify normal and emergency bucket functions plus 400-clone paired performance. Active project reservation may persist if a project is abandoned without clearing stage; inspect lifecycle if tests reveal it. No release.
