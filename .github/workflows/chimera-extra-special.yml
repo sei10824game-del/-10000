@@ -1,0 +1,54 @@
+name: Chimera extra special attack experiment
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/chimera-extra-special.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run same new geometry assertion in clean pinned checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/chimera-extra-special"
+          git worktree add --detach "$work" e63ed09e3a62d7dd62ef83e1ba8f71f431536111
+          python3 scripts/chimera-extra-special.py --root "$work" --variant ${{ matrix.variant }}
+          mkdir -p "$work/run"
+          printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+          rc=0
+          (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_extra_special runGameTestServer) > "$RUNNER_TEMP/chimera-extra-special.log" 2>&1 || rc=$?
+          grep -aE 'GAME TESTS COMPLETE|required tests|LogTestReporter.* failed!' "$RUNNER_TEMP/chimera-extra-special.log" | tail -20 || true
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' "$RUNNER_TEMP/chimera-extra-special.log"
+          if [[ "${{ matrix.variant }}" == baseline ]]; then
+            test "$rc" != 0
+            grep -q 'third special is selectable' "$RUNNER_TEMP/chimera-extra-special.log"
+          else
+            test "$rc" = 0
+            grep -q 'All 1 required tests passed' "$RUNNER_TEMP/chimera-extra-special.log"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chimera-extra-special-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/chimera-extra-special.log
+            ${{ runner.temp }}/chimera-extra-special/run/logs/
+          if-no-files-found: warn
