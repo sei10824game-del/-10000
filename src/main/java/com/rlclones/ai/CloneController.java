@@ -2694,6 +2694,9 @@ public final class CloneController {
         if ((mask & Option.FEED.bit()) != 0 && random.nextFloat() < 0.85f) {
             return Option.FEED;
         }
+        if ((mask & Option.EAT.bit()) != 0 && breeding.wantsPreparation()) {
+            return Option.EAT;
+        }
         if ((mask & Option.BREED.bit()) != 0 && random.nextFloat() < breeding.priority()) {
             return Option.BREED;
         }
