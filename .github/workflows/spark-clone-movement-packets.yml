@@ -1,0 +1,79 @@
+name: Experimental clone movement broadcast validation
+on:
+  push:
+    branches: [optimization/spark-clone-movement-packets-20261201]
+    paths: ['.github/workflows/spark-clone-movement-packets.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ref: ba43c514db6558149bd7c1ec83245b67e68103b6
+            label: baseline
+          - ref: 1f27c97499d4493be9ed55427346cd0b7580ae02
+            label: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and run unchanged regression suite
+        run: |
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon build runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.label }}
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+  paired-population:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare three pairs at identical population and world seed
+        run: |
+          python3 scripts/compare-population.py \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate 1f27c97499d4493be9ed55427346cd0b7580ae02 \
+            --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 \
+            --seed rlclones --output "$RUNNER_TEMP/movement-comparison"
+      - name: Publish raw comparison
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/movement-comparison/comparison.csv"; then
+            cat "$RUNNER_TEMP/movement-comparison/comparison.csv" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: movement-comparison-${{ matrix.count }}
+          path: ${{ runner.temp }}/movement-comparison/
+          if-no-files-found: warn
