@@ -2,7 +2,10 @@ name: Experimental clone movement broadcast validation
 on:
   push:
     branches: [optimization/spark-clone-movement-packets-20261201]
-    paths: ['.github/workflows/spark-clone-movement-packets.yml', 'scripts/compare-population.py', 'src/main/java/com/rlclones/mixin/CloneMovementBroadcastMixin.java', 'src/main/resources/rlclones.mixins.json']
+    paths: ['.github/workflows/spark-clone-movement-packets.yml', 'scripts/compare-population.py', 'scripts/gate-movement-performance.py', 'src/main/java/com/rlclones/mixin/CloneMovementBroadcastMixin.java', 'src/main/resources/rlclones.mixins.json']
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/spark-clone-movement-packets.yml', 'scripts/gate-movement-performance.py', 'scripts/compare-population.py', 'src/main/java/com/rlclones/mixin/CloneMovementBroadcastMixin.java']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,6 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -86,6 +90,14 @@ jobs:
             --candidate ef97e6a4df22626a567d1c4ca9286af820573dd4 \
             --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 \
             --seed rlclones --output "$RUNNER_TEMP/movement-comparison"
+      - name: Enforce performance gate
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/movement-comparison/comparison.csv" \
+            --count ${{ matrix.count }} --repeats 3 \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate ef97e6a4df22626a567d1c4ca9286af820573dd4 | tee "$RUNNER_TEMP/movement-comparison/gate.json"
       - name: Publish raw comparison
         if: always()
         run: |
