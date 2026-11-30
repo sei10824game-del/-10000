@@ -1,0 +1,15 @@
+# Clone intelligence expansion: approved scope (2026-11-30)
+
+User approved terrain (2), survival/exploration (3), civilization (4), learning (5), autonomous problem solving (6). Combat (1): only friendly-fire avoidance and enemy analysis initially. Flanking, injured-frontline replacement and front/rear formations are deferred, potentially for hostile clone/player encounters only. No assumption mobs switch to nearest attacker; different mobs/mods have different targeting. Other combat proposals are not newly approved by this decision.
+
+Existing systems must be extended rather than duplicated. The integration revision 3424ecf0f56376ff48da5713ca5ce796eea93ed4 already has RangedBow, AttackLearning, EnemyKnowledge, Expedition, RescueRoute, Caves, StairMining, ShaftMining, BridgeRetreat, TunnelBarricade, PlanWork, WorkBoard, CivicWork, DevelopmentLearning, AgentEvents, LearningEvidence and Brain trial memory; audit actual coverage before implementing each behavior.
+
+## Work packages
+1. Friendly fire: physical ally body geometry, moving allies and actual release checks; audit other projectile weapons, AoE and modded weapons separately. First experiment physical-bow-safety, pinned baseline, no production change. Enemy analysis: distinguish hit/miss/armor/invulnerability, damage types, weapon effectiveness, movement and aggro observations, no global type inference from uncertain evidence.
+2. Terrain: bridge/stairs/tunnel route construction, water delay and retreat shelters, underground exit, fall safety, danger memory, obstacle-aware rescue. Extend existing safety/tactics, no magic teleport or free blocks.
+3. Survival: departure supply checks, return margins, recovery of equipment, landmarks, night shelter, rescue, tool sharing, outposts. Integrate existing expedition, storage, aid and pathing.
+4. Civilization: spatial settlement plans, roads and transport, stock demand and role coordination, defenses. Use real inventory/block placement and work board claims; no duplicated production or hidden resources.
+5. Learning: outcome attribution, safe imitation, inherited knowledge, shared evidence, bounded planning and strategy trials, reusable learned successes and specialization. Do not change RNG or existing learning silently; evidence records must carry provenance, dimension and team as appropriate.
+6. Goal-driven problem solving: select viable candidate plans using real terrain, supplies and risk; reuse existing actions and learn from measured outcomes. Interrupt on danger, preserve partial work, avoid repeat failures. Budget expensive search on actual events, do not lower existing AI update rates.
+
+Gates: isolated behavior tests, mixed scenario regressions, 300/400 paired measurements and no new AI errors. New behaviors deliberately change decisions when applicable, so validate invariants and control scenarios rather than claiming identical battles. No unit cap, visual quality reduction or simplified offscreen simulation. No final release until evidence is adequate.
