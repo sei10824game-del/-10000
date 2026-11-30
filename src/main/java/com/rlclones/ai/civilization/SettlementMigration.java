@@ -15,7 +15,7 @@ import java.util.*;
  * Uses EXPLORE so persisted strategy action numbers do not change.
  */
 public final class SettlementMigration {
-    private record Lease(UUID source,UUID destination,long until){}
+    private record Lease(UUID source,UUID destination,Vec3 target,long until){}
     private static final Map<ServerLevel,Map<UUID,Lease>> LEASES=new WeakHashMap<>();
     private final ClonePlayer self;
     private final Motor motor;
@@ -58,16 +58,20 @@ public final class SettlementMigration {
         }
         return false;
     }
-    private Vec3 arrival(Bases.Base base){
+    private Vec3 arrival(Bases.Base base,Map<UUID,Lease> reserved){
         var level=self.serverLevel();
-        for(int radius=1;radius<=5;radius++)for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++){
+        for(int radius=base.parentSettlementId==null?1:3;radius<=5;radius++)for(int dx=-radius;dx<=radius;dx++)for(int dz=-radius;dz<=radius;dz++){
             if(Math.max(Math.abs(dx),Math.abs(dz))!=radius)continue;
             for(int dy=0;dy>=-1;dy--){
                 BlockPos p=base.center.offset(dx,dy,dz);
                 if(!level.hasChunkAt(p)||p.getY()<=level.getMinBuildHeight()||p.getY()>=level.getMaxBuildHeight()-1)continue;
                 if(level.getBlockState(p).isAir()&&level.getBlockState(p.above()).isAir()
-                        &&level.getBlockState(p.below()).isFaceSturdy(level,p.below(),net.minecraft.core.Direction.UP))
-                    return Vec3.atBottomCenterOf(p);
+                        &&level.getBlockState(p.below()).isFaceSturdy(level,p.below(),net.minecraft.core.Direction.UP)){
+                    Vec3 spot=Vec3.atBottomCenterOf(p);
+                    boolean taken=false;
+                    for(var lease:reserved.values())if(lease.destination().equals(base.settlementId)&&lease.target().distanceToSqr(spot)<9){taken=true;break;}
+                    if(!taken)return spot;
+                }
             }
         }
         return null;
@@ -92,19 +96,22 @@ public final class SettlementMigration {
         if(!allied(home)||self.position().distanceToSqr(Vec3.atCenterOf(home.center))>=24*24)return false;
         long leaving=map.values().stream().filter(l->l.source().equals(home.settlementId)).count();
         if(residents(home)-leaving<4)return false; // leave at least three residents
-        Bases.Base best=null;Vec3 bestGoal=null;double bestD=160*160;
+        Bases.Base best=null;Vec3 bestGoal=null;double bestScore=Double.POSITIVE_INFINITY;
         for(var b:data.bases){
             if(b==home||!allied(b)||home.center.distSqr(b.center)<32*32)continue;
             long incoming=map.values().stream().filter(l->l.destination().equals(b.settlementId)).count();
-            if(residents(b)+incoming>=2||!provisions(b))continue;
+            boolean daughter=home.settlementId.equals(b.parentSettlementId);
+            if(residents(b)+incoming>=(daughter?3:2)||!provisions(b))continue;
             double d=self.position().distanceToSqr(Vec3.atCenterOf(b.center));
-            if(d>=bestD)continue;
-            Vec3 spot=arrival(b);if(spot==null)continue;
-            best=b;bestGoal=spot;bestD=d;
+            if(d>=160*160)continue;
+            double score=d-(daughter?160*160:0);
+            if(score>=bestScore)continue;
+            Vec3 spot=arrival(b,map);if(spot==null)continue;
+            best=b;bestGoal=spot;bestScore=score;
         }
         if(best==null)return false;
         source=home;destination=best;target=bestGoal;
-        map.put(self.getUUID(),new Lease(home.settlementId,best.settlementId,now+1000));
+        map.put(self.getUUID(),new Lease(home.settlementId,best.settlementId,bestGoal,now+1000));
         motor.resetStuck();
         return true;
     }
@@ -116,8 +123,10 @@ public final class SettlementMigration {
                 ||!bases().bases.contains(destination)||!provisions(destination)){
             cancel();return false;
         }
-        if(self.position().distanceToSqr(target)<=4&&bases().assignHome(self,destination)){
-            completed++;cancel();return false;
+        if(self.position().distanceToSqr(target)<=4){
+            int cap=source.settlementId.equals(destination.parentSettlementId)?3:2;
+            if(residents(source)>=4&&residents(destination)<cap&&bases().assignHome(self,destination))completed++;
+            cancel();return false;
         }
         motor.navigate(target,1.5,false);
         if(motor.stuckCount()>6){cancel();return false;}

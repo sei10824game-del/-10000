@@ -37,6 +37,7 @@ public class Bases extends SavedData {
         public final String founder;
         @Nullable public final UUID founderId;
         @Nullable public final UUID settlementId;
+        @Nullable public final UUID parentSettlementId;
         public final String team;
         public final List<BlockPos> chests = new ArrayList<>();
 
@@ -44,11 +45,15 @@ public class Bases extends SavedData {
             this(dimension,center,founder,null,null,"");
         }
         public Base(ResourceKey<Level> dimension, BlockPos center, String founder, UUID founderId, UUID settlementId, String team) {
+            this(dimension,center,founder,founderId,settlementId,team,null);
+        }
+        public Base(ResourceKey<Level> dimension, BlockPos center, String founder, UUID founderId, UUID settlementId, String team, UUID parentSettlementId) {
             this.dimension = dimension;
             this.center = center.immutable();
             this.founder = founder;
             this.founderId = founderId;
             this.settlementId = settlementId;
+            this.parentSettlementId = parentSettlementId;
             this.team = team;
         }
         public boolean verified() {
@@ -524,9 +529,14 @@ public class Bases extends SavedData {
 
     /** Register only a base actually built/claimed by this live founder. Legacy names remain unverified. */
     public Base addOwned(ResourceKey<Level> dim, BlockPos center, net.minecraft.server.level.ServerPlayer founder) {
+        return addOwned(dim,center,founder,null);
+    }
+    public Base addOwned(ResourceKey<Level> dim, BlockPos center, net.minecraft.server.level.ServerPlayer founder,@Nullable Base parent) {
         if(founder.level().dimension()!=dim)throw new IllegalArgumentException("founder dimension mismatch");
         String team=com.rlclones.ai.Senses.teamOf(founder);
-        Base b=new Base(dim,center,founder.getGameProfile().getName(),founder.getUUID(),UUID.randomUUID(),team);
+        if(parent!=null&&(!(founder instanceof ClonePlayer clone)||homeOf(clone)!=parent
+                ||!parent.verified()||parent.dimension!=dim||!parent.team.equals(team)))throw new IllegalArgumentException("invalid parent settlement");
+        Base b=new Base(dim,center,founder.getGameProfile().getName(),founder.getUUID(),UUID.randomUUID(),team,parent==null?null:parent.settlementId);
         bases.add(b);
         if(founder instanceof ClonePlayer clone && homeOf(clone)==null)assignHome(clone,b);
         setDirty();
@@ -608,7 +618,8 @@ public class Bases extends SavedData {
             ResourceKey<Level> dim = ResourceKey.create(Registries.DIMENSION, new ResourceLocation(b.getString("dim")));
             boolean verified=b.hasUUID("founderId")&&b.hasUUID("settlementId")&&!b.getString("team").isBlank();
             Base base = new Base(dim, NbtUtils.readBlockPos(b.getCompound("center")), b.getString("founder"),
-                    verified?b.getUUID("founderId"):null,verified?b.getUUID("settlementId"):null,verified?b.getString("team"):"");
+                    verified?b.getUUID("founderId"):null,verified?b.getUUID("settlementId"):null,verified?b.getString("team"):"",
+                    verified&&b.hasUUID("parentSettlementId")?b.getUUID("parentSettlementId"):null);
             ListTag chests = b.getList("chests", Tag.TAG_COMPOUND);
             for (int j = 0; j < chests.size(); j++) {
                 base.chests.add(NbtUtils.readBlockPos(chests.getCompound(j)));
@@ -673,6 +684,7 @@ public class Bases extends SavedData {
                 b.putUUID("founderId",base.founderId);
                 b.putUUID("settlementId",base.settlementId);
                 b.putString("team",base.team);
+                if(base.parentSettlementId!=null)b.putUUID("parentSettlementId",base.parentSettlementId);
             }
             ListTag chests = new ListTag();
             for (BlockPos p : base.chests) {

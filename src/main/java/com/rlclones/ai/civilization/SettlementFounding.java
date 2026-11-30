@@ -128,7 +128,7 @@ public final class SettlementFounding {
             if(!motor.placeBlockAt(p))continue;
             if(!(level.getBlockEntity(p) instanceof ChestBlockEntity chest)){cancel();return false;}
             var data=data();
-            var base=data.addOwned(level.dimension(),Builder.centerOf(origin),self);
+            var base=data.addOwned(level.dimension(),Builder.centerOf(origin),self,home);
             data.addChest(base,p);data.record(level.dimension(),p,chest);
             if(!data.assignHome(self,base)){cancel();return false;}
             completed++;
