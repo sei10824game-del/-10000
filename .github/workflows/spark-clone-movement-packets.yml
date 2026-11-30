@@ -2,7 +2,7 @@ name: Experimental clone movement broadcast validation
 on:
   push:
     branches: [optimization/spark-clone-movement-packets-20261201]
-    paths: ['.github/workflows/spark-clone-movement-packets.yml']
+    paths: ['.github/workflows/spark-clone-movement-packets.yml', 'scripts/compare-population.py', 'src/main/java/com/rlclones/mixin/CloneMovementBroadcastMixin.java', 'src/main/resources/rlclones.mixins.json']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,6 +58,27 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - name: Validate wall-clock parser on synthetic samples
+        run: |
+          python3 - <<'PY'
+          import runpy
+          parse = runpy.run_path("scripts/compare-population.py")["parse"]
+          log = ["SOAK start at 0, 0, 0 with 300 clones, 600 ticks", "SOAK-SUMMARY ticks=600 clones=300 gone=0 full_diamond_armor=0/300 errors=0 reached={}"]
+          for t in range(400, 601, 20):
+              log.append(f"SOAK-WALL tick={t} nanos={(t-400)*50000000}")
+              if t > 400:
+                  log.append(f"SOAK-METRIC tick={t} mspt=6.0 heapBytes=1048576")
+          report = parse("\n".join(log), 300, 600)
+          assert report["achieved_ticks_per_second"] == 20.0
+          assert report["mean_wall_ms_per_tick"] == 50.0
+          assert report["mean_sampled_mspt"] == 6.0
+          try:
+              parse("\n".join(x for x in log if not x.startswith("SOAK-WALL tick=400 ")), 300, 600)
+          except RuntimeError:
+              pass
+          else:
+              raise AssertionError("Incomplete clock samples were accepted")
+          PY
       - name: Compare three pairs at identical population and world seed
         run: |
           python3 scripts/compare-population.py \
