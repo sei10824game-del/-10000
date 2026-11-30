@@ -174,11 +174,12 @@ public final class Crafting {
 
     /** How much more cobblestone the clone needs for stone tools, a furnace and a brewing stand (0 = enough). */
     public static int stoneNeeded(Player p) {
-        if (tierOf(p, PickaxeItem.class) < 0) {
+        int pickTier = tierOf(p, PickaxeItem.class);
+        if (pickTier < 0) {
             return 0; // cannot mine stone yet
         }
         int need = 0;
-        if (tierOf(p, PickaxeItem.class) < 1) {
+        if (pickTier < 1) {
             need += 3;
         }
         if (bestWeapon(p) < Equipment.attackDamage(new ItemStack(Items.STONE_SWORD)) - 0.01) {
@@ -1053,7 +1054,7 @@ public final class Crafting {
 
     /** Can this pickaxe be made right now from what is in the bag (sticks, the head material, a table here or in the bag)? */
     public static boolean makeable(Player p, Item pick) {
-        int wood = countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4;
+        int wood = woodUnits(p);
         int need = (count(p, Items.STICK) >= 2 ? 0 : 2) + (count(p, Items.CRAFTING_TABLE) > 0 || tableNearby(p) ? 0 : 4);
         if (pick == Items.WOODEN_PICKAXE) {
             need += 3;
@@ -1077,7 +1078,13 @@ public final class Crafting {
 
     /** Planks, counting each log as four. */
     public static int woodUnits(Player p) {
-        return countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4;
+        int planks = 0, logs = 0;
+        for (ItemStack stack : p.getInventory().items) {
+            // Tags are independent: a datapack item can legally belong to both.
+            if (stack.is(ItemTags.PLANKS)) planks += stack.getCount();
+            if (stack.is(ItemTags.LOGS)) logs += stack.getCount();
+        }
+        return planks + logs * 4;
     }
 
     /** A stone sword / axe / shovel / hoe the clone does not have a stone (or better) one of, with the cobblestone and wood for it in the bag (null = none). */

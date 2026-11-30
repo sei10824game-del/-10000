@@ -66,6 +66,25 @@ public final class GearRecipeTests {
         h.getLevel().setBlock(pos,Blocks.CRAFTING_TABLE.defaultBlockState(),3);
         clone.controller().perception().noteBlock(pos);
     }
+    @GameTest(template="arena",batch="gear-reload",timeoutTicks=40)
+    public static void woodCountsTrackDirectInventoryMutations(GameTestHelper h) {
+        var c=clone(h);
+        var inv=c.getInventory();
+        var rng=new java.util.Random(10824);
+        var choices=new Item[]{Items.AIR,Items.OAK_LOG,Items.SPRUCE_LOG,Items.OAK_PLANKS,Items.BAMBOO_PLANKS,Items.COPPER_INGOT,Items.DIAMOND_PICKAXE};
+        for(int i=0;i<1000;i++){
+            int slot=rng.nextInt(inv.items.size());
+            if(i%3==0)inv.items.get(slot).shrink(rng.nextInt(12));
+            else if(i%3==1)inv.items.set(slot,new ItemStack(choices[rng.nextInt(choices.length)],rng.nextInt(64)+1));
+            else if(!inv.items.get(slot).isEmpty())inv.items.get(slot).setCount(rng.nextInt(65));
+            int planks=0,logs=0;
+            for(var stack:inv.items)if(stack.is(net.minecraft.tags.ItemTags.PLANKS))planks+=stack.getCount();
+            for(var stack:inv.items)if(stack.is(net.minecraft.tags.ItemTags.LOGS))logs+=stack.getCount();
+            h.assertTrue(Crafting.woodUnits(c)==planks+4*logs,"live inventory counts after direct changes at step "+i);
+        }
+        h.succeed();
+    }
+
     @GameTest(template="arena",batch="mod-gear",timeoutTicks=40)
     public static void copperIsKeptAndFetchableForRecipeDrivenArmor(GameTestHelper h) {
         var c=clone(h);
