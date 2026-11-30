@@ -6,6 +6,8 @@ import shutil
 from pathlib import Path
 
 TESTS = {
+    "mob-peace": ("plainMobsAttackCloneMobsUnlessAtPeace", 400),
+    "water-spring": ("bringsWaterHomeAndMakesASpring", 3600),
     "mining": ("cloneMinesLikePlayer", 400),
     "food-aid": ("asksForFoodAndAFriendBringsSome", 1600),
     "child-food": ("parentsFeedTheirChildFirst", 1600),

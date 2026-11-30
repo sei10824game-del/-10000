@@ -1,0 +1,80 @@
+name: Diagnose mob peace and water spring regressions
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/mob-water-regression.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - case: mob-peace
+            repeat: 1
+          - case: mob-peace
+            repeat: 2
+          - case: mob-peace
+            repeat: 3
+          - case: water-spring
+            repeat: 1
+          - case: water-spring
+            repeat: 2
+          - case: water-spring
+            repeat: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare and run each pinned revision in its own clean worktree
+        shell: bash
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/isolated-results"
+          result=0
+          variants="baseline candidate"
+          if [[ "${{ matrix.case }}" == water-spring ]]; then variants=baseline; fi
+          for label in $variants; do
+            revision=e1be621a66af72cdca69029dab474e5fbdec379a
+            work="$RUNNER_TEMP/isolated-$label"
+            dest="$RUNNER_TEMP/isolated-results/$label"
+            mkdir -p "$dest"
+            git worktree add --detach "$work" "$revision" || exit 1
+            python3 scripts/isolate-ai-regression.py --root "$work" --case ${{ matrix.case }} || exit 1
+            python3 scripts/diagnose-mob-water.py --root "$work" --case ${{ matrix.case }} --variant "$label" || exit 1
+            mkdir -p "$work/run"
+            printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+            rc=0
+            (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_isolated_failure runGameTestServer) > "$dest/console.log" 2>&1 || rc=$?
+            cp -a "$work/run/logs/." "$dest/" 2>/dev/null || true
+            status=inconclusive
+            if grep -q '1 GAME TESTS COMPLETE' "$dest/console.log"; then
+              if [[ "$rc" == 0 ]] && grep -q 'All 1 required tests passed' "$dest/console.log"; then status=passed
+              elif grep -q '1 required tests failed' "$dest/console.log"; then status=assertion_failed
+              fi
+            fi
+            printf '%s %s %s rc=%s\n' "$label" "$revision" "$status" "$rc" | tee -a "$RUNNER_TEMP/isolated-results/summary.txt"
+            grep -aE 'GAME TESTS COMPLETE|required tests|LogTestReporter.* failed!' "$dest/console.log" | tail -10 || true
+            grep -aE "MOB-TRACE|WATER-TRACE" "$dest/console.log" | tail -100 || true
+            git worktree remove --force "$work"
+            [[ "$status" == passed ]] || result=1
+          done
+          cat "$RUNNER_TEMP/isolated-results/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mob-water-${{ matrix.case }}-${{ matrix.repeat }}
+          path: ${{ runner.temp }}/isolated-results/
+          if-no-files-found: warn
