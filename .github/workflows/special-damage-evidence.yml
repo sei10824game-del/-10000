@@ -1,0 +1,42 @@
+name: Special attack damage evidence experiment
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/special-damage-evidence.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify actual Forge damage event and brain persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/special-evidence"
+          git worktree add --detach "$work" c99644d9aca8335b8b25ee6310ac85395215e59b
+          python3 scripts/special-damage-evidence.py --root "$work"
+          mkdir -p "$work/run"
+          printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+          (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_special_evidence runGameTestServer) 2>&1 | tee "$RUNNER_TEMP/special-evidence.log"
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' "$RUNNER_TEMP/special-evidence.log"
+          grep -q 'All 1 required tests passed' "$RUNNER_TEMP/special-evidence.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: special-damage-evidence
+          path: |
+            ${{ runner.temp }}/special-evidence.log
+            ${{ runner.temp }}/special-evidence/run/logs/
+          if-no-files-found: warn
