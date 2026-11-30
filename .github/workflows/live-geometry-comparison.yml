@@ -1,0 +1,73 @@
+name: Live geometry and ability allocation comparison
+on:
+  push:
+    branches: [optimization/live-geometry-alloc-20261130]
+    paths: [.github/workflows/live-geometry-comparison.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: [physical-bow, bow-switch, chimera-extra, chimera-auto, special-evidence]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run geometry equivalence and isolated behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew --no-daemon test --tests com.rlclones.ai.RangedGeometryEquivalenceTest
+          python3 scripts/isolate-ai-regression.py --root . --case ${{ matrix.case }}
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_isolated_failure runGameTestServer 2>&1 | tee isolated.log
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' isolated.log
+          grep -q 'All 1 required tests passed' isolated.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-geometry-${{ matrix.case }}
+          path: |
+            isolated.log
+            run/logs/
+          if-no-files-found: warn
+  capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare against pinned integration revision
+        run: |
+          python3 scripts/compare-population.py --baseline bf50129d3d410ab44d417a7c382d8756ad8350b1 --candidate HEAD --counts 300 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/live-geometry-capacity"
+      - name: Report
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/live-geometry-capacity/comparison.csv"; then
+            cat "$RUNNER_TEMP/live-geometry-capacity/comparison.csv" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-geometry-capacity
+          path: ${{ runner.temp }}/live-geometry-capacity/
+          if-no-files-found: warn

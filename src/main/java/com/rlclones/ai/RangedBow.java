@@ -103,8 +103,12 @@ public final class RangedBow {
             HitResult wall=self.level().clip(new ClipContext(pos,next,ClipContext.Block.COLLIDER,ClipContext.Fluid.ANY,self));
             Vec3 end=wall.getType()==HitResult.Type.MISS?next:wall.getLocation();
             double margin=.35+Math.min(2.5,travelled*.025)+Math.min(1,t*.025);
-            for(var ally:allies){AABB box=ally.getBoundingBox().move(velocity(ally).scale(Math.min(t,10))).inflate(margin);
-                if(box.contains(pos)||box.clip(pos,end).isPresent()){friendBlocked=true;blocked++;return false;}}
+            for(var ally:allies){
+                Vec3 v=ally.getDeltaMovement();
+                if(allySegmentHit(ally.getBoundingBox(),v.x,ally.onGround()?0:v.y,v.z,Math.min(t,10),margin,pos,end)){
+                    friendBlocked=true;blocked++;return false;
+                }
+            }
             AABB predicted=enemy.getBoundingBox().move(motion(enemy).scale(t)).inflate(.15);
             if(predicted.contains(pos)||predicted.clip(pos,end).isPresent())reaches=true;
             if(wall.getType()!=HitResult.Type.MISS){
@@ -114,6 +118,18 @@ public final class RangedBow {
             pos=next;velocity=rocket?velocity:BowPhysics.stepVelocity(velocity);
         }
         return !requireHit||reaches;
+    }
+    /** Conservative rejection only; boundary candidates still use the original vanilla clip.
+     *  Read live positions on each segment. The epsilon exceeds AABB.clip's edge tolerance.
+     */
+    static boolean allySegmentHit(AABB b,double vx,double vy,double vz,int ticks,double margin,Vec3 from,Vec3 to){
+        double x=vx*ticks,y=vy*ticks,z=vz*ticks;
+        double epsilon=1.0e-6;
+        if(Math.max(from.x,to.x)<b.minX+x-margin-epsilon||Math.min(from.x,to.x)>b.maxX+x+margin+epsilon
+                ||Math.max(from.y,to.y)<b.minY+y-margin-epsilon||Math.min(from.y,to.y)>b.maxY+y+margin+epsilon
+                ||Math.max(from.z,to.z)<b.minZ+z-margin-epsilon||Math.min(from.z,to.z)>b.maxZ+z+margin+epsilon)return false;
+        AABB box=b.move(x,y,z).inflate(margin);
+        return box.contains(from)||box.clip(from,to).isPresent();
     }
     public void releasing(Entity enemy,long now){pending=enemy;pendingAt=now;}
     public void launched(AbstractArrow arrow,long now){

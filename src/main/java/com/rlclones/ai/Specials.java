@@ -52,9 +52,11 @@ public final class Specials {
     }
 
     private static java.util.List<Part> parts(Player p) {
+        var bodies=CloneMobs.bodiesOf(p);
+        if(bodies.size()<2)return java.util.List.of(); // only used to find slot >= 2
         java.util.List<Part> list = new java.util.ArrayList<>();
         boolean first = true;
-        for (Mob b : CloneMobs.bodiesOf(p)) {
+        for (Mob b : bodies) {
             for (int s = 0; s < 2; s++) {
                 String k = kind(b, s);
                 if (k != null && (first || !k.equals("borrow"))) { // (another mod's AI on loan is for the main body only)
@@ -67,8 +69,16 @@ public final class Specials {
     }
 
     private static Part part(Player p,int slot) {
-        var list=parts(p);
-        return slot >= 0 && slot < list.size() ? list.get(slot) : null;
+        if(slot<0)return null;
+        boolean first=true;
+        for(Mob body:CloneMobs.bodiesOf(p)){
+            for(int inner=0;inner<2;inner++){
+                String k=kind(body,inner);
+                if(k!=null&&(first||!k.equals("borrow"))&&slot--==0)return new Part(body,inner);
+            }
+            first=false;
+        }
+        return null;
     }
 
     /** An extra special is a stable choice for one combat action, not a new Q-table column. */
