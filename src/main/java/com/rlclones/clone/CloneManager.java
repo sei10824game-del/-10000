@@ -118,6 +118,50 @@ public final class CloneManager {
         return famine;
     }
 
+    private record BreedingGroup(UUID settlement, UUID roaming, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension, String team) {}
+    private final Map<BreedingGroup, Float> breedingPriorities = new HashMap<>();
+    private long breedingSnapshotAt = Long.MIN_VALUE;
+
+    public static float localBreedingPriority(int population, int hungry, long foodItems) {
+        if (population <= 0 || hungry * 4L >= population) return 0f;
+        if (hungry > 0 || foodItems < population * 3L) return .15f;
+        if (foodItems >= population * 8L) return .95f;
+        if (foodItems >= population * 4L) return .90f;
+        return .50f;
+    }
+
+    /** Verified settlements share a snapshot; unaffiliated clones use nearby same-team peers. */
+    public float breedingPriority(ClonePlayer self) {
+        long now = server.overworld().getGameTime();
+        if (breedingSnapshotAt == Long.MIN_VALUE || now < breedingSnapshotAt || now - breedingSnapshotAt >= 100) {
+            breedingSnapshotAt = now;
+            breedingPriorities.clear();
+        }
+        Bases data = Bases.get(server);
+        Bases.Base home = data.homeOf(self);
+        if (home != null && home.dimension != self.level().dimension()) home = null;
+        BreedingGroup key = new BreedingGroup(home == null ? null : home.settlementId,
+                home == null ? self.getUUID() : null, self.level().dimension(), self.cloneTeam());
+        Float cached = breedingPriorities.get(key);
+        if (cached != null) return cached;
+        Iterable<ClonePlayer> nearby = home != null ? clones.values() :
+                self.serverLevel().getEntitiesOfClass(ClonePlayer.class, self.getBoundingBox().inflate(64));
+        int population = 0, hungry = 0;
+        long food = 0;
+        for (ClonePlayer c : nearby) {
+            if (!c.isAlive() || c.isRemoved() || c.isCreative() || c.isSpectator()
+                    || c.level() != self.level() || !self.cloneTeam().equals(c.cloneTeam())) continue;
+            if (home != null ? data.homeOf(c) != home : c.distanceToSqr(self) > 64 * 64) continue;
+            int reserve = com.rlclones.ai.FoodAid.foodItems(c);
+            population++;
+            food += reserve;
+            if (c.getFoodData().getFoodLevel() < 8 && reserve == 0) hungry++;
+        }
+        float priority = localBreedingPriority(population, hungry, food);
+        breedingPriorities.put(key, priority);
+        return priority;
+    }
+
     public boolean coolingDown(net.minecraft.world.entity.player.Player p) {
         Long t = bredAt.get(p.getUUID());
         return t != null && p.level().getGameTime() - t < com.rlclones.ai.Breeding.COOLDOWN;
@@ -129,12 +173,19 @@ public final class CloneManager {
      */
     @Nullable
     public ClonePlayer breed(net.minecraft.world.entity.player.Player a, net.minecraft.world.entity.player.Player b) {
-        if (!isBreeding() || a == b || !com.rlclones.ai.Breeding.eligible(a) || !com.rlclones.ai.Breeding.eligible(b)
+        if (!isBreeding() || battleRoyaleOn() || clones.size() >= Config.cloneLimit() || a == b || !com.rlclones.ai.Breeding.eligible(a) || !com.rlclones.ai.Breeding.eligible(b)
                 || a.level() != b.level() || a.distanceTo(b) > 4.0 || !(a.level() instanceof ServerLevel level)) {
             return null;
         }
         ClonePlayer ca = a instanceof ClonePlayer x ? x : null;
         ClonePlayer cb = b instanceof ClonePlayer x ? x : null;
+        if (!CloneMobs.compatible(a, b)
+                || (ca != null && breedingPriority(ca) <= 0)
+                || (cb != null && breedingPriority(cb) <= 0)
+                || (ca != null && cb != null && !com.rlclones.ai.Senses.isAllyOf(ca, cb))
+                || a.getHealth() < a.getMaxHealth() * .75f || b.getHealth() < b.getMaxHealth() * .75f) {
+            return null;
+        }
         List<Brain> brains = new ArrayList<>();
         if (ca != null && ca.getCloneBrain() != null) {
             brains.add(ca.getCloneBrain());
@@ -163,7 +214,7 @@ public final class CloneManager {
             bredAt.put(p.getUUID(), level.getGameTime());
         }
         for (net.minecraft.world.entity.player.Player p : List.of(a, b)) {
-            p.getFoodData().setFoodLevel(Math.max(0, p.getFoodData().getFoodLevel() - 14));
+            p.getFoodData().setFoodLevel(Math.max(0, p.getFoodData().getFoodLevel() - com.rlclones.ai.Breeding.FOOD_COST));
             p.getFoodData().setSaturation(0f);
         }
         CloneRoster r = roster();
@@ -182,6 +233,7 @@ public final class CloneManager {
             r.summoners.put(child.getUUID(), owner);
         }
         r.setDirty();
+        breedingPriorities.clear();
         births++;
         broadcast(Component.translatable("rlclones.msg.born", child.getGameProfile().getName(), a.getGameProfile().getName(), b.getGameProfile().getName())
                 .withStyle(ChatFormatting.LIGHT_PURPLE));
