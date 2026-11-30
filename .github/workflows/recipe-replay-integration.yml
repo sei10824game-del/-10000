@@ -1,0 +1,115 @@
+name: Selected recipe and replay integration validation
+on:
+  push:
+    branches: [optimization/recipe-replay-integration-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and unit tests
+        run: bash ./gradlew --no-daemon build
+      - name: Exact Brain parity against pre-experiment baseline
+        run: python3 scripts/compare-exact-brain.py --baseline a17abd2eaa1d09627ab454869889620b946656bc --candidate HEAD --output "$RUNNER_TEMP/exact-brain"
+      - name: Recipe registry equivalence and MOD gear tests
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_gear runGameTestServer 2>&1 | tee gear.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recipe-replay-equivalence
+          path: |
+            build/test-results/
+            gear.log
+            ${{ runner.temp }}/exact-brain/
+          if-no-files-found: warn
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        revision: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision == 'baseline' && 'a17abd2eaa1d09627ab454869889620b946656bc' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Full unchanged regression suite with matching world seed
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon runGameTestServer 2>&1 | tee regression.log
+      - name: Report all failures
+        if: always()
+        run: |
+          test -f regression.log
+          grep -E 'GAME TESTS COMPLETE|required tests failed|All [0-9]+ required tests passed|LogTestReporter.* failed!' regression.log | tee "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.revision }}
+          path: |
+            regression.log
+            run/logs/
+          if-no-files-found: warn
+  capacity:
+    needs: equivalence
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Three paired 400-clone runs against recipe-only revision
+        run: |
+          python3 scripts/compare-population.py --baseline 644caf50cb0dc62792ed34c7d5cb722d5d17105d --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/combined"
+      - name: Report measured metrics and individual pairs
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/combined/comparison.csv"; then
+            python3 - "$RUNNER_TEMP/combined/comparison.csv" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import csv, sys, statistics
+          rows=list(csv.DictReader(open(sys.argv[1])))
+          print("version,repeat,spawned,ticks,mean_mspt,p95_sampled_mspt,heap_mib,gone,errors")
+          for r in rows:
+              print(",".join(r[k] for k in ("version","repeat","spawned","ticks","mean_sampled_mspt","p95_sampled_mspt","mean_sampled_heap_mib","gone","errors")))
+          for key in ("mean_sampled_mspt","p95_sampled_mspt","mean_sampled_heap_mib"):
+              a,b=(statistics.mean(float(r[key]) for r in rows if r["version"]==v) for v in ("baseline","candidate"))
+              print(f"{key}: {a:.3f} -> {b:.3f} ({100*(b/a-1):+.3f}%)")
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recipe-replay-capacity
+          path: ${{ runner.temp }}/combined/
+          if-no-files-found: warn
