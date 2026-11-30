@@ -58,6 +58,7 @@ public final class CloneManager {
 
     private final MinecraftServer server;
     private final Map<UUID, ClonePlayer> clones = new LinkedHashMap<>();
+    private final Collection<ClonePlayer> cloneView = Collections.unmodifiableCollection(clones.values());
     private final Map<UUID, Long> deadSince = new HashMap<>();
     private final Map<UUID, CloneConnection> connections = new HashMap<>();
     private Brain shared;
@@ -382,7 +383,7 @@ public final class CloneManager {
     }
 
     public Collection<ClonePlayer> clones() {
-        return Collections.unmodifiableCollection(clones.values());
+        return cloneView;
     }
 
     @Nullable

@@ -1,0 +1,98 @@
+name: Strategy and allocation optimization validation
+on:
+  push:
+    branches: [optimization/optimization/spark-strategy-allocation-batch-20261201]
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/spark-strategy-allocation-batch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: baseline
+            ref: ba43c514db6558149bd7c1ec83245b67e68103b6
+          - label: ally-query-only
+            ref: 7c4f6fab404df66a36ee7f5a46ac71835ded9d6f
+          - label: combined
+            ref: ad5c76e1d39f28eb4b608b2d233eb4a0fe96d407
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build exact revision
+        run: |
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon test build runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.label }}
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - count: 300
+            label: ally-query-only
+            ref: 7c4f6fab404df66a36ee7f5a46ac71835ded9d6f
+          - count: 400
+            label: ally-query-only
+            ref: 7c4f6fab404df66a36ee7f5a46ac71835ded9d6f
+          - count: 300
+            label: combined
+            ref: ad5c76e1d39f28eb4b608b2d233eb4a0fe96d407
+          - count: 400
+            label: combined
+            ref: ad5c76e1d39f28eb4b608b2d233eb4a0fe96d407
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run paired benchmark
+        run: |
+          python3 scripts/compare-population.py \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate ${{ matrix.ref }} --counts ${{ matrix.count }} \
+            --ticks 2400 --repeats 3 --timeout 2400 --seed rlclones \
+            --output "$RUNNER_TEMP/batch"
+      - name: Apply performance gate
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/batch/comparison.csv" \
+            --count ${{ matrix.count }} --repeats 3 \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate ${{ matrix.ref }} | tee "$RUNNER_TEMP/batch/gate.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-${{ matrix.label }}-${{ matrix.count }}
+          path: ${{ runner.temp }}/batch/
+          if-no-files-found: warn
