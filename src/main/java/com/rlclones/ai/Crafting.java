@@ -781,6 +781,7 @@ public final class Crafting {
         modOwner = null;
         cache = List.of();
         recipesByOutput = java.util.Map.of();
+        useIndex = null;
         modGear = List.of();
         freeGear = List.of();
         modGearByIngredient = java.util.Map.of();
@@ -804,6 +805,7 @@ public final class Crafting {
             for(Entry e:list)outputs.computeIfAbsent(e.result().getItem(),k->new ArrayList<>()).add(e);
             recipesByOutput=outputs;
             cache = list;
+            useIndex = null;
             cacheOwner = manager;
         }
         return cache;
@@ -811,6 +813,71 @@ public final class Crafting {
 
     /** Distinct items that can be crafted with {@code stack} as one of the ingredients (vanilla + modded recipes). */
     public static List<ItemStack> usesOf(ServerPlayer p, ItemStack stack) {
+        List<Entry> all = index(p);
+        if (stack.isEmpty() || all.size() > 8192) return usesOfReference(p, stack);
+        if (useIndex == null) useIndex = buildUseIndex(all);
+        java.util.BitSet candidates = (java.util.BitSet) useIndex.fallback().clone();
+        var known = useIndex.byItem().get(stack.getItem());
+        if (known != null) candidates.or(known);
+        List<ItemStack> out = new ArrayList<>();
+        java.util.Set<Item> seen = new java.util.HashSet<>();
+        for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1)) {
+            Entry e = all.get(i);
+            if (e.result().isEmpty() || seen.contains(e.result().getItem()) || e.result().is(stack.getItem())) continue;
+            for (var ing : e.recipe().getIngredients()) {
+                if (!ing.isEmpty() && ing.test(stack)) {
+                    seen.add(e.result().getItem());
+                    out.add(e.result());
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    // Cache only a conservative candidate superset. Never cache the actual ingredient
+    // match, which can depend on NBT or a custom Forge ingredient implementation.
+    private record UseIndex(java.util.Map<Item, java.util.BitSet> byItem, java.util.BitSet fallback) {}
+    private static UseIndex useIndex;
+
+    private static UseIndex buildUseIndex(List<Entry> all) {
+        var byItem = new java.util.IdentityHashMap<Item, java.util.BitSet>();
+        var fallback = new java.util.BitSet(all.size());
+        for (int i = 0; i < all.size(); i++) {
+            var recipe = all.get(i).recipe();
+            if (recipe.getClass() != net.minecraft.world.item.crafting.ShapedRecipe.class
+                    && recipe.getClass() != net.minecraft.world.item.crafting.ShapelessRecipe.class) {
+                fallback.set(i);
+                continue;
+            }
+            var ingredients = recipe.getIngredients();
+            boolean simple = true;
+            for (var ing : ingredients) {
+                if (ing.getClass() != net.minecraft.world.item.crafting.Ingredient.class || !ing.isSimple()) {
+                    simple = false;
+                    break;
+                }
+            }
+            if (!simple) {
+                fallback.set(i);
+                continue;
+            }
+            for (var ing : ingredients) {
+                if (ing.isEmpty()) continue;
+                for (ItemStack option : ing.getItems()) {
+                    byItem.computeIfAbsent(option.getItem(), k -> new java.util.BitSet()).set(i);
+                }
+            }
+            if (byItem.size() > 4096) {
+                fallback.set(0, all.size());
+                return new UseIndex(java.util.Map.of(), fallback);
+            }
+        }
+        return new UseIndex(byItem, fallback);
+    }
+
+    /** Original ordered scan, retained for equivalence tests and oversized recipe sets. */
+    public static List<ItemStack> usesOfReference(ServerPlayer p, ItemStack stack) {
         List<ItemStack> out = new ArrayList<>();
         java.util.Set<Item> seen = new java.util.HashSet<>();
         for (Entry e : index(p)) {
