@@ -206,3 +206,5 @@ No implementation merge or test run is represented by this documentation commit.
 
 ## Physical ally projectile safety
 - 46354484348: baseline fails the new physical ally line-of-fire test, candidate passes including rival exclusion. Port exact tested main-body patch and add permanent regression. Extra chimera bodies, other native or modded projectiles and capacity remain to verify. Water integration 46353429188: all five focused tests passed, capacity pending. MOD capability tag experiment 46355182596 pending; do not merge until validated.
+
+- 46355182596: capability fixture failed baseline at the breathing hint, passed candidate. Port exact tested capability logic, no default overrides enabled; real external mods untested. 46355291718: all six projectile regression runs passed. Capacity test remains pending.

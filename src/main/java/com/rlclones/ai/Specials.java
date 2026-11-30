@@ -33,13 +33,18 @@ public final class Specials {
         }
         if (!(b instanceof net.minecraft.world.entity.monster.Guardian || b instanceof net.minecraft.world.entity.monster.Ghast || b instanceof net.minecraft.world.entity.monster.warden.Warden
                 || b instanceof Creeper || b instanceof Blaze || b instanceof EnderMan || b instanceof Evoker || b instanceof RangedAttackMob)
-                && !"minecraft".equals(net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(b.getType()).getNamespace())
-                && b.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE) != null) {
+                && com.rlclones.clone.BodyCapabilities.nativeAttack(b, moddedAttackDefault(b))) {
             return "borrow"; // a mob of another mod: its own AI does the attacking
         }
         return b instanceof net.minecraft.world.entity.monster.Guardian ? "beam" : b instanceof net.minecraft.world.entity.monster.Ghast ? "ghast"
                 : b instanceof net.minecraft.world.entity.monster.warden.Warden ? "sonic" : b instanceof Creeper ? "explode" : b instanceof Blaze ? "fireball" : b instanceof EnderMan ? "teleport" : b instanceof Evoker ? "fangs"
                 : b instanceof RangedAttackMob ? "ranged" : null;
+    }
+
+    private static boolean moddedAttackDefault(Mob b) {
+        var id = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(b.getType());
+        return id != null && !"minecraft".equals(id.getNamespace())
+                && b.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE) != null;
     }
 
     /** One attack of one body: a chimera has the attacks of all its bodies (the first two are the two combat actions). */

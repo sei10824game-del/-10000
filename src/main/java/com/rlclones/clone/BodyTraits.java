@@ -44,8 +44,12 @@ public record BodyTraits(boolean sun, boolean water, boolean fire, int safeDrop,
                 || b instanceof net.minecraft.world.entity.monster.Vex || b instanceof net.minecraft.world.entity.monster.Blaze || b instanceof net.minecraft.world.entity.boss.wither.WitherBoss
                 || b instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon || b instanceof net.minecraft.world.entity.animal.allay.Allay
                 || b.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.FlyingPathNavigation; // (other mods' flyers too)
-        return new BodyTraits(undead && !fire && !SUN_PROOF.contains(b.getType()), b.isSensitiveToWater(), fire,
-                flies || FALL_IMMUNE.contains(b.getType()) ? NEVER : 3, b.canBreatheUnderwater(), undead, flies, b instanceof net.minecraft.world.entity.monster.Vex || b.noPhysics);
+        flies = BodyCapabilities.flight(b, flies);
+        return new BodyTraits(BodyCapabilities.sun(b, undead && !fire && !SUN_PROOF.contains(b.getType())),
+                BodyCapabilities.water(b, b.isSensitiveToWater()), BodyCapabilities.fire(b, fire),
+                BodyCapabilities.fall(b, flies || FALL_IMMUNE.contains(b.getType())) ? NEVER : 3,
+                BodyCapabilities.breath(b, b.canBreatheUnderwater()), undead, flies,
+                BodyCapabilities.phase(b, b instanceof net.minecraft.world.entity.monster.Vex || b.noPhysics));
     }
 
     public boolean fallImmune() {
