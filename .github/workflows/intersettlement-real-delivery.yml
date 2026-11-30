@@ -1,0 +1,36 @@
+name: Actual inter-settlement delivery
+on:
+  push:
+    branches: [feature/intersettlement-real-delivery-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  physical-delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        run: bash ./gradlew --no-daemon build
+      - name: Run isolated physical delivery fixture
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_intersettlement runGameTestServer 2>&1 | tee delivery.log
+          grep -E '1 GAME TESTS COMPLETE|All 1 required tests passed' delivery.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-intersettlement-delivery
+          path: |
+            delivery.log
+            run/logs/
+          if-no-files-found: warn
