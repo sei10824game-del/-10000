@@ -1,0 +1,112 @@
+name: Experimental clone movement broadcast validation
+on:
+  push:
+    branches: [optimization/spark-clone-movement-packets-20261201]
+    paths: ['.github/workflows/spark-clone-movement-packets.yml', 'scripts/compare-population.py', 'scripts/gate-movement-performance.py', 'src/main/java/com/rlclones/mixin/CloneMovementBroadcastMixin.java', 'src/main/resources/rlclones.mixins.json']
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/spark-clone-movement-packets.yml', 'scripts/gate-movement-performance.py', 'scripts/compare-population.py', 'src/main/java/com/rlclones/mixin/CloneMovementBroadcastMixin.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ref: ba43c514db6558149bd7c1ec83245b67e68103b6
+            label: baseline
+          - ref: ef97e6a4df22626a567d1c4ca9286af820573dd4
+            label: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and run unchanged regression suite
+        run: |
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon test build runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.label }}
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+  paired-population:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate wall-clock parser on synthetic samples
+        run: |
+          python3 - <<'PY'
+          import runpy
+          parse = runpy.run_path("scripts/compare-population.py")["parse"]
+          log = ["SOAK start at 0, 0, 0 with 300 clones, 600 ticks", "SOAK-SUMMARY ticks=600 clones=300 gone=0 full_diamond_armor=0/300 errors=0 reached={}"]
+          for t in range(400, 601, 20):
+              log.append(f"SOAK-WALL tick={t} nanos={(t-400)*50000000}")
+              if t > 400:
+                  log.append(f"SOAK-METRIC tick={t} mspt=6.0 heapBytes=1048576")
+          report = parse("\n".join(log), 300, 600)
+          assert report["achieved_ticks_per_second"] == 20.0
+          assert report["mean_wall_ms_per_tick"] == 50.0
+          assert report["mean_sampled_mspt"] == 6.0
+          try:
+              parse("\n".join(x for x in log if not x.startswith("SOAK-WALL tick=400 ")), 300, 600)
+          except RuntimeError:
+              pass
+          else:
+              raise AssertionError("Incomplete clock samples were accepted")
+          PY
+      - name: Compare three pairs at identical population and world seed
+        run: |
+          python3 scripts/compare-population.py \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate ef97e6a4df22626a567d1c4ca9286af820573dd4 \
+            --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 \
+            --seed rlclones --output "$RUNNER_TEMP/movement-comparison"
+      - name: Enforce performance gate
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/movement-comparison/comparison.csv" \
+            --count ${{ matrix.count }} --repeats 3 \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate ef97e6a4df22626a567d1c4ca9286af820573dd4 | tee "$RUNNER_TEMP/movement-comparison/gate.json"
+      - name: Publish raw comparison
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/movement-comparison/comparison.csv"; then
+            cat "$RUNNER_TEMP/movement-comparison/comparison.csv" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: movement-comparison-${{ matrix.count }}
+          path: ${{ runner.temp }}/movement-comparison/
+          if-no-files-found: warn
