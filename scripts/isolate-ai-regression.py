@@ -14,6 +14,8 @@ TESTS = {
     "milk": ("milkCuresPoison", 200),
     "physical-bow": ("alliedPhysicalBodyBlocksProjectile", 100),
     "bow-switch": ("takesTheBowWhenAFriendBlocksTheCrossbow", 600),
+    "chimera-extra": ("thirdChimeraSpecialIsSelectable", 100),
+    "chimera-auto": ("chimeraAutomaticallySelectsExtraSpecial", 400),
     "mining": ("cloneMinesLikePlayer", 400),
     "food-aid": ("asksForFoodAndAFriendBringsSome", 1600),
     "child-food": ("parentsFeedTheirChildFirst", 1600),

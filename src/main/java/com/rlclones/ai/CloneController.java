@@ -117,6 +117,7 @@ public final class CloneController {
     private long deepSince = -1;
     /** How many times a clone mob's own attack was used (diagnostics, tests). */
     public int specialUses;
+    public int extraSpecialUses;
     private final Achievements achievements;
     private final StairMining stairs;
     private final AttackTells tells;
@@ -3608,6 +3609,8 @@ public final class CloneController {
     private int holdStreak;
     public int holdBreaks;
 
+    private Specials.Extra extraSpecial;
+
     private void combatTick() {
         if (action == null || actionDone || actionTicks >= action.duration) {
             EnemyKnowledge k = brain().knowledge(targetType);
@@ -3624,6 +3627,7 @@ public final class CloneController {
                         (float) Config.get(Config.DISCOUNT, 0.9), mask, 1f, false);
             }
             CombatAction prev = action;
+            extraSpecial = null;
             CombatAction free = freeHit();
             if (free == null && forcedAction == null) {
                 // a clone mob's own attack that is ready and in reach is used (often): the learning decides the rest
@@ -3634,6 +3638,14 @@ public final class CloneController {
                     }
                 }
             }
+            if (free == null && forcedAction == null) {
+                var extra = Specials.readyExtra(self,target);
+                if (extra != null && random.nextFloat() < 0.7f) {
+                    extraSpecial=extra;
+                    mask |= CombatAction.SPECIAL.bit();
+                    free=CombatAction.SPECIAL;
+                }
+            }
             CombatAction pick = forcedAction != null ? forcedAction
                     : ground.exposed()&&(mask&CombatAction.SHOOT.bit())!=0?CombatAction.SHOOT
                     : free != null && (mask & free.bit()) != 0 ? free : null;
@@ -3642,6 +3654,7 @@ public final class CloneController {
                 return;
             }
             action = CombatAction.VALUES[a];
+            if (action != CombatAction.SPECIAL) extraSpecial = null;
             combatState = s;
             stepReward = 0;
             actionTicks = 0;
@@ -3868,9 +3881,12 @@ public final class CloneController {
             case USE_ITEM -> useLearned(t);
             case SPECIAL, SPECIAL2 -> {
                 motor.lookAt(t);
-                int sp = Specials.act(self, t, action == CombatAction.SPECIAL ? 0 : 1);
+                int sp = extraSpecial != null && action == CombatAction.SPECIAL
+                        ? Specials.actExtra(self,t,extraSpecial)
+                        : Specials.act(self, t, action == CombatAction.SPECIAL ? 0 : 1);
                 if (sp == Specials.DONE) {
                     specialUses++;
+                    if (extraSpecial != null && action == CombatAction.SPECIAL) extraSpecialUses++;
                     actionDone = true;
                 } else if (sp == Specials.BUSY) {
                     motor.stop(); // charging (a beam, a fireball, a sonic boom): stand and face it

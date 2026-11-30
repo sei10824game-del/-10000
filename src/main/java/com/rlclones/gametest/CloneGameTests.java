@@ -279,6 +279,51 @@ public final class CloneGameTests {
         h.succeed();
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "extra-special-direct")
+    public static void thirdChimeraSpecialIsSelectable(GameTestHelper h) {
+        var body=com.rlclones.clone.CloneMobs.summonChimera(null,h.getLevel(),
+                java.util.List.of(EntityType.CREEPER,EntityType.ENDERMAN,EntityType.BLAZE),
+                h.absoluteVec(new Vec3(4.5,2,7.5)));
+        var soul=com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null, "chimera soul");
+        soul.setAiEnabled(false);
+        var enemy=h.spawn(EntityType.HUSK,new Vec3(10.5,2,7.5));
+        var special=com.rlclones.ai.Specials.readyExtra(soul,enemy);
+        h.assertTrue(special != null && special.slot()==2, "third special is selectable");
+        h.assertTrue(com.rlclones.ai.Specials.actExtra(soul,enemy,special)==com.rlclones.ai.Specials.DONE, "third special fires");
+        h.assertTrue(!com.rlclones.ai.Specials.available(soul,2), "third special cooldown");
+        h.assertTrue(com.rlclones.ai.Specials.available(soul,0) && com.rlclones.ai.Specials.available(soul,1), "other abilities remain available");
+        h.assertTrue(com.rlclones.ai.Specials.readyExtra(soul,enemy)==null, "cooldown prevents extra repeat");
+        finish(h,soul);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "extra-special-auto")
+    public static void chimeraAutomaticallySelectsExtraSpecial(GameTestHelper h) {
+        holdUpTheCeiling(h);
+        var body = com.rlclones.clone.CloneMobs.summonChimera(null,h.getLevel(),
+                java.util.List.of(EntityType.CREEPER,EntityType.ENDERMAN,EntityType.BLAZE),
+                h.absoluteVec(new Vec3(4.5,2,7.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null, "chimera soul");
+        cleanUpOnFailure(h,soul);
+        soul.setAiEnabled(false);
+        var bodies = com.rlclones.clone.CloneMobs.bodiesOf(soul);
+        h.assertTrue(bodies.size()==3,"three linked bodies");
+        // Isolate the additional ability, without forcing a combat action.
+        bodies.get(0).getPersistentData().putLong("rlclones_sp0",h.getLevel().getGameTime()+1000);
+        bodies.get(1).getPersistentData().putLong("rlclones_sp1",h.getLevel().getGameTime()+1000);
+        var enemy=slowHusk(h,10.5,2,7.5);
+        enemy.setNoAi(true);
+        enemy.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE,600,4));
+        soul.controller().forcedOption=com.rlclones.ai.strategy.Option.FIGHT;
+        soul.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(soul.controller().extraSpecialUses>0,"AI autonomously completes extra special; total="+soul.controller().specialUses);
+            finish(h,soul);
+        });
+    }
+
     private static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
         holdUpTheCeiling(h);
         // the arenas are dark: without this, zombies would spawn in them and wander into unrelated tests

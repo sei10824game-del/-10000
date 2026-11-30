@@ -51,7 +51,7 @@ public final class Specials {
     private record Part(Mob body, int inner) {
     }
 
-    private static Part part(Player p, int slot) {
+    private static java.util.List<Part> parts(Player p) {
         java.util.List<Part> list = new java.util.ArrayList<>();
         boolean first = true;
         for (Mob b : CloneMobs.bodiesOf(p)) {
@@ -63,7 +63,29 @@ public final class Specials {
             }
             first = false;
         }
-        return slot < list.size() ? list.get(slot) : null;
+        return list;
+    }
+
+    private static Part part(Player p,int slot) {
+        var list=parts(p);
+        return slot >= 0 && slot < list.size() ? list.get(slot) : null;
+    }
+
+    /** An extra special is a stable choice for one combat action, not a new Q-table column. */
+    public record Extra(int slot, java.util.UUID body, int inner) {}
+    public static Extra readyExtra(Player p, Entity target) {
+        var list=parts(p);
+        for (int i=2; i<list.size(); i++) {
+            Part pt=list.get(i);
+            if (readyPart(p,target,i,pt)) return new Extra(i,pt.body().getUUID(),pt.inner());
+        }
+        return null;
+    }
+    public static int actExtra(com.rlclones.clone.ClonePlayer p, Entity target, Extra extra) {
+        if (extra==null) return NO;
+        Part pt=part(p,extra.slot());
+        if (pt==null || !pt.body().getUUID().equals(extra.body()) || pt.inner()!=extra.inner()) return NO;
+        return act(p,target,extra.slot());
     }
 
     private static String key(int slot) {
@@ -75,11 +97,13 @@ public final class Specials {
      * fuse or the enderman's jump (those are for the learning to place).
      */
     public static boolean ready(Player soul, Entity target, int slot) {
-        Part pt = part(soul, slot);
+        return readyPart(soul,target,slot,part(soul,slot));
+    }
+    private static boolean readyPart(Player soul, Entity target, int slot, Part pt) {
         Mob b = pt == null ? null : pt.body();
         String kind = b == null ? null : kind(b, pt.inner());
         if (kind == null || kind.equals("explode") || kind.equals("teleport") || !(target instanceof LivingEntity t)
-                || !(CHARGES.containsKey(b.getUUID()) || CloneMobs.isBorrowed(b) || available(soul, slot))) {
+                || !(CHARGES.containsKey(b.getUUID()) || CloneMobs.isBorrowed(b) || soul.level().getGameTime() >= b.getPersistentData().getLong(key(slot)))) {
             return false;
         }
         double d = b.distanceTo(t);
