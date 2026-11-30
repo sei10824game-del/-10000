@@ -499,7 +499,10 @@ public final class Portals {
                 }
             }
             motor.navigate(goal, goal == c ? 0.2 : 1.0, false);
-            if (goal == c && Motor.horizontalDistance(self.position(), c) < 1.5) {
+            // Do not replace a path that climbs or descends to the opening with
+            // a horizontal steering command into the frame or cliff below it.
+            if (goal == c && Math.abs(self.getY() - portal.getY()) <= 0.6
+                    && Motor.horizontalDistance(self.position(), c) < 1.5) {
                 motor.moveToward(c);
             }
             if (motor.stuckCount() > 8) {

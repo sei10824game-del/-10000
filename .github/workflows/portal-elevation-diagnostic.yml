@@ -1,0 +1,76 @@
+name: Portal elevation recovery and cave diagnosis
+on:
+  push:
+    branches: [optimization/portal-elevation-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        revision: [baseline, candidate]
+        repeat: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision == 'baseline' && 'a17abd2eaa1d09627ab454869889620b946656bc' || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Keep original portal and cave assertions; add cave environment logging
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("src/main/java/com/rlclones/gametest/CloneGameTests.java")
+          keep={"visitsTheNetherAndComesBack","fleesIntoAPortal","findsACaveMouthToLookIn","nearbyEntranceFindsAdjacentPocketButNotSealedShaft"}
+          seen=set()
+          pattern=r"(?m)^([ \t]*@GameTest\([^)]*\)\s*\n)([ \t]*public static void ([A-Za-z0-9_]+)\s*\()"
+          def select(m):
+              if m.group(3) in keep:
+                  seen.add(m.group(3))
+                  return m.group(0)
+              return m.group(2)
+          s=re.sub(pattern,select,p.read_text())
+          if seen!=keep or len(re.findall(r"(?m)^\s*@GameTest\(",s))!=len(keep):
+              raise SystemExit("Unexpected GameTest annotation layout")
+          needle="            var found = com.rlclones.ai.Caves.find(c, new java.util.Random(1));"
+          assert s.count(needle)==1
+          trace='''            var probe = c.blockPosition();
+                      var level = h.getLevel();
+                      System.out.println("CAVE-DIAGNOSTIC pos="+probe+" sky="+level.canSeeSky(probe)
+                              +" height="+level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,probe.getX(),probe.getZ())
+                              +" feet="+level.getBlockState(probe)+" head="+level.getBlockState(probe.above())+" floor="+level.getBlockState(probe.below())
+                              +" adjacent="+level.getBlockState(probe.west())+"/"+level.getBlockState(probe.west().above()));
+          '''
+          p.write_text(s.replace(needle,trace+needle))
+          PY
+      - name: Execute four gameplay tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones runGameTestServer 2>&1 | tee targeted.log
+      - name: Check test count and collect diagnostics
+        if: always()
+        run: |
+          test -f targeted.log
+          grep -E 'GAME TESTS COMPLETE|required tests failed|All [0-9]+ required tests passed|LogTestReporter.* failed!|CAVE-DIAGNOSTIC' targeted.log | tee "$GITHUB_STEP_SUMMARY"
+          grep -Eq '(^|[^0-9])4 GAME TESTS COMPLETE' targeted.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portal-cave-${{ matrix.revision }}-${{ matrix.repeat }}
+          path: |
+            targeted.log
+            run/logs/
+          if-no-files-found: warn
