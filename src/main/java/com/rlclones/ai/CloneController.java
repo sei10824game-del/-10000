@@ -131,6 +131,9 @@ public final class CloneController {
     public Option forcedOption;
     /** Cornered while fleeing: fight it out until then. */
     private long forceFightUntil = Long.MIN_VALUE;
+    private boolean weaknessRetreat;
+    private Vec3 weaknessGoal;
+    private long weaknessRecheck;
     private final CorneredStand corneredStand=new CorneredStand();
     private boolean reachableRetreat;
     private long corneredRecheck;
@@ -2563,6 +2566,12 @@ public final class CloneController {
     private long noPickUntil = Long.MIN_VALUE;
 
     private void runStrategy(long now) {
+        // An active melee/hunt decision must not keep punching after a potion hit.
+        if ((option == Option.FIGHT || option == Option.HUNT)
+                && Senses.weaknessDisarmed(self) && com.rlclones.clone.CloneManager.fleeAllowed()
+                && !Senses.threats(perception, self, now, 24).isEmpty()) {
+            finishOption(false);
+        }
         if (option == null) {
             long pd = Prof.t();
             startOption(now);
@@ -2912,7 +2921,13 @@ public final class CloneController {
         Option planned = nextOption;
         nextOption = null;
         huntFish = false;
-        if(now<forceFightUntil && (mask&Option.FIGHT.bit())!=0) {
+        weaknessRetreat = Senses.weaknessDisarmed(self)
+                && com.rlclones.clone.CloneManager.fleeAllowed()
+                && !Senses.threats(perception, self, now, 24).isEmpty();
+        if (weaknessRetreat) {
+            forceFightUntil = now;
+            o = Option.FLEE.ordinal();
+        } else if(now<forceFightUntil && (mask&Option.FIGHT.bit())!=0) {
             o=Option.FIGHT.ordinal();
         } else if ((mask & Option.FLEE.bit())!=0 && now>=forceFightUntil && survival.retreat(now,Senses.threats(perception,self,now,24).size(),Senses.threatLevel(perception,self,brain(),now)==2)) {
             o=Option.FLEE.ordinal();
@@ -3052,7 +3067,7 @@ public final class CloneController {
         if(option==Option.EXPLORE){migration.cancel();founding.cancel();}
         development.finish(died,completed);
         if(option==Option.SHAFT)shafts.pause();
-        if(option==Option.FLEE){survival.cancel();bridgeRetreat.reset();}
+        if(option==Option.FLEE){survival.cancel();bridgeRetreat.reset();weaknessRetreat=false;}
         if(option==Option.FIGHT)ground.end(died);
         if (died) oreWorkLearning.failed(); else oreWorkLearning.cancel();
         if (option == Option.FEED && feedingCivic) { civicWork.cancel(); feedingCivic = false; }
@@ -3409,6 +3424,19 @@ public final class CloneController {
     public int simpleHunts;
 
     private boolean runFight(long now, boolean hunt) {
+        if (Senses.weaknessDisarmed(self)) {
+            if (action != null) closeCombatStep(false, false);
+            ground.end(false);
+            if (hunt) { motor.stop(); return true; }
+            // With the global flee switch off, defend in place or make a short
+            // safe tactical retreat, rather than force the FLEE strategy.
+            if (com.rlclones.clone.CloneManager.fleeAllowed()
+                    && !Senses.threats(perception, self, now, 24).isEmpty()) return true;
+            weaknessSpacing(now);
+            return false;
+        }
+        weaknessGoal = null;
+        weaknessRecheck = 0;
         if (!hunt && !miningEmergency(now) && !hostileWithin(3.5,now) && defense.rescueTick(now)) {
             if(action!=null)closeCombatStep(false,false);
             ground.end(false); fightBestAt=now; fightBlocked=0;
@@ -4628,7 +4656,36 @@ public final class CloneController {
         }
     }
 
+    /** Defensive spacing when the normal flee strategy is disabled. Never pursue a target with zero melee damage. */
+    private void weaknessSpacing(long now) {
+        List<Perception.Seen> threats = Senses.threats(perception, self, now, 24);
+        Perception.Seen nearest = null;
+        double gap = Double.POSITIVE_INFINITY;
+        for (Perception.Seen threat : threats) {
+            double distance = Senses.gap(self, threat.entity);
+            if (distance < gap) { nearest = threat; gap = distance; }
+        }
+        if (nearest == null || gap >= 10.0) {
+            weaknessGoal = null;
+            motor.stop();
+            if (nearest != null) motor.lookAt(nearest.entity);
+            return;
+        }
+        if (now >= weaknessRecheck || (weaknessGoal != null && !retreatEndpointSafe(weaknessGoal, threats))) {
+            weaknessGoal = alternateRetreat(threats);
+            weaknessRecheck = now + 10;
+        }
+        if (weaknessGoal != null) motor.navigate(weaknessGoal, 1.5, true);
+        else { motor.stop(); motor.lookAt(nearest.entity); }
+    }
+
     private boolean runFlee(long now) {
+        boolean disarmed = Senses.weaknessDisarmed(self);
+        if (weaknessRetreat && !disarmed) {
+            // Reassess the situation as soon as the debuff ends or a weapon becomes available.
+            motor.stop();
+            return true;
+        }
         List<Perception.Seen> threats = Senses.threats(perception, self, now, 24);
         if (threats.isEmpty()) {
             corneredStand.reset();
@@ -4757,6 +4814,12 @@ public final class CloneController {
         double gap=nearest==null?Double.POSITIVE_INFINITY:Senses.gap(self,nearest.entity);
         if(nearest!=null && !threats.isEmpty() && !com.rlclones.clone.CloneManager.coward()
                 && (corneredStand.observe(now,gap,reachableRetreat,gap<6||self.hurtTime>0) || fleeStuck>=2&&close&&!reachableRetreat)) {
+            if (disarmed) {
+                // Being cornered is no reason to resume a zero-damage attack.
+                survival.cancel();
+                weaknessSpacing(now);
+                return false;
+            }
             standAndFight(now,nearest.entity);return true;
         }
         if (coverGoal != null && goal == coverGoal) {
