@@ -1,6 +1,5 @@
 package com.rlclones.ai.observe;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -27,10 +26,55 @@ public final class AgentEvents {
     private static final long KEEP_TICKS = 200;
     private record Range(long from, long to, List<Event> events) {}
     private static final class AgentLog {
-        final ArrayDeque<Event> events = new ArrayDeque<>();
+        final EventRing events = new EventRing();
         final Range[] ranges = new Range[4];
         int next;
         void invalidate() { java.util.Arrays.fill(ranges, null); next = 0; }
+    }
+    /** A small growable ring keeps insertion order; nonmonotonic ticks use the original scan. */
+    private static final class EventRing {
+        private Event[] data=new Event[8];
+        private int head,size;
+        private boolean ordered=true;
+        int size(){return size;}
+        boolean isEmpty(){return size==0;}
+        Event get(int i){return data[(head+i)&(data.length-1)];}
+        Event peekFirst(){return get(0);}
+        void addLast(Event e){
+            if(size>0&&e.tick()<get(size-1).tick())ordered=false;
+            if(size==data.length){
+                Event[] next=new Event[data.length*2];
+                for(int i=0;i<size;i++)next[i]=get(i);
+                data=next;head=0;
+            }
+            data[(head+size)&(data.length-1)]=e;size++;
+        }
+        void pollFirst(){
+            data[head]=null;head=(head+1)&(data.length-1);
+            if(--size==0){head=0;ordered=true;}
+        }
+        private int upper(long tick){
+            int lo=0,hi=size;
+            while(lo<hi){
+                int mid=(lo+hi)>>>1;
+                if(get(mid).tick()<=tick)lo=mid+1;else hi=mid;
+            }
+            return lo;
+        }
+        List<Event> between(long from,long to){
+            if(ordered){
+                int start=upper(from),end=upper(to);
+                List<Event> out=new ArrayList<>(Math.max(0,end-start));
+                for(int i=start;i<end;i++)out.add(get(i));
+                return out;
+            }
+            List<Event> out=new ArrayList<>();
+            for(int i=0;i<size;i++){
+                Event e=get(i);
+                if(e.tick()>from&&e.tick()<=to)out.add(e);
+            }
+            return out;
+        }
     }
     private static final Map<UUID, AgentLog> LOGS = new HashMap<>();
 
@@ -40,7 +84,7 @@ public final class AgentEvents {
     public static void record(UUID agent, long tick, Kind kind, float amount, int targetId, int flags) {
         AgentLog entry = LOGS.computeIfAbsent(agent, k -> new AgentLog());
         entry.invalidate();
-        ArrayDeque<Event> log = entry.events;
+        EventRing log = entry.events;
         log.addLast(new Event(tick, kind, amount, targetId, flags));
         while (!log.isEmpty() && (tick - log.peekFirst().tick() > KEEP_TICKS || log.size() > 256)) {
             log.pollFirst();
@@ -53,13 +97,7 @@ public final class AgentEvents {
         if (entry == null || entry.events.isEmpty()) {
             return List.of();
         }
-        List<Event> out = new ArrayList<>();
-        for (Event e : entry.events) {
-            if (e.tick() > from && e.tick() <= to) {
-                out.add(e);
-            }
-        }
-        return out;
+        return entry.events.between(from,to);
     }
 
     /** Immutable shared snapshot; recording or pruning invalidates every cached range for this agent. */
@@ -79,7 +117,7 @@ public final class AgentEvents {
         Iterator<Map.Entry<UUID, AgentLog>> it = LOGS.entrySet().iterator();
         while (it.hasNext()) {
             AgentLog entry = it.next().getValue();
-            ArrayDeque<Event> log = entry.events;
+            EventRing log = entry.events;
             boolean changed = false;
             while (!log.isEmpty() && now - log.peekFirst().tick() > KEEP_TICKS) {
                 log.pollFirst();
