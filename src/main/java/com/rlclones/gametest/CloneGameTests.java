@@ -4749,6 +4749,56 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "weakness_tactics")
+    public static void weaknessDisarmsBareHandsUntilEffectEnds(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().clearContent();
+        var weakness = net.minecraft.world.effect.MobEffects.WEAKNESS;
+        var attack = net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE;
+        int melee = com.rlclones.ai.combat.CombatAction.ATTACK.bit()
+                | com.rlclones.ai.combat.CombatAction.CRIT_ATTACK.bit()
+                | com.rlclones.ai.combat.CombatAction.SPRINT_ATTACK.bit();
+        try {
+            h.assertTrue(c.getAttributeValue(attack) > 0, "bare hands normally have damage");
+            h.assertTrue(!com.rlclones.ai.Senses.weaknessDisarmed(c), "no weakness: fight normally");
+            c.addEffect(new net.minecraft.world.effect.MobEffectInstance(weakness, 200, 0));
+            h.assertTrue(c.getAttributeValue(attack) == 0.0, "weakness reduces bare-hand attack to zero");
+            h.assertTrue(com.rlclones.ai.Senses.weaknessDisarmed(c), "zero damage: retreat");
+            h.assertTrue((com.rlclones.ai.Senses.combatMask(c) & melee) == 0, "all three melee actions unavailable");
+            c.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+            h.assertTrue(!com.rlclones.ai.Senses.weaknessDisarmed(c), "available weapon permits ordinary tactics");
+            c.getInventory().clearContent();
+            c.removeEffect(weakness);
+            h.assertTrue(!com.rlclones.ai.Senses.weaknessDisarmed(c), "effect removal resumes ordinary tactics");
+            h.assertTrue((com.rlclones.ai.Senses.combatMask(c) & melee) == melee, "melee actions restored");
+        } finally {
+            finish(h, c);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 240, batch = "weakness_movement")
+    public static void powerlessCloneRetreatsInsteadOfForcedFight(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        c.getInventory().clearContent();
+        Husk enemy = dummy(h, 8.5, 7.5);
+        enemy.setTarget(c);
+        c.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 220, 0));
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.FIGHT;
+        double initial = c.distanceTo(enemy);
+        boolean[] fled = {false};
+        h.runAfterDelay(5, () -> wake(h, c));
+        h.onEachTick(() -> {
+            fled[0] |= c.controller().option() == com.rlclones.ai.strategy.Option.FLEE;
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(fled[0], "weakness retreat must override the ordinary fight choice");
+            h.assertTrue(c.distanceTo(enemy) > initial + 1.0, "clone must actually increase separation");
+            h.assertTrue(c.controller().corneredFights == 0, "no useless cornered stand");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8breed")
     public static void twoWellFedClonesMakeANewOne(GameTestHelper h) {
         CloneManager m = manager(h);

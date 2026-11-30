@@ -166,8 +166,21 @@ public final class Senses {
         return Math.max(1, n);
     }
 
+    /** Read the live attack attribute, including Weakness and other modifiers, not the item's nominal damage. */
+    public static boolean weaknessDisarmed(Player agent) {
+        if (!agent.hasEffect(net.minecraft.world.effect.MobEffects.WEAKNESS)
+                || agent.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE) > 0.0) return false;
+        return Equipment.bestWeaponSlot(agent) < 0
+                && Equipment.rangedSlot(agent) < 0 && !Equipment.offhandRanged(agent)
+                && Equipment.usableSlot(agent, Equipment::isSpecialWeapon) < 0
+                && !Specials.available(agent, 0) && !Specials.available(agent, 1);
+    }
+
     public static int combatMask(Player agent) {
         int mask = CombatAction.ALL;
+        if (weaknessDisarmed(agent)) {
+            mask &= ~(CombatAction.ATTACK.bit() | CombatAction.CRIT_ATTACK.bit() | CombatAction.SPRINT_ATTACK.bit());
+        }
         if (!Equipment.hasShield(agent)) {
             mask &= ~CombatAction.BLOCK.bit();
         }

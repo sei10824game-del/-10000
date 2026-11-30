@@ -1,0 +1,43 @@
+name: Weakness tactical retreat validation
+on:
+  push:
+    branches: [feature/weakness-tactical-retreat-20261201]
+  pull_request:
+    branches: [feature/adaptive-breeding-20261201]
+    paths: ['.github/workflows/weakness-tactics.yml', 'src/main/java/com/rlclones/ai/CloneController.java', 'src/main/java/com/rlclones/ai/Senses.java', 'src/main/java/com/rlclones/gametest/CloneGameTests.java']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test
+        run: |
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon test build runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weakness-tactics-validation
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: rlclones-weakness-tactics-CANDIDATE
+          path: build/libs/*.jar
+          if-no-files-found: error
