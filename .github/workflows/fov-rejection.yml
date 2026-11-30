@@ -1,0 +1,59 @@
+name: Exact FOV rejection and capacity
+on:
+  push:
+    branches: [optimization/fov-rejection-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and exact FOV parity tests
+        run: bash ./gradlew --no-daemon build
+      - name: Actual vision and combat safety GameTests
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_community,rlclones_combat_safety runGameTestServer 2>&1 | tee vision.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fov-equivalence
+          path: |
+            build/test-results/
+            vision.log
+            run/logs/
+          if-no-files-found: warn
+  capacity:
+    needs: equivalence
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Three paired 400-clone real soak tests
+        run: |
+          python3 scripts/compare-population.py --baseline a17abd2eaa1d09627ab454869889620b946656bc --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/fov"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fov-capacity
+          path: ${{ runner.temp }}/fov/
+          if-no-files-found: warn
