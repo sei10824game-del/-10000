@@ -7,3 +7,5 @@
 ## Range fast-path decision (46329685245)
 - 300: 95.4723 -> 102.3457 sampled MSPT (+7.199%); 400: 126.5573 -> 128.5327 (+1.561%). Three complete pairs each; one recovered pair and two fresh pairs per population. Reject the instrumented candidate, no production port. The audit observed no range mismatches, but timing includes probe overhead and does not establish full compatibility.
 - Full suite 46329685178: 14 required tests failed on unchanged experimental branch. Start isolated reproduction on pinned event baseline and integrated source; no gameplay changes. Tests remain unmodified and failure remains a failure.
+
+- Isolated run 46336635914: mining and corner combat passed on both pinned revisions. Food aid passed baseline, failed integrated; child food failed baseline, passed integrated (single trial each). CivicWork.cancel clears food receipt state on FEED exit; possible missed credit after delivery, not proven. Trace both versions three times, retaining original assertions and outcome. No gameplay changes.
