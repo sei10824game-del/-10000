@@ -123,11 +123,7 @@ public final class CloneManager {
     private long breedingSnapshotAt = Long.MIN_VALUE;
 
     public static float localBreedingPriority(int population, int hungry, long foodItems) {
-        if (population <= 0 || hungry * 4L >= population) return 0f;
-        if (hungry > 0 || foodItems < population * 3L) return .15f;
-        if (foodItems >= population * 8L) return .95f;
-        if (foodItems >= population * 4L) return .90f;
-        return .50f;
+        return com.rlclones.ai.BreedingPolicy.localPriority(population, hungry, foodItems);
     }
 
     /** Verified settlements share a snapshot; unaffiliated clones use nearby same-team peers. */
