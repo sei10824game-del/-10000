@@ -439,6 +439,15 @@ public final class Senses {
         final Player agent;
         final long now;
         Boolean food, items, logs, ores, animals;
+        boolean allyComputed;
+        Perception.Seen ally64;
+        Perception.Seen ally(double radius) {
+            if (!allyComputed) {
+                ally64 = nearestAlly(observer, agent, agent, now, 64);
+                allyComputed = true;
+            }
+            return ally64 != null && ally64.pos.distanceTo(agent.position()) < radius ? ally64 : null;
+        }
         StrategyQueries(Perception observer, Player agent, long now) {
             this.observer=observer; this.agent=agent; this.now=now;
         }
@@ -472,7 +481,7 @@ public final class Senses {
         int threat = threatLevel(observer, agent, brain, now);
         boolean items = queries.items();
         boolean resource = queries.logs() || queries.ores();
-        boolean ally = nearestAlly(observer, agent, observerSelf, now, 48) != null
+        boolean ally = queries.ally(48) != null
                 || (observerSelf != agent && observerSelf.distanceTo(agent) < 48);
         boolean animals = queries.animals();
         return StrategyState.encode(hp, food, threat, queries.food(), items, resource, ally, isDark(agent), Equipment.isArmed(agent), animals);
@@ -493,7 +502,7 @@ public final class Senses {
         if (queries.items()) {
             mask |= Option.COLLECT.bit();
         }
-        Perception.Seen ally = nearestAlly(observer, agent, observerSelf, now, 64);
+        Perception.Seen ally = queries.ally(64);
         if (ally != null && ally.pos.distanceTo(agent.position()) > 5) {
             mask |= Option.FOLLOW.bit();
         }
