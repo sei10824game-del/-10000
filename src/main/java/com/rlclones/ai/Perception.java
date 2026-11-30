@@ -146,9 +146,25 @@ public final class Perception {
                 && (a.getDeltaMovement().lengthSqr() < 0.25 || a.tickCount > 60);
     }
 
+    // Registry keys are immutable; keep the registry lookup live to respect remapping.
+    // Identity-based bounded memoization avoids rebuilding the same namespace:path text.
+    private static final ThreadLocal<java.util.IdentityHashMap<net.minecraft.resources.ResourceLocation, String>> REGISTRY_TEXT =
+            ThreadLocal.withInitial(java.util.IdentityHashMap::new);
+
+    private static String registryText(net.minecraft.resources.ResourceLocation key) {
+        if (key == null) return "null";
+        var cache = REGISTRY_TEXT.get();
+        String value = cache.get(key);
+        if (value != null) return value;
+        if (cache.size() >= 4096) cache.clear();
+        value = key.toString();
+        cache.put(key, value);
+        return value;
+    }
+
     public static String typeId(Entity e) {
         net.minecraft.resources.ResourceLocation key = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(e.getType());
-        return key == null ? "unknown" : key.toString();
+        return key == null ? "unknown" : registryText(key);
     }
 
     // ------------------------------------------------------------------ update
@@ -598,7 +614,7 @@ public final class Perception {
     }
 
     public static String blockId(BlockState state) {
-        return String.valueOf(net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(state.getBlock()));
+        return registryText(net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(state.getBlock()));
     }
 
     public void setUnknown(java.util.function.BiPredicate<BlockState, BlockPos> unknown) {
