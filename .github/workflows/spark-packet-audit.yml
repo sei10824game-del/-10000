@@ -1,0 +1,59 @@
+name: Spark synthetic packet audit
+on:
+  push:
+    branches: [validation/spark-packet-audit-20261130]
+    paths: ['.github/workflows/spark-packet-audit.yml', 'scripts/diagnose-synthetic-packets.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  packet-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate parser and incomplete audit rejection
+        run: |
+          python3 -m py_compile scripts/diagnose-synthetic-packets.py
+          python3 - <<'PY'
+          import runpy
+          summarize = runpy.run_path("scripts/diagnose-synthetic-packets.py")["summarize"]
+          log = "PACKET-AUDIT type=x.ClientboundSoundPacket owner=true count=2\nPACKET-AUDIT type=x.Other owner=true count=5\nPACKET-SITE type=x.Other owner=true samples=1 caller=example#method\nPACKET-AUDIT-END"
+          report = summarize(log)
+          assert report["total"] == 7
+          assert report["sound_packet_attempts"] == 2
+          assert report["sampled_callers"][0]["caller"] == "example#method"
+          try:
+              summarize(log.replace("PACKET-AUDIT-END", ""))
+          except RuntimeError:
+              pass
+          else:
+              raise AssertionError("Incomplete audit accepted")
+          PY
+      - name: Audit synthetic packets without dropping tracking calls
+        run: |
+          python3 scripts/diagnose-synthetic-packets.py --revision ba43c514db6558149bd7c1ec83245b67e68103b6 --count ${{ matrix.count }} --output "$RUNNER_TEMP/packet-audit"
+      - name: Report packet audit
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/packet-audit/packet-audit.json"; then
+            cat "$RUNNER_TEMP/packet-audit/packet-audit.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-packet-audit-${{ matrix.count }}
+          path: ${{ runner.temp }}/packet-audit/
+          if-no-files-found: warn
