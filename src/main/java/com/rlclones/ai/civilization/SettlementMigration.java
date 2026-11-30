@@ -53,11 +53,8 @@ public final class SettlementMigration {
     }
     private boolean provisions(Bases.Base base){
         for(var pos:base.chests){
-            if(!self.serverLevel().hasChunkAt(pos)||!(self.serverLevel().getBlockEntity(pos) instanceof net.minecraft.world.Container))continue;
-            int food=0;
-            for(var item:bases().itemContents(base.dimension,pos).entrySet())
-                if(FoodAid.goodFood(new ItemStack(item.getKey())))food+=item.getValue();
-            if(food>=8)return true;
+            if(!self.serverLevel().hasChunkAt(pos)||!(self.serverLevel().getBlockEntity(pos) instanceof net.minecraft.world.Container chest))continue;
+            if(SettlementProvisions.foodIn(chest)>=8)return true;
         }
         return false;
     }

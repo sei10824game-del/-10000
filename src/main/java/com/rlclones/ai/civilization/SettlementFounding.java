@@ -24,6 +24,9 @@ public final class SettlementFounding {
     private long retryAfter;
     private int chestTries;
     private boolean hut;
+    private BlockPos provisionChest;
+    private Bases.Base founded;
+    public int stocked;
     public int completed;
     public SettlementFounding(ClonePlayer self,Motor motor,Perception perception){
         this.self=self;this.motor=motor;this.perception=perception;builder=new Builder(self,motor);
@@ -84,19 +87,20 @@ public final class SettlementFounding {
     public boolean begin(long now){
         if(active()||now<retryAfter)return false;
         retryAfter=now+2400;
-        if(!safe(now)||FoodAid.foodItems(self)<12||self.getInventory().countItem(Items.CHEST)<1||Builder.buildingBlocks(self)<Builder.BLOCKS)return false;
+        if(!safe(now)||FoodAid.foodItems(self)<16||self.getInventory().countItem(Items.CHEST)<1||Builder.buildingBlocks(self)<Builder.BLOCKS)return false;
         var base=data().homeOf(self);
         if(base==null||self.position().distanceToSqr(Vec3.atCenterOf(base.center))>=24*24||!populated(base))return false;
         var claims=claims(now);
         for(var claim:claims.values())if(claim.source().equals(base.settlementId))return false;
         BlockPos chosen=site(claims);
         if(chosen==null)return false;
-        home=base;origin=chosen;hut=false;chestTries=0;
+        home=base;origin=chosen;hut=false;chestTries=0;provisionChest=null;founded=null;
         claims.put(self.getUUID(),new Claim(self.getUUID(),base.settlementId,Builder.centerOf(chosen),now+4200));
         builder.start(origin);motor.resetStuck();return true;
     }
     public boolean tick(long now){
         if(!active())return false;
+        if(provisionChest!=null)return provision(now);
         var claims=claims(now);
         if(!safe(now)||!claims.containsKey(self.getUUID())||data().homeOf(self)!=home
                 ||!isolated(Builder.centerOf(origin),claims)){cancel();return false;}
@@ -126,15 +130,42 @@ public final class SettlementFounding {
             var data=data();
             var base=data.addOwned(level.dimension(),Builder.centerOf(origin),self);
             data.addChest(base,p);data.record(level.dimension(),p,chest);
-            if(data.assignHome(self,base))completed++;
-            cancel();return false;
+            if(!data.assignHome(self,base)){cancel();return false;}
+            completed++;
+            founded=base;provisionChest=p;chestTries=0;
+            return true;
         }
         if(++chestTries>=40){cancel();return false;}
+        return true;
+    }
+    /** A completed hut remains real even when stocking is interrupted. */
+    private boolean provision(long now){
+        var level=self.serverLevel();
+        if(!safe(now)||data().homeOf(self)!=founded||!level.hasChunkAt(provisionChest)
+                ||!(level.getBlockEntity(provisionChest) instanceof ChestBlockEntity chest)
+                ||self.getEyePosition().distanceToSqr(Vec3.atCenterOf(provisionChest))>Motor.BLOCK_REACH*Motor.BLOCK_REACH
+                ||++chestTries>40){cancel();return false;}
+        motor.stop();
+        if(self.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu&&menu.getContainer()==chest){
+            stocked+=SettlementProvisions.deposit(self,chest,8);
+            data().record(level.dimension(),provisionChest,chest);
+            cancel();return false;
+        }
+        if(self.containerMenu!=self.inventoryMenu){cancel();return false;}
+        Vec3 center=Vec3.atCenterOf(provisionChest);
+        motor.lookAt(center);
+        var face=net.minecraft.core.Direction.getNearest(self.getX()-center.x,self.getEyeY()-center.y,self.getZ()-center.z);
+        Vec3 hit=center.add(face.getStepX()*.5,face.getStepY()*.5,face.getStepZ()*.5);
+        self.gameMode.useItemOn(self,level,self.getMainHandItem(),net.minecraft.world.InteractionHand.MAIN_HAND,
+                new net.minecraft.world.phys.BlockHitResult(hit,face,provisionChest,false));
+        self.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
         return true;
     }
     public void cancel(){
         var map=CLAIMS.get(self.serverLevel());
         if(map!=null)map.remove(self.getUUID());
-        home=null;origin=null;hut=false;
+        if(provisionChest!=null&&self.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu
+                &&menu.getContainer()==self.serverLevel().getBlockEntity(provisionChest))self.closeContainer();
+        home=null;origin=null;hut=false;provisionChest=null;founded=null;
     }
 }
