@@ -67,6 +67,25 @@ public final class GearRecipeTests {
         clone.controller().perception().noteBlock(pos);
     }
     @GameTest(template="arena",batch="mod-gear",timeoutTicks=40)
+    public static void indexedRecipeUsesMatchOriginalOrder(GameTestHelper h) {
+        var c = clone(h);
+        for (Item item : net.minecraftforge.registries.ForgeRegistries.ITEMS.getValues()) {
+            ItemStack stack = new ItemStack(item);
+            var original = Crafting.usesOfReference(c, stack);
+            var indexed = Crafting.usesOf(c, stack);
+            h.assertTrue(original.size() == indexed.size(), "recipe use count for " + item);
+            for (int i = 0; i < original.size(); i++)
+                h.assertTrue(original.get(i) == indexed.get(i), "recipe order and result identity for " + item);
+        }
+        var tagged = new ItemStack(Items.COPPER_INGOT);
+        tagged.getOrCreateTag().putString("probe", "custom");
+        var original = Crafting.usesOfReference(c, tagged);
+        var indexed = Crafting.usesOf(c, tagged);
+        h.assertTrue(original.equals(indexed), "tagged input preserves exact ordered results");
+        h.succeed();
+    }
+
+    @GameTest(template="arena",batch="mod-gear",timeoutTicks=40)
     public static void copperIsKeptAndFetchableForRecipeDrivenArmor(GameTestHelper h) {
         var c=clone(h);
         ItemStack copper=new ItemStack(Items.COPPER_INGOT,8);
