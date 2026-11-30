@@ -208,6 +208,7 @@ public final class Specials {
                 Vec3 dir = t.getEyePosition().subtract(b.getEyePosition()).normalize();
                 var fb = new net.minecraft.world.entity.projectile.LargeFireball(level, b, dir.x, dir.y, dir.z, 1);
                 fb.setPos(b.getX() + dir.x * 2, b.getY(0.5) + 0.5, b.getZ() + dir.z * 2);
+                SpecialAttribution.mark(fb,soul,b,kind);
                 level.addFreshEntity(fb);
                 cooldown = 60;
             }
@@ -257,6 +258,7 @@ public final class Specials {
                 for (int i = 0; i < 3; i++) {
                     SmallFireball f = new SmallFireball(level, b, dir.x + level.random.nextGaussian() * 0.05, dir.y, dir.z + level.random.nextGaussian() * 0.05);
                     f.setPos(f.getX(), b.getY(0.5) + 0.5, f.getZ());
+                    SpecialAttribution.mark(f,soul,b,kind);
                     level.addFreshEntity(f);
                 }
                 cooldown = 100;
@@ -282,7 +284,9 @@ public final class Specials {
                 for (int i = 1; i <= 5; i++) {
                     Vec3 at = b.position().add(step.scale(i * 1.5));
                     BlockPos g = BlockPos.containing(at);
-                    level.addFreshEntity(new EvokerFangs(level, at.x, g.getY(), at.z, (float) Math.atan2(step.z, step.x), i * 2, b));
+                    var fang = new EvokerFangs(level, at.x, g.getY(), at.z, (float) Math.atan2(step.z, step.x), i * 2, b);
+                    SpecialAttribution.mark(fang,soul,b,kind);
+                    level.addFreshEntity(fang);
                 }
                 cooldown = 100;
             }

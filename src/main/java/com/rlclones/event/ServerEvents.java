@@ -294,6 +294,7 @@ public final class ServerEvents {
             CloneController c = controllerOf(attacker);
             if (c != null) {
                 c.onDealtDamage(victim, amount);
+                com.rlclones.ai.SpecialAttribution.observe(event.getSource().getDirectEntity(),attacker,victim,amount);
             }
         }
     }

@@ -41,6 +41,7 @@ public final class Brain {
     public final RecoveryLearning workflow = new RecoveryLearning(), roles = new RecoveryLearning();
     public final LearningEvidence evidence = new LearningEvidence();
     public final TrialMemory itemTrials = new TrialMemory();
+    public final SpecialExperience specialExperience = new SpecialExperience();
     public RecoveryLearning methodTable(int domain) {
         return switch(domain){case 0->recovery;case 1->oreWork;case 2->workflow;case 3->roles;default->throw new IllegalArgumentException("domain");};
     }
@@ -556,7 +557,7 @@ public final class Brain {
         tag.putByteArray("retreat", retreat.save());
         tag.putByteArray("recovery", recovery.save());
         tag.putByteArray("oreWork", oreWork.save());
-        tag.putByteArray("workflow", workflow.save());tag.putByteArray("roles", roles.save());tag.putByteArray("learningEvidence",evidence.save());tag.put("itemTrials",itemTrials.save());
+        tag.putByteArray("workflow", workflow.save());tag.putByteArray("roles", roles.save());tag.putByteArray("learningEvidence",evidence.save());tag.put("itemTrials",itemTrials.save());tag.put("specialExperience",specialExperience.save());
         tag.putByteArray("strategy", strategy.toBytes());
         CompoundTag c = new CompoundTag();
         combat.forEach((k, v) -> c.putByteArray(k, v.toBytes()));
@@ -643,7 +644,7 @@ public final class Brain {
         b.recovery.merge(RecoveryLearning.load(tag.getByteArray("recovery")));
         b.oreWork.merge(RecoveryLearning.load(tag.getByteArray("oreWork")));
         b.workflow.merge(RecoveryLearning.load(tag.getByteArray("workflow")));b.roles.merge(RecoveryLearning.load(tag.getByteArray("roles")));
-        var savedEvidence=LearningEvidence.load(tag.getByteArray("learningEvidence"));b.evidence.mergeHints(savedEvidence);b.evidence.copyHistoryFrom(savedEvidence);b.itemTrials.merge(TrialMemory.load(tag.getCompound("itemTrials")));
+        var savedEvidence=LearningEvidence.load(tag.getByteArray("learningEvidence"));b.evidence.mergeHints(savedEvidence);b.evidence.copyHistoryFrom(savedEvidence);b.itemTrials.merge(TrialMemory.load(tag.getCompound("itemTrials")));b.specialExperience.mergeSaved(tag.getCompound("specialExperience"));
         b.strategy.mergeFrom(QTable.fromBytes(tag.getByteArray("strategy"), Option.COUNT));
         CompoundTag c = tag.getCompound("combat");
         for (String k : c.getAllKeys()) {
@@ -765,7 +766,7 @@ public final class Brain {
         retreat.merge(b.retreat);
         recovery.merge(b.recovery);
         oreWork.merge(b.oreWork);
-        workflow.merge(b.workflow);roles.merge(b.roles);evidence.mergeHints(b.evidence);itemTrials.merge(b.itemTrials);
+        workflow.merge(b.workflow);roles.merge(b.roles);evidence.mergeHints(b.evidence);itemTrials.merge(b.itemTrials);specialExperience.merge(b.specialExperience);
         strategy.mergeFrom(b.strategy);
         b.combat.forEach((k, v) -> combatTable(k).mergeFrom(v));
         b.knowledge.forEach((k, v) -> knowledge(k).merge(v));

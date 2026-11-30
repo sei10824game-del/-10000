@@ -16,6 +16,7 @@ TESTS = {
     "bow-switch": ("takesTheBowWhenAFriendBlocksTheCrossbow", 600),
     "chimera-extra": ("thirdChimeraSpecialIsSelectable", 100),
     "chimera-auto": ("chimeraAutomaticallySelectsExtraSpecial", 400),
+    "special-evidence": ("specialDamageEvidenceIsAttributed", 100),
     "mining": ("cloneMinesLikePlayer", 400),
     "food-aid": ("asksForFoodAndAFriendBringsSome", 1600),
     "child-food": ("parentsFeedTheirChildFirst", 1600),

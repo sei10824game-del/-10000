@@ -324,6 +324,40 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "special-evidence")
+    public static void specialDamageEvidenceIsAttributed(GameTestHelper h) {
+        holdUpTheCeiling(h);
+        var body=com.rlclones.clone.CloneMobs.summon(null,h.getLevel(),EntityType.BLAZE,h.absoluteVec(new Vec3(4.5,2,7.5)));
+        var soul=com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul!=null,"linked blaze");
+        cleanUpOnFailure(h,soul);
+        soul.setAiEnabled(false);
+        var enemy=h.spawn(EntityType.HUSK,new Vec3(10.5,2,7.5));
+        enemy.setNoAi(true);
+        String key=com.rlclones.ai.SpecialAttribution.key(body,"fireball");
+        String type=com.rlclones.ai.Perception.typeId(enemy);
+        var brain=soul.getCloneBrain();
+        h.assertTrue(com.rlclones.ai.Specials.use(soul,enemy,0),"fireballs fired");
+        var balls=h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.projectile.SmallFireball.class,body.getBoundingBox().inflate(8),p->p.getOwner()==body);
+        h.assertTrue(!balls.isEmpty(),"actual marked projectile created");
+        var projectile=balls.get(0);
+        // A real damage event with the actual fired projectile; avoid flaky ballistic collision timing.
+        enemy.hurt(enemy.damageSources().indirectMagic(projectile,body),4f);
+        h.assertTrue(brain.specialExperience.hits(key,type)==1,"confirmed special damage recorded once");
+        h.assertTrue(brain.specialExperience.mean(key,type)>0,"positive damage measured");
+        var restored=Brain.load(brain.save());
+        h.assertTrue(restored.specialExperience.hits(key,type)==1,"evidence survives brain save");
+        var unrelated=new net.minecraft.world.entity.projectile.SmallFireball(h.getLevel(),body,1,0,0);
+        com.rlclones.ai.SpecialAttribution.observe(unrelated,soul,enemy,9);
+        h.assertTrue(brain.specialExperience.hits(key,type)==1,"untagged projectile ignored");
+        var friend=clone(h,7.5,10.5,0f,false);
+        friend.setCloneTeam(soul.cloneTeam());
+        com.rlclones.ai.SpecialAttribution.observe(projectile,soul,friend,9);
+        h.assertTrue(brain.specialExperience.hits(key,com.rlclones.ai.Perception.typeId(friend))==0,"ally damage is not success");
+        finish(h,soul,friend);
+        h.succeed();
+    }
+
     private static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
         holdUpTheCeiling(h);
         // the arenas are dark: without this, zombies would spawn in them and wander into unrelated tests
