@@ -232,6 +232,7 @@ public final class CloneController {
         this.escape = new Escape(self, motor);
         this.storage = new Storage(self, motor, perception, crafting);
         this.civicWork = new com.rlclones.ai.civilization.CivicWork(self, motor, perception, crafting);
+        this.migration = new com.rlclones.ai.civilization.SettlementMigration(self,motor,perception);
         this.farming = new Farming(self, motor);
         this.expedition = new Expedition(self, motor);
         this.discovery = new Discovery(self, motor, perception);
@@ -2629,7 +2630,7 @@ public final class CloneController {
         optionTicks++;
         optionReward -= 0.005f;
         if (option != null && (!motor.miningCommitted() || miningEmergency(now))
-                && (done || optionTicks >= option.maxTicks || shouldInterrupt(now))) {
+                && (done || optionTicks >= (option == Option.EXPLORE && migration.active() ? 1000 : option.maxTicks) || shouldInterrupt(now))) {
             finishOption(false,done||optionTicks>=option.maxTicks);
         }
     }
@@ -2838,6 +2839,8 @@ public final class CloneController {
     private boolean feedingItems;
     private boolean feedingCivic;
     private final com.rlclones.ai.civilization.CivicWork civicWork;
+    private final com.rlclones.ai.civilization.SettlementMigration migration;
+    public com.rlclones.ai.civilization.SettlementMigration migration(){return migration;}
     public com.rlclones.ai.civilization.CivicWork civicWork() { return civicWork; }
 
     /** The nearest fish we could catch for food, seen lately. */
@@ -3040,6 +3043,7 @@ public final class CloneController {
         if (option == null) {
             return;
         }
+        if(option==Option.EXPLORE)migration.cancel();
         development.finish(died,completed);
         if(option==Option.SHAFT)shafts.pause();
         if(option==Option.FLEE){survival.cancel();bridgeRetreat.reset();}
@@ -5187,7 +5191,9 @@ public final class CloneController {
     }
 
     private boolean runExplore() {
+        if(migration.active())return !migration.tick(now());
         if (goal == null) {
+            if(forcedOption==null && migration.begin(now()))return !migration.tick(now());
             goal = pickExploreGoal();
         }
         boolean arrived = motor.navigate(goal, 1.5, false);
