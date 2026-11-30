@@ -1,0 +1,54 @@
+name: Mod body capability datapack experiment
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/body-capability-experiment.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run same new geometry assertion in clean pinned checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/body-capability"
+          git worktree add --detach "$work" 3424ecf0f56376ff48da5713ca5ce796eea93ed4
+          python3 scripts/body-capability-experiment.py --root "$work" --variant ${{ matrix.variant }}
+          mkdir -p "$work/run"
+          printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+          rc=0
+          (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_body_capability runGameTestServer) > "$RUNNER_TEMP/body-capability.log" 2>&1 || rc=$?
+          grep -aE 'GAME TESTS COMPLETE|required tests|LogTestReporter.* failed!' "$RUNNER_TEMP/body-capability.log" | tail -20 || true
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' "$RUNNER_TEMP/body-capability.log"
+          if [[ "${{ matrix.variant }}" == baseline ]]; then
+            test "$rc" != 0
+            grep -q 'tagged breathing hint' "$RUNNER_TEMP/body-capability.log"
+          else
+            test "$rc" = 0
+            grep -q 'All 1 required tests passed' "$RUNNER_TEMP/body-capability.log"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: body-capability-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/body-capability.log
+            ${{ runner.temp }}/body-capability/run/logs/
+          if-no-files-found: warn
