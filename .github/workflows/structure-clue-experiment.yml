@@ -1,0 +1,54 @@
+name: Mod structure clue discovery experiment
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/structure-clue-experiment.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clues:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline,candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test visible and hidden structure clues
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/structure-clue"
+          git worktree add --detach "$work" bf50129d3d410ab44d417a7c382d8756ad8350b1
+          python3 scripts/structure-clue-experiment.py --root "$work" --variant ${{ matrix.variant }}
+          mkdir -p "$work/run"
+          printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+          rc=0
+          (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_structure_clues runGameTestServer) > "$RUNNER_TEMP/structure-clue.log" 2>&1 || rc=$?
+          grep -aE 'GAME TESTS COMPLETE|required tests|LogTestReporter.* failed!' "$RUNNER_TEMP/structure-clue.log" | tail -20 || true
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' "$RUNNER_TEMP/structure-clue.log"
+          if [[ "${{ matrix.variant }}" == baseline ]]; then
+            test "$rc" != 0
+            grep -q 'spawner clue' "$RUNNER_TEMP/structure-clue.log"
+          else
+            test "$rc" = 0
+            grep -q 'All 1 required tests passed' "$RUNNER_TEMP/structure-clue.log"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: structure-clue-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/structure-clue.log
+            ${{ runner.temp }}/structure-clue/run/logs/
+          if-no-files-found: warn
