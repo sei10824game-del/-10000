@@ -1,0 +1,60 @@
+name: Fission route retry and 400-clone capacity
+on:
+  push:
+    branches: [feature/settlement-fission-route-retry-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and unit tests
+        run: bash ./gradlew --no-daemon build
+      - name: Physical founding, recruitment and conservation
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_founding,rlclones_migration runGameTestServer 2>&1 | tee fission.log
+          grep -F '5 GAME TESTS COMPLETE' fission.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fission-retry-validation
+          path: |
+            fission.log
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+  capacity:
+    needs: fission
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Three paired 400-clone fresh-world runs versus pre-settlement baseline
+        run: |
+          python3 scripts/compare-population.py --baseline a17abd2eaa1d09627ab454869889620b946656bc --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/fission-capacity"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fission-capacity
+          path: ${{ runner.temp }}/fission-capacity/
+          if-no-files-found: warn
