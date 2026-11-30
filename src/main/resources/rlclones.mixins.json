@@ -18,6 +18,7 @@
     "TerrainPaletteMixin",
     "HumanMiningClaimMixin",
     "EntityGeometryMixin",
-    "TrackedEntityPassengersMixin"
+    "TrackedEntityPassengersMixin",
+    "CloneMovementBroadcastMixin"
   ]
 }
