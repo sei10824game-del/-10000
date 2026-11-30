@@ -203,11 +203,18 @@ public final class Caves {
      */
     @Nullable
     public static Vec3 interiorGoal(Player p, Random random, java.util.Collection<Vec3> recent) {
+        return interiorGoal(p, random, recent, java.util.List.of());
+    }
+
+    @Nullable
+    public static Vec3 interiorGoal(Player p, Random random, java.util.Collection<Vec3> recent,
+                                    java.util.Collection<Vec3> shared) {
         ServerLevel level = (ServerLevel) p.level();
         BlockPos start = p.blockPosition();
         ArrayDeque<BlockPos> queue = new ArrayDeque<>();
         Set<BlockPos> seen = new HashSet<>();
         java.util.List<BlockPos> far = new java.util.ArrayList<>();
+        java.util.List<BlockPos> preferred = shared.isEmpty() ? far : new java.util.ArrayList<>();
         queue.add(start);
         seen.add(start);
         while (!queue.isEmpty() && seen.size() < BFS_LIMIT) {
@@ -222,6 +229,8 @@ public final class Caves {
                 }
                 if (fresh) {
                     far.add(c);
+                    if (preferred != far && shared.stream().noneMatch(r -> r.distanceToSqr(Vec3.atCenterOf(c)) < 36))
+                        preferred.add(c);
                 }
             }
             for (Direction d : Direction.Plane.HORIZONTAL) {
@@ -236,6 +245,7 @@ public final class Caves {
         if (far.isEmpty()) {
             return null;
         }
-        return Vec3.atBottomCenterOf(far.get(random.nextInt(far.size())));
+        var choices = preferred.isEmpty() ? far : preferred;
+        return Vec3.atBottomCenterOf(choices.get(random.nextInt(choices.size())));
     }
 }

@@ -2946,6 +2946,8 @@ public final class CloneController {
         optionState = s;
         optionTicks = 0;
         optionReward = 0;
+        CaveFrontiers.release(self);
+        caveInteriorGoal = null;
         goal = null;
         fleeStuck = 0;
         if(option==Option.FLEE){corneredStand.reset();reachableRetreat=false;}
@@ -5197,6 +5199,12 @@ public final class CloneController {
         } else if (lookArm >= 0) {
             endLook();
         }
+        if (caveInteriorGoal != null && (arrived || motor.stuckCount() > 3)) {
+            if (arrived && self.position().distanceToSqr(caveInteriorGoal) <= 6.25)
+                CaveFrontiers.visited(self, caveInteriorGoal, now());
+            else CaveFrontiers.release(self);
+            caveInteriorGoal = null;
+        }
         return arrived || motor.stuckCount() > 3;
     }
 
@@ -5205,6 +5213,7 @@ public final class CloneController {
     /** Goals taken inside caves (the last twelve are not gone to again) / how many (tests, soak). */
     private final java.util.List<Vec3> caveGoals = new java.util.ArrayList<>();
     public int caveSteps;
+    private Vec3 caveInteriorGoal;
 
     /** 0.5 per other player within 40 blocks of (x, z), at most 3: a hungry group fans out. */
     private double crowdAt(double x, double z) {
@@ -5309,8 +5318,10 @@ public final class CloneController {
             return dig; // R-44: a digger told where it is digging: have a look there
         }
         if (Progression.digWanted(self) && !self.serverLevel().canSeeSky(self.blockPosition().above()) && self.getY() < 50 && random.nextFloat() < 0.7f) {
-            Vec3 inside = Caves.interiorGoal(self, random, caveGoals); // in a cave already: on into it, looking at the walls
+            Vec3 inside = Caves.interiorGoal(self, random, caveGoals, CaveFrontiers.recent(self, now()));
             if (inside != null) {
+                CaveFrontiers.reserve(self, inside, now());
+                caveInteriorGoal = inside;
                 caveGoals.add(inside);
                 if (caveGoals.size() > 12) {
                     caveGoals.remove(0);

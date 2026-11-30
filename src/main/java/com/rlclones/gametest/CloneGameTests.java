@@ -3718,6 +3718,30 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "cave-frontiers")
+    public static void caveFrontiersAreLocalAndDistinguishArrivalFromAbandonment(GameTestHelper h) {
+        ClonePlayer a=clone(h,5.5,7.5,0f,false), b=clone(h,7.5,7.5,0f,false), rival=clone(h,9.5,7.5,0f,false);
+        a.setCloneTeam("cave-test-alpha"); b.setCloneTeam("cave-test-alpha"); rival.setCloneTeam("cave-test-beta");
+        long now=h.getLevel().getGameTime();
+        Vec3 goal=a.position().add(10,0,0);
+        try {
+            com.rlclones.ai.CaveFrontiers.reserve(a,goal,now);
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(b,now).contains(goal),"ally sees active exploration claim");
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(rival,now).isEmpty(),"rival gets no claim information");
+            com.rlclones.ai.CaveFrontiers.release(a);
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(b,now).isEmpty(),"abandoned goal immediately available");
+            com.rlclones.ai.CaveFrontiers.visited(a,goal,now);
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(b,now).isEmpty(),"distant goal not falsely marked visited");
+            com.rlclones.ai.CaveFrontiers.reserve(a,goal,now);
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(b,now+200).isEmpty(),"old claims expire");
+            Vec3 actual=a.position();
+            com.rlclones.ai.CaveFrontiers.visited(a,actual,now+201);
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(b,now+201).contains(actual),"real arrival remembered");
+            h.assertTrue(com.rlclones.ai.CaveFrontiers.recent(b,now+1401).isEmpty(),"old visited hints expire");
+        } finally {com.rlclones.ai.CaveFrontiers.release(a);finish(h,a,b,rival);}
+        h.succeed();
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "r17cave")
     public static void nearbyEntranceFindsAdjacentPocketButNotSealedShaft(GameTestHelper h) {
         var level=h.getLevel();

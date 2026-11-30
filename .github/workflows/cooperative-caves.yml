@@ -1,0 +1,57 @@
+name: Cooperative cave frontier behavior
+on:
+  push:
+    branches: [feature/cooperative-cave-frontiers-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and unit tests
+        run: bash ./gradlew --no-daemon build
+      - name: Select focused cave tests
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("src/main/java/com/rlclones/gametest/CloneGameTests.java")
+          s=p.read_text()
+          keep={"caveFrontiersAreLocalAndDistinguishArrivalFromAbandonment","nearbyEntranceFindsAdjacentPocketButNotSealedShaft","findsACaveMouthToLookIn"}
+          seen=set()
+          def select(m):
+              if m.group(3) in keep:
+                  seen.add(m.group(3))
+                  return m.group(0)
+              return m.group(2)
+          s=re.sub(r"(?m)^([ \t]*@GameTest\([^)]*\)\s*\n)([ \t]*public static void ([A-Za-z0-9_]+)\s*\()",select,s)
+          assert seen==keep and len(re.findall(r"(?m)^\s*@GameTest\(",s))==len(keep)
+          p.write_text(s)
+          PY
+      - name: Run cave behavior tests
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones runGameTestServer 2>&1 | tee cave.log
+      - name: Verify execution count
+        if: always()
+        run: grep -Eq '(^|[^0-9])3 GAME TESTS COMPLETE' cave.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cooperative-cave-tests
+          path: |
+            cave.log
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
