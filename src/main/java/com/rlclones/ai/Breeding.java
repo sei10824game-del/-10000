@@ -46,7 +46,7 @@ public final class Breeding {
         boolean bestMutual = false;
         double bestDistance = PARTNER_RANGE * PARTNER_RANGE;
         for (ClonePlayer c : self.serverLevel().getEntitiesOfClass(ClonePlayer.class, self.getBoundingBox().inflate(PARTNER_RANGE))) {
-            if (c == self || !c.isAiEnabled() || !eligible(c)
+            if (c == self || !eligible(c) || c.getHealth() < c.getMaxHealth() * .75f
                     || !com.rlclones.clone.CloneMobs.compatible(c, self) || !Senses.isAllyOf(c, self)) continue;
             double distance = c.distanceToSqr(self);
             if (distance >= PARTNER_RANGE * PARTNER_RANGE) continue;
