@@ -719,7 +719,7 @@ public final class Motor {
                 return null;
             }
         }
-        Path shared = reuse(level, goalPos);
+        Path shared = reuse(level, goalPos, accuracy);
         if (shared != null) {
             pathsReused++;
             return shared;
@@ -735,7 +735,8 @@ public final class Motor {
             for (int i = 0; i < made.getNodeCount(); i++) {
                 nodes.add(made.getNode(i));
             }
-            RECENT.addFirst(new SharedPath(level.dimension(), goalPos, nodes, level.getGameTime()));
+            var stamp = com.rlclones.ai.util.PathTerrainStamp.capture(level, nodes);
+            if (stamp != null) RECENT.addFirst(new SharedPath(level.dimension(), goalPos, nodes, level.getGameTime(), accuracy, stamp));
             while (RECENT.size() > 48) {
                 RECENT.removeLast();
             }
@@ -749,13 +750,17 @@ public final class Motor {
         final BlockPos goal;
         final java.util.List<Node> nodes;
         final long tick;
+        final int accuracy;
+        final com.rlclones.ai.util.PathTerrainStamp stamp;
         final int minX,maxX,minY,maxY,minZ,maxZ;
 
-        SharedPath(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim, BlockPos goal, java.util.List<Node> nodes, long tick) {
+        SharedPath(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim, BlockPos goal, java.util.List<Node> nodes, long tick, int accuracy, com.rlclones.ai.util.PathTerrainStamp stamp) {
             this.dim = dim;
             this.goal = goal;
             this.nodes = nodes;
             this.tick = tick;
+            this.accuracy = accuracy;
+            this.stamp = stamp;
             int lx=Integer.MAX_VALUE,ly=Integer.MAX_VALUE,lz=Integer.MAX_VALUE;
             int hx=Integer.MIN_VALUE,hy=Integer.MIN_VALUE,hz=Integer.MIN_VALUE;
             for(int i=0;i<nodes.size()-1;i++){
@@ -784,7 +789,7 @@ public final class Motor {
     public static int pathsReused;
 
     @javax.annotation.Nullable
-    private Path reuse(ServerLevel level, BlockPos goal) {
+    private Path reuse(ServerLevel level, BlockPos goal, int accuracy) {
         long gt = level.getGameTime();
         Vec3 pos = self.position();
         for (java.util.Iterator<SharedPath> it = RECENT.iterator(); it.hasNext();) {
@@ -793,10 +798,11 @@ public final class Motor {
                 it.remove();
                 continue;
             }
-            if (sp.dim != level.dimension() || sp.goal.distManhattan(goal) > 3) {
+            if (sp.dim != level.dimension() || sp.accuracy != accuracy || !sp.goal.equals(goal)) {
                 continue;
             }
             if(!sp.mayContain(pos))continue;
+            if(!sp.stamp.valid(level)){it.remove();continue;}
             for (int i = 0; i < sp.nodes.size() - 1; i++) {
                 Node n = sp.nodes.get(i);
                 if (Math.abs(n.x + 0.5 - pos.x) < 1.0 && Math.abs(n.z + 0.5 - pos.z) < 1.0 && Math.abs(n.y - pos.y) <= 1.0) {

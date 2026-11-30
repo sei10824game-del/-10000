@@ -66,6 +66,27 @@ public final class GearRecipeTests {
         h.getLevel().setBlock(pos,Blocks.CRAFTING_TABLE.defaultBlockState(),3);
         clone.controller().perception().noteBlock(pos);
     }
+    @GameTest(template="arena",batch="gear-reload",timeoutTicks=40)
+    public static void sharedPathStampRejectsSameTickTerrainEdits(GameTestHelper h) {
+        var level=h.getLevel();
+        var pos=h.absolutePos(new BlockPos(7,2,7));
+        var nodes=java.util.List.of(new net.minecraft.world.level.pathfinder.Node(pos.getX(),pos.getY(),pos.getZ()),
+                new net.minecraft.world.level.pathfinder.Node(pos.getX()+1,pos.getY(),pos.getZ()));
+        var stamp=com.rlclones.ai.util.PathTerrainStamp.capture(level,nodes);
+        h.assertTrue(stamp!=null && stamp.valid(level),"loaded unchanged path is reusable");
+        var changed=pos.above();
+        var old=level.getBlockState(changed);
+        try {
+            level.setBlock(changed,old.isAir()?Blocks.STONE.defaultBlockState():Blocks.AIR.defaultBlockState(),3);
+            h.assertTrue(!stamp.valid(level),"direct edit invalidates shared path in same tick");
+            level.setBlock(changed,old,3);
+            h.assertTrue(!stamp.valid(level),"restoration cannot revive an old stamp");
+            var fresh=com.rlclones.ai.util.PathTerrainStamp.capture(level,nodes);
+            h.assertTrue(fresh!=null && fresh.valid(level),"fresh path after edit may be reused");
+        } finally {level.setBlock(changed,old,3);}
+        h.succeed();
+    }
+
     @GameTest(template="arena",batch="mod-gear",timeoutTicks=40)
     public static void copperIsKeptAndFetchableForRecipeDrivenArmor(GameTestHelper h) {
         var c=clone(h);

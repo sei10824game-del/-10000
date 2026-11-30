@@ -1,0 +1,61 @@
+name: Terrain guarded shared path validation
+on:
+  push:
+    branches: [optimization/shared-path-terrain-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and unit tests
+        run: bash ./gradlew --no-daemon build
+      - name: Terrain edit and gear GameTests
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_gear runGameTestServer 2>&1 | tee gear.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guarded-path-tests
+          path: |
+            build/test-results/
+            gear.log
+            run/logs/
+          if-no-files-found: warn
+  capacity:
+    needs: behavior
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Three pairs of 400-clone real soak runs
+        run: python3 scripts/compare-population.py --baseline a17abd2eaa1d09627ab454869889620b946656bc --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/guarded-path"
+      - name: Show metrics
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/guarded-path/comparison.csv"; then cat "$RUNNER_TEMP/guarded-path/comparison.csv" | tee -a "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guarded-path-capacity
+          path: ${{ runner.temp }}/guarded-path/
+          if-no-files-found: warn
