@@ -41,6 +41,9 @@ public final class PopulationSoakProbe {
 START = "public static void soakHowFarCloneGetsOnItsOwn(GameTestHelper h)"
 ANCHOR = "            tick[0]++;\n            try {"
 INSTRUMENT = """            tick[0]++;
+            if (tick[0] >= 400 && tick[0] % 20 == 0) {
+                RLClones.LOGGER.info("SOAK-WALL tick={} nanos={}", tick[0], System.nanoTime());
+            }
             if (tick[0] > 400 && tick[0] % 20 == 0) {
                 RLClones.LOGGER.info("SOAK-METRIC tick={} mspt={} heapBytes={}", tick[0],
                         manager(h).tickMillis(),
@@ -77,6 +80,13 @@ def parse(log, count, ticks):
     sites = SITE.findall(log)
     rows = [(int(t), float(mspt), int(heap)) for t, mspt, heap in METRIC.findall(log)]
     expected = list(range(420, ticks + 1, 20))
+    wall = [(int(t), int(ns)) for t, ns in re.findall(r"SOAK-WALL tick=(\d+) nanos=(-?\d+)", log)]
+    if [t for t, _ in wall] != list(range(400, ticks + 1, 20)):
+        raise RuntimeError("Missing or duplicate wall-clock samples")
+    intervals = [b[1] - a[1] for a, b in zip(wall, wall[1:])]
+    if not intervals or any(v <= 0 for v in intervals):
+        raise RuntimeError("Invalid monotonic wall-clock intervals")
+    wall_seconds = sum(intervals) / 1e9
     if len(summary) != 1 or len(sites) != 1:
         raise RuntimeError("Missing or repeated soak start/summary; see saved logs.")
     duration, spawned, gone, armor, denominator, errors, reached = summary[0]
@@ -92,6 +102,10 @@ def parse(log, count, ticks):
     return {
         "site": site, "spawned": count, "ticks": ticks, "samples": len(rows),
         "mean_sampled_mspt": round(statistics.mean(values), 3),
+        "wall_seconds": round(wall_seconds, 6),
+        "achieved_ticks_per_second": round((ticks - 400) / wall_seconds, 3),
+        "mean_wall_ms_per_tick": round(wall_seconds * 1000 / (ticks - 400), 3),
+        "worst_20_tick_window_ms_per_tick": round(max(intervals) / 20e6, 3),
         "p95_sampled_mspt": round(values[math.ceil(len(values) * .95) - 1], 3),
         "mean_sampled_heap_mib": round(statistics.mean(heaps) / 1048576, 3),
         "max_sampled_heap_mib": round(max(heaps) / 1048576, 3),
