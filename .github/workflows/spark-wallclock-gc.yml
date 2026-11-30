@@ -1,0 +1,59 @@
+name: Spark wall-clock and GC diagnosis
+on:
+  push:
+    branches: [validation/spark-wallclock-gc-20261130]
+    paths: ['.github/workflows/spark-wallclock-gc.yml', 'scripts/diagnose-wallclock-gc.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [100, 200, 300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify diagnostic parser
+        run: |
+          python3 -m py_compile scripts/diagnose-wallclock-gc.py
+          python3 - <<'PY'
+          import runpy
+          summarize = runpy.run_path("scripts/diagnose-wallclock-gc.py")["summarize"]
+          log = "\n".join(f"SOAK-WALL tick={t} nanos={(t-400)*50000000} gcCount={t//100} gcMillis={t//10}" for t in range(400, 601, 20))
+          report = summarize(log, 600)
+          assert report["achieved_ticks_per_second"] == 20.0
+          assert report["gc_collection_count"] == 2
+          assert report["gc_collection_time_ms"] == 20
+          try:
+              summarize(log.rsplit("\n", 1)[0], 600)
+          except RuntimeError:
+              pass
+          else:
+              raise AssertionError("Incomplete samples were accepted")
+          PY
+      - name: Measure elapsed tick throughput and GC on pinned baseline
+        run: |
+          python3 scripts/diagnose-wallclock-gc.py --revision ba43c514db6558149bd7c1ec83245b67e68103b6 --count ${{ matrix.count }} --output "$RUNNER_TEMP/wallclock"
+      - name: Publish diagnostic summary
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/wallclock/wallclock-gc.json"; then
+            cat "$RUNNER_TEMP/wallclock/wallclock-gc.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wallclock-gc-${{ matrix.count }}
+          path: ${{ runner.temp }}/wallclock/
+          if-no-files-found: warn
