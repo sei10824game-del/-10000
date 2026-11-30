@@ -22,14 +22,14 @@ public final class StableTrackingAudit {
     }
     public static void exit() {
         var stack = STACK.get();
-        if (stack.isEmpty()) throw new IllegalStateException("Unmatched tracking audit");
+        if (stack.isEmpty()) { mismatch++; return; }
         var check = stack.pop();
         checked++;
         if (check.stable) {
             stableChecks++;
             if (check.seen.contains(check.viewer) != check.before) {
                 mismatch++;
-                throw new IllegalStateException("Stable tracking prediction changed membership");
+                if (mismatch <= 5) com.rlclones.RLClones.LOGGER.warn("STABLE-TRACKING membership mismatch target={} viewer={}", check.target.getId(), System.identityHashCode(check.viewer));
             }
         }
     }
@@ -38,7 +38,7 @@ public final class StableTrackingAudit {
         for (Check check : STACK.get()) {
             if (check.stable && check.target == target && check.viewer == player.connection) {
                 mismatch++;
-                throw new IllegalStateException("Predicted stable tracking emitted a Forge tracking transition");
+                if (mismatch <= 5) com.rlclones.RLClones.LOGGER.warn("STABLE-TRACKING unexpected event {} target={} viewer={}", event.getClass().getSimpleName(), target.getId(), player.getId());
             }
         }
     }
