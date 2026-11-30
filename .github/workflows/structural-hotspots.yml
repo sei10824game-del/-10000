@@ -1,0 +1,117 @@
+name: Structural hotspot optimization
+on:
+  push:
+    branches: [optimization/structural-hotspots-20261201]
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/structural-hotspots.yml', 'src/main/java/com/rlclones/**', 'scripts/audit-stable-tracking.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Audit unchanged membership and Forge transitions
+        run: |
+          python3 scripts/audit-stable-tracking.py --revision 8fcbd4384f280e7f6509f990a5f231a8dde88de4 --count ${{ matrix.count }} --output "$RUNNER_TEMP/audit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracking-audit-${{ matrix.count }}
+          path: ${{ runner.temp }}/audit/
+          if-no-files-found: warn
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    needs: audit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: baseline
+            ref: ba43c514db6558149bd7c1ec83245b67e68103b6
+            enable: 'false'
+          - label: combined
+            ref: 8fcbd4384f280e7f6509f990a5f231a8dde88de4
+            enable: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Regression
+        env:
+          JAVA_TOOL_OPTIONS: -Drlclones.enableStableTracking=${{ matrix.enable }}
+        run: bash ./gradlew --no-daemon test build runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-${{ matrix.label }}
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    needs: audit
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+        mode: [ai-only, combined]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Paired performance comparison
+        env:
+          JAVA_TOOL_OPTIONS: -Drlclones.enableStableTracking=${{ matrix.mode == 'combined' }}
+        run: |
+          python3 scripts/compare-population.py \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate 8fcbd4384f280e7f6509f990a5f231a8dde88de4 \
+            --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 --seed rlclones \
+            --output "$RUNNER_TEMP/structural"
+      - name: Gate performance
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/structural/comparison.csv" \
+            --count ${{ matrix.count }} --repeats 3 \
+            --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
+            --candidate 8fcbd4384f280e7f6509f990a5f231a8dde88de4 | tee "$RUNNER_TEMP/structural/gate.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-${{ matrix.mode }}-${{ matrix.count }}
+          path: ${{ runner.temp }}/structural/
+          if-no-files-found: warn
