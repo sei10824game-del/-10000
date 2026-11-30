@@ -16,7 +16,7 @@ jobs:
         include:
           - ref: ba43c514db6558149bd7c1ec83245b67e68103b6
             label: baseline
-          - ref: 1f27c97499d4493be9ed55427346cd0b7580ae02
+          - ref: ef97e6a4df22626a567d1c4ca9286af820573dd4
             label: candidate
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p run
           printf 'level-seed=rlclones\n' > run/server.properties
-          bash ./gradlew --no-daemon build runGameTestServer
+          bash ./gradlew --no-daemon test build runGameTestServer
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -62,7 +62,7 @@ jobs:
         run: |
           python3 scripts/compare-population.py \
             --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 \
-            --candidate 1f27c97499d4493be9ed55427346cd0b7580ae02 \
+            --candidate ef97e6a4df22626a567d1c4ca9286af820573dd4 \
             --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 \
             --seed rlclones --output "$RUNNER_TEMP/movement-comparison"
       - name: Publish raw comparison
