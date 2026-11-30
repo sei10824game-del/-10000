@@ -67,6 +67,17 @@ public final class Breeding {
         return m == null ? 0f : m.breedingPriority(self);
     }
 
+    /** Eat normally before attempting to breed, but leave a reserve after one meal. */
+    public boolean wantsPreparation() {
+        CloneManager m = CloneManager.peek();
+        int hunger = self.getFoodData().getFoodLevel();
+        return m != null && m.isBreeding() && !CloneManager.battleRoyaleOn()
+                && !m.coolingDown(self) && !self.isCreative() && !self.isSpectator()
+                && self.getHealth() >= self.getMaxHealth() * .75f
+                && hunger >= 12 && hunger < HUNGER_NEEDED && FoodAid.foodItems(self) > FOOD_NEEDED
+                && m.clones().size() < Config.cloneLimit() && priority() >= .90f && findPartner() != null;
+    }
+
     public boolean canStart() {
         CloneManager m = CloneManager.peek();
         return m != null && m.isBreeding() && !CloneManager.battleRoyaleOn() && eligible(self)
