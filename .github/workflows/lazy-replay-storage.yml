@@ -1,0 +1,55 @@
+name: Lazy replay storage equivalence and capacity
+on:
+  push:
+    branches: [optimization/lazy-replay-storage-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and replay buffer parity
+        run: bash ./gradlew --no-daemon build
+      - name: Compare exact learning against pinned baseline
+        run: python3 scripts/compare-exact-brain.py --baseline a17abd2eaa1d09627ab454869889620b946656bc --candidate HEAD --output "$RUNNER_TEMP/exact-brain"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-storage-equivalence
+          path: |
+            build/test-results/
+            ${{ runner.temp }}/exact-brain/
+          if-no-files-found: warn
+  capacity:
+    needs: equivalence
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare three pairs of 400-clone real soak tests
+        run: python3 scripts/compare-population.py --baseline a17abd2eaa1d09627ab454869889620b946656bc --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/replay-storage"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-storage-capacity
+          path: ${{ runner.temp }}/replay-storage/
+          if-no-files-found: warn
