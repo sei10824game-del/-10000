@@ -45,7 +45,7 @@ public abstract class StableCloneTrackingMixin {
     private void rlclones$stableHead(ServerPlayer viewer, CallbackInfo ci) {
         if (!StableTrackingAudit.ENABLED && !StableTrackingAudit.AUDIT) return;
         boolean stable = rlclones$stable(viewer);
-        if (StableTrackingAudit.AUDIT) StableTrackingAudit.enter(seenBy, viewer, stable);
+        if (StableTrackingAudit.AUDIT) StableTrackingAudit.enter(seenBy, viewer, entity, stable);
         else if (stable) ci.cancel();
     }
 
