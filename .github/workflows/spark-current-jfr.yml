@@ -7,7 +7,7 @@ on:
       - .github/workflows/spark-current-jfr.yml
   pull_request:
     branches: [feature/settlement-fission-recruitment-20261130]
-    paths: ['.github/workflows/spark-current-jfr.yml']
+    paths: ['.github/workflows/spark-current-jfr.yml', 'scripts/StreamingJfrReport.java']
 
 permissions:
   contents: read
@@ -72,36 +72,8 @@ jobs:
           if test -z "$f"; then echo "No JFR recording produced"; exit 1; fi
           cp "$f" "$RUNNER_TEMP/profile-report/clone-profile.jfr"
           jfr summary "$f" | tee "$RUNNER_TEMP/profile-report/summary.txt"
-          jfr print --json --events jdk.ExecutionSample,jdk.ObjectAllocationSample --stack-depth 64 "$f" > "$RUNNER_TEMP/profile-events.json"
-          python3 - <<'PY' | tee "$RUNNER_TEMP/profile-report/hotspots.txt"
-          import json, os, collections
-          from pathlib import Path
-          e=json.loads((Path(os.environ["RUNNER_TEMP"])/"profile-events.json").read_text())
-          counts=collections.Counter()
-          stacks=collections.Counter()
-          inclusive=collections.Counter()
-          alloc=collections.Counter()
-          for item in e["recording"]["events"]:
-              v=item["values"]
-              frames=(v.get("stackTrace") or {}).get("frames",[])
-              methods=[]
-              for fr in frames:
-                  m=fr.get("method") or {}
-                  t=(m.get("type") or {}).get("name","").replace("/",".")
-                  methods.append(t+"."+m.get("name",""))
-              if not methods: continue
-              ai=[m for m in methods if m.startswith("com.rlclones.")]
-              if item["type"]=="jdk.ExecutionSample":
-                  if (v.get("sampledThread") or {}).get("javaName")!="Server thread": continue
-                  counts[methods[0]]+=1
-                  for method in set(methods): inclusive[method]+=1
-                  if ai: stacks[ai[0]]+=1
-              elif ai:
-                  alloc[ai[0]]+=v.get("weight",0)
-          for name,c in [("Server leaf samples",counts),("Server inclusive samples (overlap)",inclusive),("Closest mod frame",stacks),("Mod allocation sampled weight (bytes)",alloc)]:
-              print(name)
-              for k,v in c.most_common(40): print(v,k)
-          PY
+          set -o pipefail
+          java scripts/StreamingJfrReport.java "$f" | tee "$RUNNER_TEMP/profile-report/hotspots.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
