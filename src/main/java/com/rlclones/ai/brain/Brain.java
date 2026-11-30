@@ -557,7 +557,12 @@ public final class Brain {
         tag.putByteArray("retreat", retreat.save());
         tag.putByteArray("recovery", recovery.save());
         tag.putByteArray("oreWork", oreWork.save());
-        tag.putByteArray("workflow", workflow.save());tag.putByteArray("roles", roles.save());tag.putByteArray("learningEvidence",evidence.save());tag.put("itemTrials",itemTrials.save());tag.put("specialExperience",specialExperience.save());
+        tag.putByteArray("workflow", workflow.save());tag.putByteArray("roles", roles.save());tag.putByteArray("learningEvidence",evidence.save());tag.put("itemTrials",itemTrials.save());
+        // Preserve the legacy representation until an actual special hit has been learned.
+        CompoundTag special = specialExperience.save();
+        if (!special.getList("entries", net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty()) {
+            tag.put("specialExperience", special);
+        }
         tag.putByteArray("strategy", strategy.toBytes());
         CompoundTag c = new CompoundTag();
         combat.forEach((k, v) -> c.putByteArray(k, v.toBytes()));
