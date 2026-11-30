@@ -30,8 +30,8 @@ public abstract class CloneMovementBroadcastMixin {
         if (!rlclones$disabled && receiver.getClass() == ServerGamePacketListenerImpl.class
             && rlclones$isVanillaMovement(packet)) {
             ServerGamePacketListenerImpl listener = (ServerGamePacketListenerImpl) receiver;
-            if (listener.getPlayer().getClass() == ClonePlayer.class
-                && listener.getConnection().getClass() == CloneConnection.class) {
+            if (listener.getPlayer() != null && listener.getPlayer().getClass() == ClonePlayer.class
+                && listener.connection != null && listener.connection.getClass() == CloneConnection.class) {
                 return;
             }
         }
