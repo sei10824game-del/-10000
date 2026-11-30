@@ -1,0 +1,72 @@
+name: Seven gameplay regression diagnostic
+on:
+  push:
+    branches: [optimization/seven-regression-diagnostic-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        revision: [baseline, candidate]
+        repeat: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision == 'baseline' && '1f351f21eab2fd30defc9c3319b88f2105008bd0' || 'a17abd2eaa1d09627ab454869889620b946656bc' }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Select original seven assertions without changing their bodies
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("src/main/java/com/rlclones/gametest")
+          groups = {
+              "CloneGameTests.java": {"learnsThatSnowballsDoNothingToAHusk", "findsACaveMouthToLookIn", "visitsTheNetherAndComesBack", "cutsATallTreeToTheTop", "creativeBuildsPortalsAndAnEnchantingRoom", "handsABetterPickaxeToTheDigger"},
+              "CommunityResourcesTests.java": {"opensLowObstructionAndActuallyCollectsTheItem"},
+          }
+          pattern = r"(?m)^([ \t]*@GameTest\([^)]*\)\s*\n)([ \t]*public static void ([A-Za-z0-9_]+)\s*\()"
+          for filename, keep in groups.items():
+              p = root / filename
+              seen = set()
+              def select(m):
+                  if m.group(3) in keep:
+                      seen.add(m.group(3))
+                      return m.group(0)
+                  return m.group(2)
+              s = re.sub(pattern, select, p.read_text())
+              if seen != keep or len(re.findall(r"(?m)^\s*@GameTest\(", s)) != len(keep):
+                  raise SystemExit(f"Unexpected annotation layout: {filename}, selected {seen}")
+              p.write_text(s)
+          PY
+      - name: Run seven original GameTests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones,rlclones_community runGameTestServer 2>&1 | tee targeted.log
+      - name: Check execution count and report failures
+        if: always()
+        run: |
+          test -f targeted.log
+          grep -E 'GAME TESTS COMPLETE|required tests failed|All [0-9]+ required tests passed|LogTestReporter.* failed!' targeted.log | tee "$GITHUB_STEP_SUMMARY"
+          grep -Eq '(^|[^0-9])7 GAME TESTS COMPLETE' targeted.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seven-regressions-${{ matrix.revision }}-${{ matrix.repeat }}
+          path: |
+            targeted.log
+            run/logs/
+          if-no-files-found: warn
