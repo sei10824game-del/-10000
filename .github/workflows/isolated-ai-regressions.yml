@@ -1,0 +1,68 @@
+name: Isolate existing AI regression failures
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/isolated-ai-regressions.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        case: [mining, food-aid, child-food, corner-combat]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare and run each pinned revision in its own clean worktree
+        shell: bash
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/isolated-results"
+          result=0
+          for label in event-baseline integrated; do
+            if [[ "$label" == event-baseline ]]; then
+              revision=7456db8bd9ca0ac0280c38426bcec4af4d4757e3
+            else
+              revision=7478ac03080640aba1659f5457eb63c8b32f9add
+            fi
+            work="$RUNNER_TEMP/isolated-$label"
+            dest="$RUNNER_TEMP/isolated-results/$label"
+            mkdir -p "$dest"
+            git worktree add --detach "$work" "$revision" || exit 1
+            python3 scripts/isolate-ai-regression.py --root "$work" --case ${{ matrix.case }} || exit 1
+            mkdir -p "$work/run"
+            printf 'level-seed=rlclones\n' > "$work/run/server.properties"
+            rc=0
+            (cd "$work" && bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_isolated_failure runGameTestServer) > "$dest/console.log" 2>&1 || rc=$?
+            cp -a "$work/run/logs/." "$dest/" 2>/dev/null || true
+            status=inconclusive
+            if grep -q '1 GAME TESTS COMPLETE' "$dest/console.log"; then
+              if [[ "$rc" == 0 ]] && grep -q 'All 1 required tests passed' "$dest/console.log"; then status=passed
+              elif grep -q '1 required tests failed' "$dest/console.log"; then status=assertion_failed
+              fi
+            fi
+            printf '%s %s %s rc=%s\n' "$label" "$revision" "$status" "$rc" | tee -a "$RUNNER_TEMP/isolated-results/summary.txt"
+            grep -aE 'GAME TESTS COMPLETE|required tests|LogTestReporter.* failed!' "$dest/console.log" | tail -10 || true
+            git worktree remove --force "$work"
+            [[ "$status" == passed ]] || result=1
+          done
+          cat "$RUNNER_TEMP/isolated-results/summary.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-${{ matrix.case }}
+          path: ${{ runner.temp }}/isolated-results/
+          if-no-files-found: warn
