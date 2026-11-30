@@ -1,30 +1,26 @@
 package com.rlclones.ai;
 
 import com.rlclones.Config;
+import com.rlclones.ai.strategy.Option;
 import com.rlclones.clone.CloneManager;
 import com.rlclones.clone.ClonePlayer;
 import net.minecraft.world.entity.player.Player;
 
 import javax.annotation.Nullable;
 
-/**
- * N key breeding: with breeding switched on, a clone with a full food gauge and food to spare looks for another
- * such clone, the two meet, and each gives most of its food gauge to make a new clone (CloneManager.breed) that
- * inherits everything both parents knew.
- */
+/** Breeding needs two healthy, provisioned allies; local shortages take precedence over population growth. */
 public final class Breeding {
     public enum Status {WORKING, DONE, FAILED}
-
-    /** Food items to spare (besides a full food gauge) before a clone (or player) can be a parent. */
-    public static final int FOOD_NEEDED = 4;
-
-    /** Ticks a parent or newborn must wait before breeding again (a day): the soak of 200 clones starved before the crops grew. */
+    public static final int FOOD_NEEDED = 3;
+    public static final int HUNGER_NEEDED = 16;
+    public static final int FOOD_COST = 4;
+    public static final int PARTNER_RANGE = 64;
+    /** Unchanged: both parents and their child wait one full Minecraft day. */
     public static final int COOLDOWN = 24000;
 
     private final ClonePlayer self;
     private final Motor motor;
-    @Nullable
-    private Player partner;
+    @Nullable private Player partner;
     private int ticks;
     public int children;
     public String debug = "";
@@ -34,34 +30,48 @@ public final class Breeding {
         this.motor = motor;
     }
 
-    /** Full stomach and food in the bag. */
     public static boolean eligible(Player p) {
         CloneManager m = CloneManager.peek();
-        return p.isAlive() && (m == null || !m.coolingDown(p))
+        return p.isAlive() && !p.isRemoved() && (m == null || !m.coolingDown(p))
                 && !p.isSpectator() && !(p instanceof ClonePlayer c && c.isCreative())
-                && p.getFoodData().getFoodLevel() >= 20 && FoodAid.foodItems(p) >= FOOD_NEEDED;
+                && p.getFoodData().getFoodLevel() >= HUNGER_NEEDED && FoodAid.foodItems(p) >= FOOD_NEEDED;
     }
 
-    /** Another clone of ours that could be the other parent, nearest first. */
+    /** Use Minecraft's entity-section lookup, then prefer an eligible ally already approaching us. */
     @Nullable
     private Player findPartner() {
         CloneManager m = CloneManager.peek();
-        if (m == null) {
-            return null;
-        }
-        Player best = null;
-        for (ClonePlayer c : m.clones()) {
-            if (c != self && c.level() == self.level() && c.distanceTo(self) < 48 && eligible(c) && com.rlclones.clone.CloneMobs.compatible(c, self) && Senses.isAllyOf(c, self)
-                    && (best == null || c.distanceTo(self) < best.distanceTo(self))) {
-                best = c;
+        if (m == null) return null;
+        ClonePlayer best = null;
+        boolean bestMutual = false;
+        double bestDistance = PARTNER_RANGE * PARTNER_RANGE;
+        for (ClonePlayer c : self.serverLevel().getEntitiesOfClass(ClonePlayer.class, self.getBoundingBox().inflate(PARTNER_RANGE))) {
+            if (c == self || !c.isAiEnabled() || !eligible(c)
+                    || !com.rlclones.clone.CloneMobs.compatible(c, self) || !Senses.isAllyOf(c, self)) continue;
+            double distance = c.distanceToSqr(self);
+            if (distance >= PARTNER_RANGE * PARTNER_RANGE) continue;
+            boolean busy = c.controller().option() == Option.BREED;
+            boolean mutual = busy && c.controller().breeding().partner == self;
+            if (busy && !mutual) continue;
+            if (m.breedingPriority(c) <= 0) continue;
+            if (best == null || (mutual && !bestMutual)
+                    || (mutual == bestMutual && distance < bestDistance)) {
+                best = c; bestMutual = mutual; bestDistance = distance;
             }
         }
         return best;
     }
 
+    public float priority() {
+        CloneManager m = CloneManager.peek();
+        return m == null ? 0f : m.breedingPriority(self);
+    }
+
     public boolean canStart() {
         CloneManager m = CloneManager.peek();
-        return m != null && m.isBreeding() && !m.famine(self.level().getGameTime()) && eligible(self) && m.clones().size() < Config.cloneLimit() && findPartner() != null;
+        return m != null && m.isBreeding() && !CloneManager.battleRoyaleOn() && eligible(self)
+                && self.getHealth() >= self.getMaxHealth() * .75f
+                && m.clones().size() < Config.cloneLimit() && priority() > 0 && findPartner() != null;
     }
 
     public void begin() {
@@ -73,19 +83,24 @@ public final class Breeding {
     public Status tick() {
         Player p = partner;
         CloneManager m = CloneManager.peek();
-        if (p == null || m == null || !m.isBreeding() || !eligible(self) || !eligible(p) || ++ticks > 1200) {
+        if (p == null || m == null || !m.isBreeding() || CloneManager.battleRoyaleOn()
+                || !eligible(self) || !eligible(p) || p.level() != self.level()
+                || self.getHealth() < self.getMaxHealth() * .75f || p.getHealth() < p.getMaxHealth() * .75f
+                || priority() <= 0 || (p instanceof ClonePlayer c && m.breedingPriority(c) <= 0)
+                || !Senses.isAllyOf(p, self) || ++ticks > 1200) {
+            partner = null;
             return Status.FAILED;
         }
         if (p.distanceTo(self) > 2.5) {
             motor.navigate(p.position(), 1.5, p.distanceTo(self) > 12);
-            return motor.stuckCount() > 8 ? Status.FAILED : Status.WORKING;
+            if (motor.stuckCount() > 8) { partner = null; return Status.FAILED; }
+            return Status.WORKING;
         }
         motor.stop();
         motor.lookAt(p);
         ClonePlayer child = m.breed(self, p);
-        if (child == null) {
-            return Status.FAILED;
-        }
+        partner = null;
+        if (child == null) return Status.FAILED;
         children++;
         debug = "child " + child.getGameProfile().getName() + " with " + p.getGameProfile().getName();
         return Status.DONE;
