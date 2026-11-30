@@ -21,7 +21,8 @@ public final class CivicWork {
     private boolean fetching, dropped;
     private int beforeFetch, cargo, ticks, deliveryTicks;
     private int foodBeforeDrop, foodReceived;
-    private final java.util.Map<UUID, Integer> foodGifts = new java.util.HashMap<>();
+    private final FoodDeliveryReceipts foodReceipts = new FoodDeliveryReceipts();
+    private FoodDeliveryReceipts.Delivery activeFoodReceipt;
     public static final String FOOD_DELIVERY_WORKER = "rlclonesCivicFoodWorker";
     private long retryAfter;
     public int completed;
@@ -102,6 +103,7 @@ public final class CivicWork {
         if (active == null || !board().claim(active.key, self.getUUID(), now())) { active = null; return false; }
         ticks = cargo = deliveryTicks = 0; dropped = false;
         resetFoodReceipt();
+        foodReceipts.expire(now());
         int shortage=active.count-count(requester(active),active);
         int carried=spare(active);
         // Food already in hand goes immediately. Materials can fill the requested load before leaving.
@@ -132,9 +134,7 @@ public final class CivicWork {
                 completed++;
                 if (dropped) {
                     String name = recipient.getGameProfile().getName();
-                    if (WorkBoard.FOOD.equals(active.key.item())) {
-                        self.controller().foodAid().recordDelivery(recipient.getUUID(), name);
-                    } else {
+                    if (!WorkBoard.FOOD.equals(active.key.item())) {
                         self.controller().itemAid().recordDelivery(active.key.item(), name);
                     }
                 }
@@ -169,6 +169,9 @@ public final class CivicWork {
         int amount = Math.min(active.count - held, available);
         foodBeforeDrop = held;
         if (amount <= 0) { cancel(); return false; }
+        if (WorkBoard.FOOD.equals(active.key.item())) {
+            activeFoodReceipt = new FoodDeliveryReceipts.Delivery(recipient.getUUID(), recipient.getGameProfile().getName(), now());
+        }
         motor.stop(); motor.lookAt(recipient);
         java.util.List<ItemStack> supplies = new java.util.ArrayList<>(self.getInventory().items);
         supplies.add(self.getOffhandItem());
@@ -183,7 +186,7 @@ public final class CivicWork {
                 gift.setDeltaMovement(recipient.position().subtract(self.position()).normalize().scale(0.2).add(0, 0.1, 0));
                 ItemAid.gift(gift, recipient.getUUID());
                 if (WorkBoard.FOOD.equals(active.key.item())) {
-                    foodGifts.put(gift.getUUID(), n);
+                    foodReceipts.register(gift.getUUID(), activeFoodReceipt, n);
                     gift.getPersistentData().putUUID(FOOD_DELIVERY_WORKER, self.getUUID());
                 }
             }
@@ -214,19 +217,18 @@ public final class CivicWork {
 
     /** Called only for actual server-side pickup events, not for an attempted drop. */
     public void confirmFoodPickup(UUID recipient, UUID gift, ItemStack picked) {
-        if (active == null || !dropped || !WorkBoard.FOOD.equals(active.key.item())
-                || !active.key.requester().equals(recipient) || !FoodAid.goodFood(picked)) return;
-        Integer remaining = foodGifts.get(gift);
-        if (remaining == null) return;
-        int accepted = Math.min(remaining, picked.getCount());
-        if (accepted <= 0) return;
-        foodReceived += accepted;
-        if (accepted == remaining) foodGifts.remove(gift);
-        else foodGifts.put(gift, remaining - accepted);
+        if (!FoodAid.goodFood(picked)) return;
+        var receipt = foodReceipts.accept(recipient, gift, picked.getCount(), now());
+        if (receipt == null) return;
+        if (receipt.delivery() == activeFoodReceipt) foodReceived += receipt.accepted();
+        if (receipt.first()) {
+            self.controller().foodAid().recordDelivery(recipient, receipt.delivery().name);
+        }
     }
 
     private void resetFoodReceipt() {
-        foodGifts.clear();
+        // Outstanding physical gifts remain valid if the AI changes tasks.
+        activeFoodReceipt = null;
         foodBeforeDrop = foodReceived = 0;
     }
 
