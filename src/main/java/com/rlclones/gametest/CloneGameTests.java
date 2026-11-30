@@ -4777,6 +4777,28 @@ public final class CloneGameTests {
         h.succeed();
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 240, batch = "weakness_movement")
+    public static void powerlessCloneRetreatsInsteadOfForcedFight(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        c.getInventory().clearContent();
+        Husk enemy = dummy(h, 8.5, 7.5);
+        enemy.setTarget(c);
+        c.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 220, 0));
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.FIGHT;
+        double initial = c.distanceTo(enemy);
+        boolean[] fled = {false};
+        h.runAfterDelay(5, () -> wake(h, c));
+        h.onEachTick(() -> {
+            fled[0] |= c.controller().option() == com.rlclones.ai.strategy.Option.FLEE;
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(fled[0], "weakness retreat must override the ordinary fight choice");
+            h.assertTrue(c.distanceTo(enemy) > initial + 1.0, "clone must actually increase separation");
+            h.assertTrue(c.controller().corneredFights == 0, "no useless cornered stand");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8breed")
     public static void twoWellFedClonesMakeANewOne(GameTestHelper h) {
         CloneManager m = manager(h);
