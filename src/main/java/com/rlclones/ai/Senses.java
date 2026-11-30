@@ -209,11 +209,18 @@ public final class Senses {
 
     private static List<Perception.Seen> computeThreats(Perception observer, Player agent, long now, double radius) {
         List<Perception.Seen> out = new ArrayList<>();
+        // Reject impossible candidates before the synchronized health read.
+        // Keep original ordering, distance comparison and live hostile checks for all survivors.
+        boolean battle = com.rlclones.clone.CloneManager.battleRoyaleOn();
+        boolean exactClone = agent.getClass() == com.rlclones.clone.ClonePlayer.class;
+        String team = exactClone ? teamOf(agent) : null;
         for (Perception.Seen s : observer.remembered()) {
-            if (now - s.lastSeen > 60 || !s.alive() || s.entity == agent) {
-                continue;
-            }
-            if (isHostileTo(s.entity, agent) && s.pos.distanceTo(agent.position()) <= radius
+            if (now - s.lastSeen > 60 || s.entity == agent) continue;
+            if (!(s.entity instanceof Player) && !(s.entity instanceof Mob)) continue;
+            if (exactClone && !battle && s.entity.getClass() == com.rlclones.clone.ClonePlayer.class
+                    && team.equals(teamOf(s.entity))) continue;
+            if (!(s.pos.distanceTo(agent.position()) <= radius) || !s.alive()) continue;
+            if (isHostileTo(s.entity, agent)
                     && !(agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && (c.controller().unreachable(s.entity, now)||c.controller().ignoreBlockedSound(s,now)))) {
                 out.add(s);
             }
