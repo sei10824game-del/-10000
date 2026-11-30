@@ -1,0 +1,47 @@
+name: Recover tracking range comparisons
+on:
+  push:
+    branches: [optimization/v5-tracking-20261127]
+    paths: [.github/workflows/tracking-range-recovery.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300,400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46323592446
+          name: tracking-range-${{ matrix.count }}
+          path: ${{ runner.temp }}/prior-range
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Recover full pairs and rerun missing pairs
+        run: python3 scripts/recover-tracking-range.py --revision 7456db8bd9ca0ac0280c38426bcec4af4d4757e3 --count ${{ matrix.count }} --previous "$RUNNER_TEMP/prior-range" --output "$RUNNER_TEMP/range-recovery"
+      - name: Report
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/range-recovery/comparison.csv"; then
+            cat "$RUNNER_TEMP/range-recovery/comparison.csv" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracking-range-recovery-${{ matrix.count }}
+          path: ${{ runner.temp }}/range-recovery/
+          if-no-files-found: warn

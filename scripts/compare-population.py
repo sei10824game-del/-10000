@@ -139,7 +139,18 @@ def run_one(repo, sha, output, count, ticks, seed, timeout):
             latest = output / "latest.log"
             if not latest.exists():
                 raise RuntimeError(f"No server log: {output}")
-            result = parse(latest.read_text(encoding="utf-8", errors="replace"), count, ticks)
+            try:
+                result = parse(latest.read_text(encoding="utf-8", errors="replace"), count, ticks)
+            except RuntimeError as primary:
+                # Never join log streams: each source must independently contain one complete run.
+                console = output / "console.log"
+                try:
+                    result = parse(console.read_text(encoding="utf-8", errors="replace"), count, ticks)
+                except RuntimeError as secondary:
+                    raise RuntimeError(f"Neither log validates: latest={primary}; console={secondary}") from secondary
+                print(f"Validated complete console log instead of latest.log: {primary}", flush=True)
+                (output / "latest-original.log").write_bytes(latest.read_bytes())
+                latest.write_bytes(console.read_bytes())
             result["sha"] = sha
             (output / "metrics.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
             return result
