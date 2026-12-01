@@ -54,6 +54,13 @@ public final class Senses {
 
     /** Two players / clones that fight each other: different clone teams, or everybody during a battle royale. */
     public static boolean rivals(Entity a, Entity b) {
+        // Exact ClonePlayer pairs in the same team cannot be enemies outside battle royale.
+        // Avoid synchronized health/game-mode reads for this dominant observation case.
+        // All other player subclasses and all potentially hostile pairs use the original checks.
+        if (a != null && b != null && a.getClass() == com.rlclones.clone.ClonePlayer.class
+                && b.getClass() == com.rlclones.clone.ClonePlayer.class
+                && !com.rlclones.clone.CloneManager.battleRoyaleOn()
+                && teamOf(a).equals(teamOf(b))) return false;
         if (!(a instanceof Player pa) || !(b instanceof Player pb) || a == b || !pa.isAlive() || pa.isSpectator() || pb.isSpectator()) {
             return false;
         }
