@@ -4217,6 +4217,36 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 60, batch = "rival_read_parity")
+    public static void rivalFastPathPreservesTeamAndModeChanges(GameTestHelper h) {
+        ClonePlayer a = clone(h, 4.5, 7.5, 0f, false);
+        ClonePlayer b = clone(h, 10.5, 7.5, 0f, false);
+        boolean previous = CloneManager.battleRoyaleOn();
+        try {
+            manager(h).setBattleRoyale(false);
+            a.setCloneTeam("parity-red");
+            b.setCloneTeam("parity-red");
+            h.assertFalse(com.rlclones.ai.Senses.rivals(a, b), "same team");
+            b.setCloneTeam("parity-blue");
+            h.assertTrue(com.rlclones.ai.Senses.rivals(a, b), "live team change");
+            b.setGameMode(GameType.CREATIVE);
+            h.assertFalse(com.rlclones.ai.Senses.rivals(a, b), "creative mode");
+            b.setGameMode(GameType.SPECTATOR);
+            h.assertFalse(com.rlclones.ai.Senses.rivals(a, b), "spectator mode");
+            b.setGameMode(GameType.SURVIVAL);
+            b.setCloneTeam("parity-red");
+            manager(h).setBattleRoyale(true);
+            h.assertTrue(com.rlclones.ai.Senses.rivals(a, b), "battle royale overrides teams");
+            h.assertFalse(com.rlclones.ai.Senses.rivals(a, a), "self is never rival");
+            manager(h).setBattleRoyale(false);
+            h.assertFalse(com.rlclones.ai.Senses.rivals(a, b), "battle royale disabled");
+        } finally {
+            manager(h).setBattleRoyale(previous);
+            finish(h, a, b);
+        }
+        h.succeed();
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 60, batch = "br")
     public static void gKeyStartsABattleRoyale(GameTestHelper h) {
         ClonePlayer a = clone(h, 4.5, 7.5, 0f, false);
