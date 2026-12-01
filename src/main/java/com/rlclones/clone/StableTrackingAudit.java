@@ -9,43 +9,60 @@ import net.minecraft.server.network.ServerPlayerConnection;
 import java.util.ArrayDeque;
 import java.util.Set;
 
-/** Experimental shadow proof: in audit mode every original update runs. */
+/** Shadow all eligible pairs and transitions, without skipping original tracking. */
 @Mod.EventBusSubscriber(modid = "rlclones", bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class StableTrackingAudit {
     public static final boolean AUDIT = Boolean.getBoolean("rlclones.auditStableTracking");
     public static final boolean ENABLED = !AUDIT && Boolean.getBoolean("rlclones.enableStableTracking");
-    private record Check(Set<ServerPlayerConnection> seen, ServerPlayerConnection viewer, Entity target, boolean stable, boolean before) {}
+    private static final class Check {
+        final Set<ServerPlayerConnection> seen;
+        final ServerPlayerConnection viewer;
+        final Entity target;
+        final int expected;
+        final boolean before;
+        int starts, stops;
+        Check(Set<ServerPlayerConnection> seen, ServerPlayerConnection viewer, Entity target, int expected) {
+            this.seen=seen; this.viewer=viewer; this.target=target; this.expected=expected;
+            before=seen.contains(viewer);
+        }
+    }
     private static final ThreadLocal<ArrayDeque<Check>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
-    private static long checked, stableChecks, mismatch;
-    public static void enter(Set<ServerPlayerConnection> seen, ServerPlayer player, Entity target, boolean stable) {
-        STACK.get().push(new Check(seen, player.connection, target, stable, seen.contains(player.connection)));
+    private static long checked, eligible, transitions, mismatch;
+    public static void enter(Set<ServerPlayerConnection> seen, ServerPlayer player, Entity target, int expected) {
+        STACK.get().push(new Check(seen, player.connection, target, expected));
     }
     public static void exit() {
         var stack = STACK.get();
         if (stack.isEmpty()) { mismatch++; return; }
         var check = stack.pop();
         checked++;
-        if (check.stable) {
-            stableChecks++;
-            if (check.seen.contains(check.viewer) != check.before) {
-                mismatch++;
-                if (mismatch <= 5) com.rlclones.RLClones.LOGGER.warn("STABLE-TRACKING membership mismatch target={} viewer={}", check.target.getId(), System.identityHashCode(check.viewer));
-            }
+        if (check.expected < 0) return;
+        eligible++;
+        boolean expected=check.expected==1;
+        boolean transition=expected!=check.before;
+        if (transition) transitions++;
+        if (check.seen.contains(check.viewer)!=expected
+                || check.starts!=(transition && expected ? 1 : 0)
+                || check.stops!=(transition && !expected ? 1 : 0)) {
+            mismatch++;
+            if (mismatch<=5) com.rlclones.RLClones.LOGGER.warn(
+                    "DIRECT-TRACKING mismatch target={} expected={} before={} starts={} stops={}",
+                    check.target.getId(),expected,check.before,check.starts,check.stops);
         }
     }
-    private static void trackingEvent(PlayerEvent event, Entity target) {
+    private static void trackingEvent(PlayerEvent event, Entity target, boolean start) {
         if (!AUDIT || !(event.getEntity() instanceof ServerPlayer player)) return;
         for (Check check : STACK.get()) {
-            if (check.stable && check.target == target && check.viewer == player.connection) {
-                mismatch++;
-                if (mismatch <= 5) com.rlclones.RLClones.LOGGER.warn("STABLE-TRACKING unexpected event {} target={} viewer={}", event.getClass().getSimpleName(), target.getId(), player.getId());
+            if (check.target==target && check.viewer==player.connection) {
+                if (start) check.starts++; else check.stops++;
+                break;
             }
         }
     }
-    @SubscribeEvent public static void start(PlayerEvent.StartTracking event) { trackingEvent(event, event.getTarget()); }
-    @SubscribeEvent public static void stop(PlayerEvent.StopTracking event) { trackingEvent(event, event.getTarget()); }
+    @SubscribeEvent public static void start(PlayerEvent.StartTracking event) { trackingEvent(event,event.getTarget(),true); }
+    @SubscribeEvent public static void stop(PlayerEvent.StopTracking event) { trackingEvent(event,event.getTarget(),false); }
 
     public static void report() {
-        com.rlclones.RLClones.LOGGER.info("STABLE-TRACKING checked={} stable={} mismatches={}", checked, stableChecks, mismatch);
+        com.rlclones.RLClones.LOGGER.info("DIRECT-TRACKING checked={} eligible={} transitions={} mismatches={}",checked,eligible,transitions,mismatch);
     }
 }
