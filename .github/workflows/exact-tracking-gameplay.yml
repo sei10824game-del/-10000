@@ -1,0 +1,87 @@
+name: Exact tracking focused gameplay parity
+on:
+  push:
+    branches: [validation/exact-tracking-gameplay-20261201]
+    paths: ['.github/workflows/exact-tracking-gameplay.yml']
+  pull_request:
+    branches: [optimization/exact-tracking-20261201]
+    paths: ['.github/workflows/exact-tracking-gameplay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: exact-tracking-gameplay-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        enabled: ['false', 'true']
+        trial: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 32ec9204e2c38ecd5d233d0b89c472332e2faad4
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exercise existing tests without altering their assertions
+        env:
+          JAVA_TOOL_OPTIONS: -Drlclones.enableStableTracking=${{ matrix.enabled }}
+        run: |
+          set -euo pipefail
+          mkdir -p run src/main/resources/data/rlclones_tracking_probe/structures
+          cp src/main/resources/data/rlclones/structures/arena.nbt src/main/resources/data/rlclones_tracking_probe/structures/arena.nbt
+          printf 'level-seed=rlclones-trial-%s\n' '${{ matrix.trial }}' > run/server.properties
+          cat > src/main/java/com/rlclones/gametest/TrackingParityProbe.java <<'JAVA'
+          package com.rlclones.gametest;
+          import net.minecraft.gametest.framework.GameTest;
+          import net.minecraft.gametest.framework.GameTestHelper;
+          import net.minecraftforge.gametest.GameTestHolder;
+          import net.minecraftforge.gametest.PrefixGameTestTemplate;
+          @GameTestHolder("rlclones_tracking_probe")
+          @PrefixGameTestTemplate(false)
+          public final class TrackingParityProbe {
+              @GameTest(template="arena", timeoutTicks=400, batch="mob-peace")
+              public static void hostileMob(GameTestHelper h) {
+                  CloneGameTests.plainMobsAttackCloneMobsUnlessAtPeace(h);
+              }
+              @GameTest(template="arena", timeoutTicks=40, batch="sound")
+              public static void sound(GameTestHelper h) {
+                  CloneGameTests.hearsMobOutOfSight(h);
+              }
+              @GameTest(template="arena", timeoutTicks=60, batch="cave")
+              public static void cave(GameTestHelper h) {
+                  CloneGameTests.findsACaveMouthToLookIn(h);
+              }
+              @GameTest(template="arena", timeoutTicks=3600, batch="spring")
+              public static void spring(GameTestHelper h) {
+                  CloneGameTests.bringsWaterHomeAndMakesASpring(h);
+              }
+              @GameTest(template="arena", timeoutTicks=600, batch="teams")
+              public static void teams(GameTestHelper h) {
+                  CloneGameTests.clonesOfOtherTeamsFight(h);
+              }
+          }
+          JAVA
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_tracking_probe runGameTestServer 2>&1 | tee "$RUNNER_TEMP/tracking-parity.log"
+      - name: Summarize failures without masking status
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/tracking-parity.log"; then
+            grep -aE 'failed!|required tests failed|All .*required tests passed|GameTestServer.*passed' "$RUNNER_TEMP/tracking-parity.log" || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracking-parity-${{ matrix.enabled }}-${{ matrix.trial }}
+          path: |
+            run/logs/
+            ${{ runner.temp }}/tracking-parity.log
+          if-no-files-found: warn
