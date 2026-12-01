@@ -1,0 +1,100 @@
+name: Tracking bytecode and isolated AI validation
+on:
+  push:
+    branches: [optimization/tracking-bytecode-and-isolation-20261201]
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/tracking-bytecode-isolation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect-tracking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ba43c514db6558149bd7c1ec83245b67e68103b6
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Resolve actual Forge 1.20.1 implementation
+        run: bash ./gradlew --no-daemon compileJava
+      - name: Disassemble the exact mapped runtime methods
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tracking-bytecode"
+          mapfile -t jars < <(find "$HOME/.gradle/caches" -type f -name 'forge-1.20.1-47.4.0_mapped_official_1.20.1.jar' | sort)
+          if [ "${#jars[@]}" -eq 0 ]; then
+            echo "Exact mapped Forge JAR not found"; exit 1
+          fi
+          jar="${jars[0]}"
+          sha256sum "$jar" | tee "$RUNNER_TEMP/tracking-bytecode/sha256.txt"
+          for cls in 'net.minecraft.server.level.ChunkMap$TrackedEntity' net.minecraft.server.level.ChunkMap net.minecraft.server.level.ServerEntity net.minecraft.server.level.ServerPlayer; do
+            javap -p -c -classpath "$jar" "$cls" > "$RUNNER_TEMP/tracking-bytecode/$cls.txt"
+          done
+          python3 - <<'PY'
+          import os, pathlib, re
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"tracking-bytecode"/"net.minecraft.server.level.ChunkMap$TrackedEntity.txt"
+          s=p.read_text()
+          for name in ("updatePlayer", "getEffectiveRange"):
+              m=re.search(r"(?m)^  (?:public|private|protected).* "+name+r"\([^\n]*\);\n",s)
+              if not m: raise RuntimeError("Missing "+name)
+              end=re.search(r"(?m)^  \S",s[m.end():])
+              print(s[m.start():m.end()+end.start() if end else len(s)])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-forge-tracking-bytecode
+          path: ${{ runner.temp }}/tracking-bytecode/
+          if-no-files-found: error
+  isolated-ai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - count: 300
+            mode: threat-only
+            ref: ad2ce2d4610cc3477fca9fc0db41e2edd28b30fc
+          - count: 400
+            mode: threat-only
+            ref: ad2ce2d4610cc3477fca9fc0db41e2edd28b30fc
+          - count: 300
+            mode: registry-only
+            ref: e43b86efd03fd2e89bbd84e0957c8230bb739a99
+          - count: 400
+            mode: registry-only
+            ref: e43b86efd03fd2e89bbd84e0957c8230bb739a99
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Paired isolated performance comparison
+        run: |
+          python3 scripts/compare-population.py --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate ${{ matrix.ref }} --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 --seed rlclones --output "$RUNNER_TEMP/isolated"
+      - name: Require existing performance gate
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/isolated/comparison.csv" --count ${{ matrix.count }} --repeats 3 --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate ${{ matrix.ref }} | tee "$RUNNER_TEMP/isolated/gate.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-${{ matrix.mode }}-${{ matrix.count }}
+          path: ${{ runner.temp }}/isolated/
+          if-no-files-found: warn
