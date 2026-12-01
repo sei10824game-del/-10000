@@ -1,0 +1,89 @@
+name: Rival read optimization
+on:
+  push:
+    branches: [optimization/rival-read-fastpath-20261201]
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/rival-read.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rival-read-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bae912bc8a229dfd1994b9e86b315bf870ae37e7
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile, run unit tests and targeted GameTests
+        run: |
+          mkdir -p src/main/resources/data/rlclones_rival_probe/structures
+          cp src/main/resources/data/rlclones/structures/arena.nbt src/main/resources/data/rlclones_rival_probe/structures/arena.nbt
+          cat > src/main/java/com/rlclones/gametest/RivalReadProbe.java <<'JAVA'
+          package com.rlclones.gametest;
+          import net.minecraft.gametest.framework.GameTest;
+          import net.minecraft.gametest.framework.GameTestHelper;
+          import net.minecraftforge.gametest.GameTestHolder;
+          import net.minecraftforge.gametest.PrefixGameTestTemplate;
+          @GameTestHolder("rlclones_rival_probe")
+          @PrefixGameTestTemplate(false)
+          public final class RivalReadProbe {
+              @GameTest(template="arena", timeoutTicks=60)
+              public static void parity(GameTestHelper h) {
+                  CloneGameTests.rivalFastPathPreservesTeamAndModeChanges(h);
+              }
+              @GameTest(template="arena", timeoutTicks=60, batch="battle-royale")
+              public static void battleRoyale(GameTestHelper h) {
+                  CloneGameTests.gKeyStartsABattleRoyale(h);
+              }
+          }
+          JAVA
+          bash ./gradlew --no-daemon test -Drlclones.gameTestNamespaces=rlclones_rival_probe runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rival-parity
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Measure paired population performance
+        run: python3 scripts/compare-population.py --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate bae912bc8a229dfd1994b9e86b315bf870ae37e7 --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 --seed rlclones --output "$RUNNER_TEMP/rival"
+      - name: Enforce performance gate
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/rival/comparison.csv" --count ${{ matrix.count }} --repeats 3 --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate bae912bc8a229dfd1994b9e86b315bf870ae37e7 | tee "$RUNNER_TEMP/rival/gate.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rival-${{ matrix.count }}
+          path: ${{ runner.temp }}/rival/
+          if-no-files-found: warn
