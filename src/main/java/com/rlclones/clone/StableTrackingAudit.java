@@ -13,7 +13,9 @@ import java.util.Set;
 @Mod.EventBusSubscriber(modid = "rlclones", bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class StableTrackingAudit {
     public static final boolean AUDIT = Boolean.getBoolean("rlclones.auditStableTracking");
-    public static final boolean ENABLED = !AUDIT && Boolean.getBoolean("rlclones.enableStableTracking");
+    // Rejected by the 400-clone shadow audit (187,672 mismatch observations).
+    // Retain the probe for research, but never cancel vanilla tracking in this revision.
+    public static final boolean ENABLED = false;
     private record Check(Set<ServerPlayerConnection> seen, ServerPlayerConnection viewer, Entity target, boolean stable, boolean before) {}
     private static final ThreadLocal<ArrayDeque<Check>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
     private static long checked, stableChecks, mismatch;
