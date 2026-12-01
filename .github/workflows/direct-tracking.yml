@@ -1,0 +1,109 @@
+name: Single-pass Forge tracking experiment
+on:
+  push:
+    branches: [optimization/direct-tracking-20261201]
+  pull_request:
+    branches: [feature/settlement-fission-recruitment-20261130]
+    paths: ['.github/workflows/direct-tracking.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: direct-tracking-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Audit original tracking without skipping any calls
+        run: python3 scripts/audit-stable-tracking.py --revision 20d4ee88cdde4d8f82c832af4131eb7cbdee5e1b --count ${{ matrix.count }} --output "$RUNNER_TEMP/shadow"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-shadow-${{ matrix.count }}
+          path: ${{ runner.temp }}/shadow/
+          if-no-files-found: warn
+  paired-performance:
+    needs: shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Measure isolated tracking candidate
+        env:
+          JAVA_TOOL_OPTIONS: -Drlclones.enableStableTracking=true
+        run: |
+          python3 scripts/compare-population.py --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate 20d4ee88cdde4d8f82c832af4131eb7cbdee5e1b --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 --seed rlclones --output "$RUNNER_TEMP/comparison"
+      - name: Apply existing acceptance gate
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/comparison/comparison.csv" --count ${{ matrix.count }} --repeats 3 --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate 20d4ee88cdde4d8f82c832af4131eb7cbdee5e1b | tee "$RUNNER_TEMP/comparison/gate.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-performance-${{ matrix.count }}
+          path: ${{ runner.temp }}/comparison/
+          if-no-files-found: warn
+  gameplay:
+    needs: shadow
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: baseline
+            ref: ba43c514db6558149bd7c1ec83245b67e68103b6
+          - label: direct-tracking
+            ref: 20d4ee88cdde4d8f82c832af4131eb7cbdee5e1b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Full unchanged gameplay tests
+        env:
+          JAVA_TOOL_OPTIONS: -Drlclones.enableStableTracking=true
+        run: bash ./gradlew --no-daemon test build runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-regression-${{ matrix.label }}
+          path: |
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn
