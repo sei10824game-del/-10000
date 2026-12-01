@@ -18,6 +18,8 @@
     "TerrainPaletteMixin",
     "HumanMiningClaimMixin",
     "EntityGeometryMixin",
-    "TrackedEntityPassengersMixin"
+    "TrackedEntityPassengersMixin",
+    "ChunkMapDistanceAccessor",
+    "StableCloneTrackingMixin"
   ]
 }
