@@ -32,10 +32,10 @@ def main():
     pop.instrument = instrument
     result = pop.run_one(repo, sha, a.output, a.count, 2400, "rlclones", 3600)
     log = (a.output / "latest.log").read_text(encoding="utf-8", errors="replace")
-    rows = re.findall(r"STABLE-TRACKING checked=(\d+) stable=(\d+) mismatches=(\d+)", log)
-    if len(rows) != 1 or int(rows[0][1]) <= 0 or int(rows[0][2]) != 0 or result["errors"] != 0:
+    rows = re.findall(r"DIRECT-TRACKING checked=(\d+) eligible=(\d+) transitions=(\d+) mismatches=(\d+)", log)
+    if len(rows) != 1 or int(rows[0][1]) <= 0 or int(rows[0][2]) <= 0 or int(rows[0][3]) != 0 or result["errors"] != 0:
         raise RuntimeError("Tracking audit failed or did not exercise eligible pairs")
-    print("Tracking shadow audit:", rows[0])
+    print("Direct tracking shadow audit:", rows[0])
 
 if __name__ == "__main__":
     main()
