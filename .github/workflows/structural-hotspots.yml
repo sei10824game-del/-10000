@@ -1,0 +1,67 @@
+name: Structural hotspot audit (rejected candidate, historical only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ai-independent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare AI changes with tracking optimization disabled
+        env:
+          JAVA_TOOL_OPTIONS: -Drlclones.enableStableTracking=false -Drlclones.auditStableTracking=false
+        run: |
+          python3 scripts/compare-population.py --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate 227f12ce4a921ff9ca254c53d401cf2e37053db8 --counts ${{ matrix.count }} --ticks 2400 --repeats 3 --timeout 2400 --seed rlclones --output "$RUNNER_TEMP/ai-only"
+      - name: Gate AI-only performance
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/gate-movement-performance.py "$RUNNER_TEMP/ai-only/comparison.csv" --count ${{ matrix.count }} --repeats 3 --baseline ba43c514db6558149bd7c1ec83245b67e68103b6 --candidate 227f12ce4a921ff9ca254c53d401cf2e37053db8 | tee "$RUNNER_TEMP/ai-only/gate.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-independent-${{ matrix.count }}
+          path: ${{ runner.temp }}/ai-only/
+          if-no-files-found: warn
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        count: [300, 400]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Audit unchanged membership and Forge transitions
+        run: |
+          python3 scripts/audit-stable-tracking.py --revision 227f12ce4a921ff9ca254c53d401cf2e37053db8 --count ${{ matrix.count }} --output "$RUNNER_TEMP/audit"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tracking-audit-${{ matrix.count }}
+          path: ${{ runner.temp }}/audit/
+          if-no-files-found: warn
