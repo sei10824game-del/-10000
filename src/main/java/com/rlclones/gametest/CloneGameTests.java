@@ -4749,6 +4749,56 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "weakness_tactics")
+    public static void weaknessDisarmsBareHandsUntilEffectEnds(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().clearContent();
+        var weakness = net.minecraft.world.effect.MobEffects.WEAKNESS;
+        var attack = net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE;
+        int melee = com.rlclones.ai.combat.CombatAction.ATTACK.bit()
+                | com.rlclones.ai.combat.CombatAction.CRIT_ATTACK.bit()
+                | com.rlclones.ai.combat.CombatAction.SPRINT_ATTACK.bit();
+        try {
+            h.assertTrue(c.getAttributeValue(attack) > 0, "bare hands normally have damage");
+            h.assertTrue(!com.rlclones.ai.Senses.weaknessDisarmed(c), "no weakness: fight normally");
+            c.addEffect(new net.minecraft.world.effect.MobEffectInstance(weakness, 200, 0));
+            h.assertTrue(c.getAttributeValue(attack) == 0.0, "weakness reduces bare-hand attack to zero");
+            h.assertTrue(com.rlclones.ai.Senses.weaknessDisarmed(c), "zero damage: retreat");
+            h.assertTrue((com.rlclones.ai.Senses.combatMask(c) & melee) == 0, "all three melee actions unavailable");
+            c.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+            h.assertTrue(!com.rlclones.ai.Senses.weaknessDisarmed(c), "available weapon permits ordinary tactics");
+            c.getInventory().clearContent();
+            c.removeEffect(weakness);
+            h.assertTrue(!com.rlclones.ai.Senses.weaknessDisarmed(c), "effect removal resumes ordinary tactics");
+            h.assertTrue((com.rlclones.ai.Senses.combatMask(c) & melee) == melee, "melee actions restored");
+        } finally {
+            finish(h, c);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 240, batch = "weakness_movement")
+    public static void powerlessCloneRetreatsInsteadOfForcedFight(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        c.getInventory().clearContent();
+        Husk enemy = dummy(h, 8.5, 7.5);
+        enemy.setTarget(c);
+        c.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 220, 0));
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.FIGHT;
+        double initial = c.distanceTo(enemy);
+        boolean[] fled = {false};
+        h.runAfterDelay(5, () -> wake(h, c));
+        h.onEachTick(() -> {
+            fled[0] |= c.controller().option() == com.rlclones.ai.strategy.Option.FLEE;
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(fled[0], "weakness retreat must override the ordinary fight choice");
+            h.assertTrue(c.distanceTo(enemy) > initial + 1.0, "clone must actually increase separation");
+            h.assertTrue(c.controller().corneredFights == 0, "no useless cornered stand");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8breed")
     public static void twoWellFedClonesMakeANewOne(GameTestHelper h) {
         CloneManager m = manager(h);
@@ -4770,7 +4820,7 @@ public final class CloneGameTests {
             }
             h.assertTrue(child != null, "a new clone born of the two (" + a.controller().optionLog + " / " + b.controller().optionLog + ")");
             h.assertTrue(child.getCloneBrain().hasFlag("test:from_a") && child.getCloneBrain().hasFlag("test:from_b"), "knowing what both parents knew");
-            h.assertTrue(a.getFoodData().getFoodLevel() <= 6 && b.getFoodData().getFoodLevel() <= 6, "the parents gave up their food gauge");
+            h.assertTrue(m.coolingDown(a) && m.coolingDown(b) && m.coolingDown(child), "parents and child retain the breeding cooldown");
             m.setBreeding(false);
             finish(h, a, b, child);
         });
@@ -4786,7 +4836,11 @@ public final class CloneGameTests {
         net.minecraft.world.entity.player.Player player = h.makeMockPlayer();
         Vec3 p = h.absoluteVec(new Vec3(8.5, 2, 7.5));
         player.moveTo(p.x, p.y, p.z, 0f, 0f);
-        player.getInventory().add(new ItemStack(Items.BREAD, 8));
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.BREAD, 3));
+        c.getFoodData().setFoodLevel(16);
+        player.getFoodData().setFoodLevel(16);
+        player.getInventory().add(new ItemStack(Items.BREAD, 3));
         var ev = new net.minecraftforge.event.entity.player.PlayerInteractEvent.EntityInteract(player, InteractionHand.MAIN_HAND, c);
         com.rlclones.event.ServerEvents.onInteract(ev);
         ClonePlayer child = null;
@@ -4798,7 +4852,8 @@ public final class CloneGameTests {
         m.setBreeding(false);
         h.assertTrue(child != null, "right-clicking a clone with breeding on makes a child");
         h.assertTrue(child.getCloneBrain().hasFlag("test:clone_parent"), "that knows what the clone parent knew");
-        h.assertTrue(player.getFoodData().getFoodLevel() <= 6 && c.getFoodData().getFoodLevel() <= 6, "both gave up their food gauge");
+        h.assertTrue(player.getFoodData().getFoodLevel() == 12 && c.getFoodData().getFoodLevel() == 12, "both pay exactly four hunger points");
+        h.assertTrue(m.coolingDown(player) && m.coolingDown(c) && m.coolingDown(child), "both parents and newborn have cooldown");
         finish(h, c, child);
         h.succeed();
     }
