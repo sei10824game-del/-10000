@@ -61,13 +61,20 @@ public final class SettlementMigrationTests {
             h.assertTrue(chest.countItem(Items.BREAD)==32,"no remote food withdrawal");
         });
     }
-    @GameTest(template="arena",batch="settlement-move",timeoutTicks=1000)
+    @AfterBatch(batch="settlement-daughter") public static void cleanupDaughter(ServerLevel level){cleanup(level);com.rlclones.ai.Motor.clearSharedPaths();}
+    @GameTest(template="arena",batch="settlement-daughter",timeoutTicks=1000)
     public static void daughterSettlementReservesTwoArrivalsAndPreservesThreeResidents(GameTestHelper h){
         for(int x=3;x<=65;x++)for(int z=2;z<=13;z++)for(int y=1;y<=5;y++){
             boolean wall=z==2||z==13||x==3||x==65||y==1||y==5;
             h.setBlock(new BlockPos(x,y,z),wall?Blocks.STONE:Blocks.AIR);
         }
         var a=actor(h,5);var b=actor(h,6);var c=actor(h,7);var d=actor(h,8);var e=actor(h,9);var host=actor(h,10);
+        // Separate the two starting lanes; stationary residents still remain nearby.
+        var bStart=h.absoluteVec(new Vec3(6.5,2,10.5));b.teleportTo(bStart.x,bStart.y,bStart.z);
+        for(var resident:List.of(c,d,e)){
+            var p=resident.position();var side=h.absoluteVec(new Vec3(7.5,2,4.5));
+            resident.teleportTo(p.x,p.y,side.z);
+        }
         var data=Bases.get(h.getLevel().getServer());var dim=h.getLevel().dimension();
         var home=data.addOwned(dim,a.blockPosition(),a);
         CREATED.add(home);
@@ -87,13 +94,11 @@ public final class SettlementMigrationTests {
         h.onEachTick(()->{
             if(ma.active())ma.tick(h.getLevel().getGameTime());
             a.controller().motor().tick();
-            if(ma.completed==1){
-                if(mb.active())mb.tick(h.getLevel().getGameTime());
-                b.controller().motor().tick();
-            }
+            if(mb.active())mb.tick(h.getLevel().getGameTime());
+            b.controller().motor().tick();
         });
         h.succeedWhen(()->{
-            h.assertTrue(ma.completed==1&&mb.completed==1,"both residents physically arrived");
+            h.assertTrue(ma.completed==1&&mb.completed==1,"both residents physically arrived: A="+ma.lastOutcome+" completed="+ma.completed+" pos="+a.position()+" stuck="+a.controller().motor().stuckCount()+" B="+mb.lastOutcome+" completed="+mb.completed+" pos="+b.position()+" stuck="+b.controller().motor().stuckCount());
             h.assertTrue(data.homeOf(a)==dest&&data.homeOf(b)==dest&&data.homeOf(host)==dest,"three daughter residents");
             for(var resident:List.of(c,d,e))h.assertTrue(data.homeOf(resident)==home,"three source residents remain");
             h.assertTrue(chest.countItem(Items.BREAD)==32,"migration creates or removes no supplies");

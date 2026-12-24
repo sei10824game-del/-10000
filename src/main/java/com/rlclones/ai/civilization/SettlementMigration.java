@@ -23,7 +23,9 @@ public final class SettlementMigration {
     private Bases.Base source,destination;
     private Vec3 target;
     private long retryAfter;
-    public int completed;
+    public int completed, reroutes;
+    public String lastOutcome="idle";
+    private final List<Vec3> failedArrivals=new ArrayList<>();
     public SettlementMigration(ClonePlayer self,Motor motor,Perception perception){
         this.self=self;this.motor=motor;this.perception=perception;
     }
@@ -69,6 +71,8 @@ public final class SettlementMigration {
                         &&level.getBlockState(p.below()).isFaceSturdy(level,p.below(),net.minecraft.core.Direction.UP)){
                     Vec3 spot=Vec3.atBottomCenterOf(p);
                     boolean taken=false;
+                    for(Vec3 failed:failedArrivals)if(failed.distanceToSqr(spot)<9){taken=true;break;}
+                    if(taken)continue;
                     for(var lease:reserved.values())if(lease.destination().equals(base.settlementId)&&lease.target().distanceToSqr(spot)<9){taken=true;break;}
                     if(!taken)return spot;
                 }
@@ -79,6 +83,7 @@ public final class SettlementMigration {
     public boolean begin(long now){
         if(active()||now<retryAfter)return false;
         retryAfter=now+1200;
+        failedArrivals.clear();reroutes=0;lastOutcome="checking";
         if(!safe(now))return false;
         var data=bases();
         var map=leases(now);
@@ -112,24 +117,36 @@ public final class SettlementMigration {
         if(best==null)return false;
         source=home;destination=best;target=bestGoal;
         map.put(self.getUUID(),new Lease(home.settlementId,best.settlementId,bestGoal,now+1000));
-        motor.resetStuck();
+        motor.resetStuck();lastOutcome="walking";
         return true;
     }
     /** Returns true while walking. Only an actual arrival commits membership. */
     public boolean tick(long now){
         if(!active())return false;
         var lease=leases(now).get(self.getUUID());
-        if(lease==null||!safe(now)||bases().homeOf(self)!=source||!allied(destination)
-                ||!bases().bases.contains(destination)||!provisions(destination)){
-            cancel();return false;
-        }
+        String stop=lease==null?"lease expired":!safe(now)?"unsafe":bases().homeOf(self)!=source?"source membership changed":
+                !allied(destination)?"ownership changed":!bases().bases.contains(destination)?"destination removed":
+                !provisions(destination)?"food unavailable":null;
+        if(stop!=null){lastOutcome=stop;cancel();return false;}
         if(self.position().distanceToSqr(target)<=4){
             int cap=source.settlementId.equals(destination.parentSettlementId)?3:2;
-            if(residents(source)>=4&&residents(destination)<cap&&bases().assignHome(self,destination))completed++;
+            if(residents(source)>=4&&residents(destination)<cap&&bases().assignHome(self,destination)){
+                completed++;lastOutcome="arrived";
+            }else lastOutcome="population or membership rejected";
             cancel();return false;
         }
-        motor.navigate(target,1.5,false);
-        if(motor.stuckCount()>6){cancel();return false;}
+        motor.navigate(target,1.0,false);
+        if(motor.stuckCount()>6){
+            failedArrivals.add(target);
+            if(reroutes>=2){lastOutcome="route blocked";cancel();return false;}
+            var map=leases(now);
+            Vec3 alternative=arrival(destination,map);
+            if(alternative==null){lastOutcome="no alternative arrival";cancel();return false;}
+            target=alternative;reroutes++;
+            // Keep the original expiry and population reservation; do not renew indefinitely.
+            map.put(self.getUUID(),new Lease(lease.source(),lease.destination(),target,lease.until()));
+            motor.resetStuck();lastOutcome="rerouting";
+        }
         return true;
     }
     public void cancel(){
