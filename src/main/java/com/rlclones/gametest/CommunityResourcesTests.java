@@ -344,12 +344,23 @@ public final class CommunityResourcesTests {
     }
 
     @AfterBatch(batch="work-access") public static void accessCleanup(ServerLevel level){cleanup(level);}
-    @GameTest(template="arena",batch="work-access",timeoutTicks=200)
-    public static void opensLowObstructionAndActuallyCollectsTheItem(GameTestHelper h){
+    /** A tunnel two blocks high with a stone step at x=8 that leaves no room to jump over it, and coal lying beyond. */
+    private static ClonePlayer lowTunnel(GameTestHelper h){
         arena(h);var c=actor(h,6,7);c.getInventory().setItem(0,new ItemStack(Items.IRON_PICKAXE));c.getInventory().selected=0;h.setBlock(new BlockPos(8,2,7),Blocks.STONE);for(int x=4;x<=15;x++){h.setBlock(new BlockPos(x,4,7),Blocks.BEDROCK);for(int y=2;y<=4;y++){h.setBlock(new BlockPos(x,y,6),Blocks.BEDROCK);h.setBlock(new BlockPos(x,y,8),Blocks.BEDROCK);}}
         var point=h.absoluteVec(new Vec3(12.5,2.2,7.5));var item=new net.minecraft.world.entity.item.ItemEntity(h.getLevel(),point.x,point.y,point.z,new ItemStack(Items.COAL,3));item.setNoPickUpDelay();h.getLevel().addFreshEntity(item);
         h.onEachTick(()->{var motor=c.controller().motor();if(!motor.clearWorkObstruction(item.position().add(0,.2,0),null))motor.navigate(item.position(),.5,false);motor.tick();});
-        h.succeedWhen(()->{h.assertTrue(c.controller().motor().workBlocksCleared>0&&h.getBlockState(new BlockPos(8,2,7)).isAir(),"blocking step dug instead of jumping into low ceiling");h.assertTrue(c.getInventory().countItem(Items.COAL)==3,"actual item recovered through opened path");});
+        return c;
+    }
+    private static String where(GameTestHelper h,ClonePlayer c){return ": at "+c.position().subtract(h.absoluteVec(Vec3.ZERO))+" stuck "+c.controller().motor().stuckCount()+" mine "+c.controller().motor().mineDebug;}
+    @GameTest(template="arena",batch="work-access",timeoutTicks=200)
+    public static void opensLowObstructionAndActuallyCollectsTheItem(GameTestHelper h){
+        var c=lowTunnel(h);for(int y=2;y<=3;y++)for(int x:new int[]{4,15})h.setBlock(new BlockPos(x,y,7),Blocks.BEDROCK); // (both ends shut: no way round)
+        h.succeedWhen(()->{h.assertTrue(c.controller().motor().workBlocksCleared>0&&h.getBlockState(new BlockPos(8,2,7)).isAir(),"blocking step dug instead of jumping into low ceiling"+where(h,c));h.assertTrue(c.getInventory().countItem(Items.COAL)==3,"actual item recovered through opened path");});
+    }
+    @GameTest(template="arena",batch="work-access",timeoutTicks=240)
+    public static void walkingRoundAnObstructionDoesNotFreezeOnTheBlockLeftBehind(GameTestHelper h){
+        var c=lowTunnel(h); // (both ends open: through the step or round the outside, either will do - standing still outside the wall will not)
+        h.succeedWhen(()->h.assertTrue(c.getInventory().countItem(Items.COAL)==3,"the item is reached one way or the other"+where(h,c)));
     }
     @GameTest(template="arena",batch="work-access",timeoutTicks=40)
     public static void earlyUtilityToolsWaitForFullEquippedNetherite(GameTestHelper h){

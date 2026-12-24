@@ -2424,7 +2424,7 @@ public final class CloneGameTests {
             h.assertTrue(c.controller().motor().boating().rodeBoat, "clone should put its boat on the water and ride it");
             h.assertTrue(c.position().distanceTo(goal) < 2.0 && !c.isPassenger(), "and get out on the other side (at "
                     + c.position().subtract(h.absoluteVec(Vec3.ZERO)) + " riding " + c.isPassenger() + " " + c.controller().motor().boating().state() + ")");
-            h.assertTrue(com.rlclones.ai.Boating.boatSlot(c) >= 0, "the boat is broken back into an item and taken along");
+            h.assertTrue(com.rlclones.ai.Boating.boatSlot(c) >= 0, "the boat is broken back into an item and taken along: " + c.controller().motor().boating().state());
             finish(h, c);
         });
     }
@@ -3043,10 +3043,12 @@ public final class CloneGameTests {
         clearBases(h);
         ClonePlayer c = clone(h, 2.5, 2.5, 0f, false);
         ClonePlayer friend = clone(h, 12.5, 12.5, 0f, false);
-        h.assertFalse(c.controller().explosives().safeAt(friend.position().add(2, 0, 0)), "no TNT within reach of another clone");
-        h.assertTrue(c.controller().explosives().safeAt(h.absoluteVec(new Vec3(2.5, 2, 2.5)).add(0, 0, -1)), "far away it is fine");
-        finish(h, c, friend);
-        h.succeed();
+        h.runAfterDelay(5, () -> { // (a chunk just loaded does not list its entities yet)
+            h.assertFalse(c.controller().explosives().safeAt(friend.position().add(2, 0, 0)), "no TNT within reach of another clone");
+            h.assertTrue(c.controller().explosives().safeAt(h.absoluteVec(new Vec3(2.5, 2, 2.5)).add(0, 0, -1)), "far away it is fine");
+            finish(h, c, friend);
+            h.succeed();
+        });
     }
 
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "salvage")
@@ -8163,9 +8165,11 @@ public final class CloneGameTests {
         java.util.Map<String, Integer> opts = new java.util.TreeMap<>();
         java.util.Map<String, Integer> nones = new java.util.TreeMap<>();
         int[] tick = {0};
+        SoakProbe probe = new SoakProbe();
         h.onEachTick(() -> {
             tick[0]++;
             try {
+                probe.tick(tick[0], names.size());
                 if (tick[0] % 1200 == 0) {
                     int k = 0;
                     for (String n : names) {

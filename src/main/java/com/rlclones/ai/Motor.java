@@ -989,7 +989,8 @@ public final class Motor {
         var key=BlockPos.containing(destination);
         if(accessGoal!=null&&!key.equals(accessGoal))finishWorkAccess();
         BlockPos p=accessBlock;
-        if(p==null||self.level().getBlockState(p).isAir()) {
+        // (chosen from where we stood then: once something else is in front of it, mine() could only stare at it until the time is up)
+        if(p==null||self.level().getBlockState(p).isAir()||obstruction(p)!=null) {
             var hit=self.level().clip(new ClipContext(self.getEyePosition(),destination,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,self));
             if(hit.getType()!=HitResult.Type.BLOCK||hit.getBlockPos().equals(protectedTarget)) {
                 if(!self.horizontalCollision && stuckCount==0)return false;

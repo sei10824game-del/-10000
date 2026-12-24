@@ -286,4 +286,28 @@ public final class SectionSearchTests {
         h.succeed();
     }
 
+    /** Sight.clip must give exactly what Level.clip gives, through partial shapes, water, chunk edges and both ends of the build height. */
+    @GameTest(template="arena",batch="sections",timeoutTicks=40)
+    public static void sightClipMatchesVanillaClip(GameTestHelper h) {
+        var level=h.getLevel();var c=h.absolutePos(new BlockPos(7,4,7));var saved=new HashMap<BlockPos,BlockState>();
+        var viewer=h.spawn(net.minecraft.world.entity.EntityType.PIG,new net.minecraft.world.phys.Vec3(7.5,2,7.5));
+        var random=new Random(7);
+        var states=List.of(Blocks.STONE,Blocks.GLASS,Blocks.OAK_STAIRS,Blocks.OAK_FENCE,Blocks.WATER,Blocks.STONE_SLAB,Blocks.OAK_LEAVES,Blocks.FERN,Blocks.HOPPER,Blocks.CAULDRON);
+        int hits=0,rays=0;
+        try {
+            for(int i=0;i<60;i++){var p=c.offset(random.nextInt(11)-5,random.nextInt(5)-2,random.nextInt(11)-5);saved.putIfAbsent(p,level.getBlockState(p));level.setBlock(p,states.get(i%states.size()).defaultBlockState(),2);}
+            for(int i=0;i<3000;i++){
+                var from=net.minecraft.world.phys.Vec3.atCenterOf(c).add(random.nextGaussian()*6,random.nextGaussian()*3,random.nextGaussian()*6);
+                var to=from.add(random.nextGaussian()*20,random.nextGaussian()*(i%50==0?400:6),random.nextGaussian()*20);
+                for(var shape:net.minecraft.world.level.ClipContext.Block.values()){
+                    var a=level.clip(new net.minecraft.world.level.ClipContext(from,to,shape,net.minecraft.world.level.ClipContext.Fluid.NONE,viewer));
+                    var b=com.rlclones.ai.util.Sight.clip(level,from,to,shape,viewer);
+                    rays++;if(a.getType()!=net.minecraft.world.phys.HitResult.Type.MISS)hits++;
+                    h.assertTrue(a.getType()==b.getType()&&a.getBlockPos().equals(b.getBlockPos())&&a.getLocation().equals(b.getLocation())&&a.getDirection()==b.getDirection()&&a.isInside()==b.isInside(),"same hit for "+shape+" from "+from+" to "+to);
+                }
+            }
+            h.assertTrue(hits>rays/20&&hits<rays,"the rays both hit and miss: "+hits+"/"+rays);
+        } finally {viewer.discard();saved.forEach((p,state)->level.setBlock(p,state,2));}
+        h.succeed();
+    }
 }

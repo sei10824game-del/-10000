@@ -594,6 +594,21 @@ public final class Animals {
         return best;
     }
 
+    /** The ring of fences, the gate left out. Corners first: put in last, a corner shuts in whoever stands there, between two fences. */
+    private void planFences() {
+        penPlan.clear();
+        int last = penSize - 1;
+        for (int x = 0; x < penSize; x++) {
+            for (int z = 0; z < penSize; z++) {
+                boolean sideX = x == 0 || x == last;
+                boolean sideZ = z == 0 || z == last;
+                if ((sideX || sideZ) && !(x == penSize / 2 && z == 0)) {
+                    penPlan.add(sideX && sideZ ? 0 : penPlan.size(), penOrigin.offset(x, 0, z));
+                }
+            }
+        }
+    }
+
     private Status penTick() {
         ServerLevel level = self.serverLevel();
         switch (stage) {
@@ -603,15 +618,7 @@ public final class Animals {
                     cooldown = 600;
                     return Status.FAILED;
                 }
-                penPlan.clear();
-                for (int x = 0; x < penSize; x++) {
-                    for (int z = 0; z < penSize; z++) {
-                        boolean edge = x == 0 || z == 0 || x == penSize - 1 || z == penSize - 1;
-                        if (edge && !(x == penSize / 2 && z == 0)) {
-                            penPlan.add(penOrigin.offset(x, 0, z));
-                        }
-                    }
-                }
+                planFences();
                 stage = 1;
             }
             case 1 -> {
@@ -852,14 +859,7 @@ public final class Animals {
                     cooldown = 600;
                     return Status.FAILED;
                 }
-                penPlan.clear();
-                for (int x = 0; x < penSize; x++) {
-                    for (int z = 0; z < penSize; z++) {
-                        if ((x == 0 || z == 0 || x == penSize - 1 || z == penSize - 1) && !(x == penSize / 2 && z == 0)) {
-                            penPlan.add(penOrigin.offset(x, 0, z));
-                        }
-                    }
-                }
+                planFences();
                 stage = 1;
             }
             case 1, 2 -> {
@@ -990,6 +990,10 @@ public final class Animals {
                     livestockDebug += " in";
                     return ticks > 2400 ? Status.FAILED : Status.WORKING;
                 }
+                if (coaxPastTheJam(ls, level.getGameTime())) {
+                    livestockDebug += " one at a time";
+                    return ticks > 2400 ? Status.FAILED : Status.WORKING;
+                }
                 if (Motor.horizontalDistance(self.position(), center) > 0.6) {
                     motor.navigate(center, 0.4, false);
                     if (Motor.horizontalDistance(self.position(), center) < 2.5) {
@@ -1013,6 +1017,11 @@ public final class Animals {
                     lured = inside;
                     stage = 7; // crop still in hand: they follow us to the gate, staying inside behind us
                     ticks = 0;
+                    double middle = 0;
+                    for (Animal a : ls.animals()) {
+                        middle += a.getX() / ls.animals().size();
+                    }
+                    gateLane = penOrigin.getX() + (middle > gate().getX() + 0.5 ? 1.5 : penSize - 1.5);
                 } else if (ticks > 2400) {
                     return Status.FAILED;
                 } else if (ticks % 200 == 199) {
@@ -1022,7 +1031,8 @@ public final class Animals {
             case 7 -> {
                 // still inside: shut the gate first (they stay at the back where they followed us), then slip out
                 BlockPos gate = penOrigin.offset(penSize / 2, 0, 0);
-                Vec3 inner = Vec3.atBottomCenterOf(gate.south());
+                // along the side they are not on: straight down the middle we would push them out ahead of us
+                Vec3 inner = new Vec3(gateLane, penOrigin.getY(), gate.getZ() + 1.5);
                 Bases.Pen inPen = Bases.get(self.getServer()).penAt(level.dimension(), Vec3.atCenterOf(penOrigin.offset(penSize / 2, 0, penSize / 2)));
                 int stillIn = 0;
                 for (Animal a : ls.animals()) {
@@ -1048,12 +1058,13 @@ public final class Animals {
                     return Status.WORKING;
                 }
                 emptyHand(); // shut in: crop away, they stop following
+                chooseExit(ls);
                 stage = 8;
                 ticks = 0;
                 tries = 0;
             }
             default -> {
-                Status st = exitThroughFence(gate());
+                Status st = exitThroughFence();
                 if (st != Status.WORKING) {
                     Bases.Pen pen = Bases.get(self.getServer()).penAt(level.dimension(), Vec3.atCenterOf(penOrigin.offset(penSize / 2, 0, penSize / 2)));
                     int in = 0;
@@ -1072,15 +1083,92 @@ public final class Animals {
         return penOrigin.offset(penSize / 2, 0, 0);
     }
 
+    private int jamTicks;
+    private long coaxUntil;
+    private double coaxX;
+
     /**
-     * Out of the pen without opening the gate (they would follow): take out the fence next to the gate, step
-     * through and put it straight back from outside.
+     * Two animals side by side at the gate, one block wide: both push for the middle and neither gets in. They stop when the food is within 2.5
+     * blocks, so we stand inside, on the side of the one in the way: it stops, the other walks to the middle and in.
      */
-    private Status exitThroughFence(BlockPos gate) {
+    private boolean coaxPastTheJam(Livestock ls, long now) {
+        BlockPos gate = gate();
+        double middle = gate.getX() + 0.5;
+        int waiting = 0;
+        Animal front = null;
+        Animal inTheWay = null;
+        for (Animal a : ls.animals()) {
+            double off = Math.abs(a.getX() - middle);
+            if (a.isAlive() && off < 1.3 && a.getZ() > gate.getZ() - 1.2 && a.getZ() < gate.getZ() + 0.5) {
+                waiting++;
+                front = front == null || a.getZ() > front.getZ() ? a : front;
+                inTheWay = inTheWay == null || off > Math.abs(inTheWay.getX() - middle) ? a : inTheWay;
+            }
+        }
+        if (waiting < 2 || Math.abs(front.getX() - middle) < 0.2) {
+            jamTicks = 0;
+            coaxUntil = 0;
+            return false;
+        }
+        if (now >= coaxUntil) {
+            if (++jamTicks <= 30) {
+                return false;
+            }
+            jamTicks = 0;
+            coaxUntil = now + 80;
+            coaxX = middle + (inTheWay.getX() > middle ? 1.5 : -1.5);
+        }
+        Vec3 aside = new Vec3(coaxX, self.getY(), gate.getZ() + 1.9);
+        if (Motor.horizontalDistance(self.position(), aside) > 0.15) {
+            motor.moveToward(aside);
+        } else {
+            motor.stop();
+        }
+        return true;
+    }
+
+    private double gateLane;
+    private BlockPos exitCell;
+    private Direction exitSide;
+
+    /** The fence we slip out by: the one furthest from the animals (they walk out through a hole beside them), with room to stand on either side. */
+    private void chooseExit(Livestock ls) {
         ServerLevel level = self.serverLevel();
-        BlockPos f = gate.west();
-        BlockPos sideIn = f.south();
-        BlockPos outside = f.north();
+        exitCell = gate().west();
+        exitSide = Direction.NORTH;
+        double best = -1;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            for (int i = 1; i < penSize - 1; i++) {
+                BlockPos f = switch (side) {
+                    case NORTH -> penOrigin.offset(i, 0, 0);
+                    case SOUTH -> penOrigin.offset(i, 0, penSize - 1);
+                    case WEST -> penOrigin.offset(0, 0, i);
+                    default -> penOrigin.offset(penSize - 1, 0, i);
+                };
+                BlockPos out = f.relative(side);
+                if (!level.getBlockState(f).is(net.minecraft.tags.BlockTags.FENCES) || !level.getBlockState(out).canBeReplaced() || !level.getBlockState(out.above()).canBeReplaced()
+                        || level.getBlockState(out.below()).getCollisionShape(level, out.below()).isEmpty()) {
+                    continue;
+                }
+                double room = 100;
+                for (Animal a : ls.animals()) {
+                    room = Math.min(room, a.distanceToSqr(Vec3.atBottomCenterOf(f)));
+                }
+                if (room > best) {
+                    best = room;
+                    exitCell = f;
+                    exitSide = side;
+                }
+            }
+        }
+    }
+
+    /** Out of the pen without opening the gate (they would follow): take out a fence, step through and put it straight back from outside. */
+    private Status exitThroughFence() {
+        ServerLevel level = self.serverLevel();
+        BlockPos f = exitCell;
+        BlockPos sideIn = f.relative(exitSide.getOpposite());
+        BlockPos outside = f.relative(exitSide);
         if (ticks > 600) {
             return Status.FAILED;
         }
@@ -1089,6 +1177,10 @@ public final class Animals {
                 BlockState st = level.getBlockState(f);
                 if (st.canBeReplaced()) {
                     tries = 1;
+                    return Status.WORKING;
+                }
+                if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(sideIn)) > 1.5) {
+                    motor.navigate(Vec3.atBottomCenterOf(sideIn), 0.8, false);
                     return Status.WORKING;
                 }
                 motor.stop();
@@ -1106,7 +1198,8 @@ public final class Animals {
             case 2 -> {
                 Vec3 c = Vec3.atBottomCenterOf(outside);
                 motor.moveToward(c);
-                if (self.getZ() < f.getZ() - 0.4 && Motor.horizontalDistance(self.position(), c) < 0.6) {
+                if (self.position().subtract(Vec3.atBottomCenterOf(f)).dot(Vec3.atLowerCornerOf(exitSide.getNormal())) > 0.9
+                        && Motor.horizontalDistance(self.position(), c) < 0.6) {
                     tries = 3;
                 }
             }

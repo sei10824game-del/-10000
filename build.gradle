@@ -41,7 +41,11 @@ minecraft {
         }
 
         gameTestServer {
-            property 'forge.enabledGameTestNamespaces', System.getProperty('rlclones.gameTestNamespaces', "${mod_id},rlclones_stair_repair,rlclones_civic,rlclones_crowd,rlclones_gear,rlclones_campfire,rlclones_sections,rlclones_recovery,rlclones_ore_learning,rlclones_development,rlclones_shaft_repair,rlclones_reports,rlclones_survival,rlclones_bow,rlclones_ground,rlclones_combat_safety,rlclones_community")
+            args '--mixin.config', 'rlclones-gametest.mixins.json' // (development only: -Drlclones.gameTestFilter / gameTestShard)
+            property 'rlclones.gameTestFilter', System.getProperty('rlclones.gameTestFilter', '')
+            property 'rlclones.gameTestRepeat', System.getProperty('rlclones.gameTestRepeat', '1')
+            property 'rlclones.gameTestShard', System.getProperty('rlclones.gameTestShard', '0/1')
+            property 'forge.enabledGameTestNamespaces', System.getProperty('rlclones.gameTestNamespaces', "${mod_id},rlclones_stair_repair,rlclones_civic,rlclones_crowd,rlclones_gear,rlclones_campfire,rlclones_sections,rlclones_recovery,rlclones_ore_learning,rlclones_development,rlclones_shaft_repair,rlclones_reports,rlclones_survival,rlclones_bow,rlclones_ground,rlclones_combat_safety,rlclones_community,rlclones_migration,rlclones_founding")
         }
     }
 }
@@ -84,6 +88,8 @@ tasks.named('jar', Jar).configure {
                 'Implementation-Vendor'   : mod_authors
         ])
     }
+    // the in-game tests and their arenas run from the source tree: players do not need them
+    exclude 'com/rlclones/gametest/**', 'rlclones-gametest.mixins.json', 'data/rlclones*/structures/**'
     finalizedBy 'reobfJar'
 }
 
