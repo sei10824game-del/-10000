@@ -223,10 +223,11 @@ public final class Senses {
     private static List<Perception.Seen> computeThreats(Perception observer, Player agent, long now, double radius) {
         List<Perception.Seen> out = new ArrayList<>();
         for (Perception.Seen s : observer.remembered()) {
-            if (now - s.lastSeen > 60 || !s.alive() || s.entity == agent) {
+            // (the cheap checks first: in a crowd nearly everything remembered is a friend or far away)
+            if (now - s.lastSeen > 60 || s.entity == agent || s.pos.distanceTo(agent.position()) > radius || !s.alive()) {
                 continue;
             }
-            if (isHostileTo(s.entity, agent) && s.pos.distanceTo(agent.position()) <= radius
+            if (isHostileTo(s.entity, agent)
                     && !(agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && (c.controller().unreachable(s.entity, now)||c.controller().ignoreBlockedSound(s,now)))) {
                 out.add(s);
             }
@@ -327,11 +328,11 @@ public final class Senses {
         Perception.Seen best = null;
         double bestD = radius;
         for (Perception.Seen s : observer.remembered()) {
-            if (s.entity == agent || !isAllyOf(s.entity, agent) || now - s.lastSeen > 100) {
+            if (s.entity == agent || now - s.lastSeen > 100) {
                 continue;
             }
             double d = s.pos.distanceTo(agent.position());
-            if (d < bestD) {
+            if (d < bestD && isAllyOf(s.entity, agent)) {
                 bestD = d;
                 best = s;
             }

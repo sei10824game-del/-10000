@@ -1,5 +1,6 @@
 package com.rlclones.ai;
 
+import com.rlclones.ai.util.Sight;
 import com.rlclones.Config;
 import com.rlclones.ai.util.NearestCandidates;
 import com.rlclones.ai.util.EntityGeometry;
@@ -146,16 +147,22 @@ public final class Perception {
                 && (a.getDeltaMovement().lengthSqr() < 0.25 || a.tickCount > 60);
     }
 
+    /** Registry names as strings: asked thousands of times a tick, and registries are frozen before a world runs. */
+    private static final Map<net.minecraft.world.entity.EntityType<?>, String> TYPE_IDS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<net.minecraft.world.level.block.Block, String> BLOCK_IDS = new java.util.concurrent.ConcurrentHashMap<>();
+
     public static String typeId(Entity e) {
-        net.minecraft.resources.ResourceLocation key = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(e.getType());
-        return key == null ? "unknown" : key.toString();
+        return TYPE_IDS.computeIfAbsent(e.getType(), t -> {
+            var key = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(t);
+            return key == null ? "unknown" : key.toString();
+        });
     }
 
     // ------------------------------------------------------------------ update
 
     public void update(long now) {
         lastUpdate = now;
-        threatTick = Long.MIN_VALUE;
+        ownThreats.tick = othersThreats.tick = Long.MIN_VALUE;
         visible.clear();
         double range = maxRange();
         Level level = self.level();
@@ -324,7 +331,7 @@ public final class Perception {
         Vec3 c = bb.getCenter();
         double dist = eye.distanceTo(c);
         double radius = Math.max(bb.getXsize(), bb.getYsize()) * 0.5;
-        BlockHitResult hit = self.level().clip(new ClipContext(eye, c, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, self));
+        BlockHitResult hit = Sight.clip(self.level(), eye, c, ClipContext.Block.VISUAL, self);
         String blocker = hit.getType() == HitResult.Type.MISS ? "none" : hit.getBlockPos().toShortString() + "=" + self.level().getBlockState(hit.getBlockPos());
         return String.format(java.util.Locale.ROOT,
                 "eye=(%.2f,%.2f,%.2f) yaw=%.1f head=%.1f pitch=%.1f target=(%.2f,%.2f,%.2f) dist=%.2f range=%.1f light=%.2f invisible=%s fov=%s los=%s/%s/%s blocker=%s",
@@ -367,8 +374,7 @@ public final class Perception {
     }
 
     public boolean clearLine(Vec3 from, Vec3 to) {
-        BlockHitResult hit = self.level().clip(new ClipContext(from, to, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, self));
-        return hit.getType() == HitResult.Type.MISS;
+        return Sight.clip(self.level(), from, to, ClipContext.Block.VISUAL, self).getType() == HitResult.Type.MISS;
     }
 
     // ------------------------------------------------------------------ blocks
@@ -401,7 +407,7 @@ public final class Perception {
             if (!open) {
                 continue;
             }
-            BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(p), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+            BlockHitResult hit = Sight.clip(level, eye, Vec3.atCenterOf(p), ClipContext.Block.OUTLINE, self);
             if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(p)) {
                 noteBlock(p);
                 oresNoticed++;
@@ -421,7 +427,7 @@ public final class Perception {
             float yaw = self.getYHeadRot() + (i == 0 ? 0f : (float) ((self.getRandom().nextDouble() * 2 - 1) * hf));
             float pitch = Mth.clamp(self.getXRot() + (i == 0 ? 0f : (float) ((self.getRandom().nextDouble() * 2 - 1) * vf)), -90f, 90f);
             Vec3 dir = Vec3.directionFromRotation(pitch, yaw);
-            BlockHitResult hit = level.clip(new ClipContext(eye, eye.add(dir.scale(24)), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+            BlockHitResult hit = Sight.clip(level, eye, eye.add(dir.scale(24)), ClipContext.Block.OUTLINE, self);
             if (hit.getType() != HitResult.Type.BLOCK) {
                 continue;
             }
@@ -586,7 +592,7 @@ public final class Perception {
             if (!inFov(eye, top, 0.5, dist) && !p.equals(self.getOnPos())) {
                 continue;
             }
-            BlockHitResult hit = level.clip(new ClipContext(eye, top.add(0, -0.05, 0), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+            BlockHitResult hit = Sight.clip(level, eye, top.add(0, -0.05, 0), ClipContext.Block.OUTLINE, self);
             if (hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(p)) {
                 blocks.put(p.immutable(), BlockKind.HARMFUL);
             }
@@ -598,7 +604,7 @@ public final class Perception {
     }
 
     public static String blockId(BlockState state) {
-        return String.valueOf(net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(state.getBlock()));
+        return BLOCK_IDS.computeIfAbsent(state.getBlock(), b -> String.valueOf(net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(b)));
     }
 
     public void setUnknown(java.util.function.BiPredicate<BlockState, BlockPos> unknown) {
@@ -633,25 +639,30 @@ public final class Perception {
         return k;
     }
 
-    /** Remember a block the clone is looking at directly (e.g. the block it just mined next to). */
-    private long threatTick = Long.MIN_VALUE;
-    @javax.annotation.Nullable
-    private Entity threatAgent;
-    private final it.unimi.dsi.fastutil.doubles.Double2ObjectOpenHashMap<List<Seen>> threatCache = new it.unimi.dsi.fastutil.doubles.Double2ObjectOpenHashMap<>();
+    private static final class ThreatCache {
+        long tick = Long.MIN_VALUE;
+        Entity agent;
+        final it.unimi.dsi.fastutil.doubles.Double2ObjectOpenHashMap<List<Seen>> byRadius = new it.unimi.dsi.fastutil.doubles.Double2ObjectOpenHashMap<>();
+    }
+
+    /** Our own threats apart from those of the agents we watch: looking at a neighbour's must not throw ours away. */
+    private final ThreatCache ownThreats = new ThreatCache(), othersThreats = new ThreatCache();
 
     /** Threat lists already worked out this tick (same agent, same radius). */
     @javax.annotation.Nullable
     public List<Seen> cachedThreats(Entity agent, long now, double radius) {
-        return now == threatTick && agent == threatAgent ? threatCache.get(radius) : null;
+        ThreatCache c = agent == self ? ownThreats : othersThreats;
+        return now == c.tick && agent == c.agent ? c.byRadius.get(radius) : null;
     }
 
     public void cacheThreats(Entity agent, long now, double radius, List<Seen> list) {
-        if (now != threatTick || agent != threatAgent) {
-            threatCache.clear();
-            threatTick = now;
-            threatAgent = agent;
+        ThreatCache c = agent == self ? ownThreats : othersThreats;
+        if (now != c.tick || agent != c.agent) {
+            c.byRadius.clear();
+            c.tick = now;
+            c.agent = agent;
         }
-        threatCache.put(radius, list);
+        c.byRadius.put(radius, list);
     }
 
     /** Ores joined to {@code from} (corners count), within 5 blocks of it, at most 16: remembered whether they were seen or not. */
@@ -677,6 +688,7 @@ public final class Perception {
         }
     }
 
+    /** Remember a block the clone is looking at directly (e.g. the block it just mined next to). */
     public void noteBlock(BlockPos pos) {
         BlockKind kind = kindOf(pos);
         if (kind != null) {

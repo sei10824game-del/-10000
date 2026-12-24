@@ -81,12 +81,18 @@ public class ClonePlayer extends ServerPlayer {
         this.entityData.set(DATA_PLAYER_MODE_CUSTOMISATION, (byte) 0x7f);
     }
 
+    /** The packet that shows a player has no head rotation: one standing still would be seen with its head turned south until it next looks round. */
+    @Override
+    public void startSeenByPlayer(ServerPlayer viewer) {
+        super.startSeenByPlayer(viewer);
+        viewer.connection.send(new net.minecraft.network.protocol.game.ClientboundRotateHeadPacket(this, (byte) net.minecraft.util.Mth.floor(getYHeadRot() * 256.0F / 360.0F)));
+    }
+
     @Override
     public void tick() {
         if (this.tickCount % 10 == 0) {
             this.connection.resetPosition();
         }
-        this.serverLevel().getChunkSource().move(this);
         super.tick();
         if (this.isAlive() && !this.isRemoved()) {
             try {

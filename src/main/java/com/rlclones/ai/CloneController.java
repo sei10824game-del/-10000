@@ -909,7 +909,7 @@ public final class CloneController {
                 SOUND_SOURCES.clear();
                 soundSourceTick = gt;
             }
-            String key = level.dimension().location() + path + x + y + z;
+            SoundKey key = new SoundKey(level.dimension(), path, x, y, z);
             source = SOUND_SOURCES.get(key);
             if (source == null || !source.isAlive()) {
                 String kind = SOUND_KINDS.computeIfAbsent(path, pa -> {
@@ -951,7 +951,10 @@ public final class CloneController {
     public long heardSounds;
     private static final java.util.HashMap<String, String> SOUND_KINDS = new java.util.HashMap<>(); // sound name -> the creature part of it
     private static long soundSourceTick = Long.MIN_VALUE;
-    private static final java.util.HashMap<String, Entity> SOUND_SOURCES = new java.util.HashMap<>();
+    private record SoundKey(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension, String path, double x, double y, double z) {
+    }
+
+    private static final java.util.HashMap<SoundKey, Entity> SOUND_SOURCES = new java.util.HashMap<>();
     public int quarried;
     public String harvestDebug = "";
 

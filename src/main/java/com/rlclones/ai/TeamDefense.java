@@ -56,7 +56,7 @@ public final class TeamDefense {
             c.controller().perception().hear(attacker,attacker.position(),now);
         }
     }
-    private boolean line(Vec3 from,Vec3 to){return self.level().clip(new net.minecraft.world.level.ClipContext(from,to,net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,self)).getType()==net.minecraft.world.phys.HitResult.Type.MISS;}
+    private boolean line(Vec3 from,Vec3 to){return com.rlclones.ai.util.Sight.clip(self.level(),from,to,net.minecraft.world.level.ClipContext.Block.COLLIDER,self).getType()==net.minecraft.world.phys.HitResult.Type.MISS;}
     private boolean supporting(ClonePlayer c,Entity enemy){return c==self||c.distanceToSqr(self)<=36&&line(self.getEyePosition(),c.getEyePosition())||Equipment.rangedSlot(c)>=0&&line(c.getEyePosition(),enemy.getEyePosition());}
     public int required(Entity enemy){
         var k=self.getCloneBrain().knowledgeIfPresent(Perception.typeId(enemy));

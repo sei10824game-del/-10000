@@ -18,6 +18,9 @@
     "TerrainPaletteMixin",
     "HumanMiningClaimMixin",
     "EntityGeometryMixin",
-    "TrackedEntityPassengersMixin"
+    "TrackedEntityMixin",
+    "TrackedEntityInvoker",
+    "CloneViewerMixin",
+    "EntityDataReadMixin"
   ]
 }

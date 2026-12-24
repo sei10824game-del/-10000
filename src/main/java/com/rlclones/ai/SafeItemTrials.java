@@ -58,7 +58,9 @@ public final class SafeItemTrials {
                 boolean actualUse=key.startsWith("food|")||wornSlot!=null||uses>beforeUses;
                 if(actualUse)owner.itemTrials.record(key,bad?-1:key.startsWith("food|")?Math.min(1,0.2f+Math.max(0,self.getFoodData().getFoodLevel()-food)*0.1f+Math.max(0,self.getHealth()-health)*0.1f):1,bad);cancel();}return;
         }
-        if(now()<next||!safe()||now()%20!=0)return;
+        // The full check only on the tick a trial may start, and on this clone's once-a-second probe of walled-in sounds (threats -> ignoreBlockedSound).
+        boolean start=now()%20==0;
+        if(now()<next||!start&&(now()+self.getId())%20!=0||!safe()||!start)return;
         for(var slot:new EquipmentSlot[]{EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET,EquipmentSlot.MAINHAND}){
             var stack=self.getItemBySlot(slot);if(!(stack.getItem() instanceof ArmorItem||stack.getItem() instanceof TieredItem)||stack.getRarity()!=Rarity.COMMON)continue;
             String id=key("gear",stack);if(self.getCloneBrain().itemTrials.known(id)||!self.getCloneBrain().itemTrials.room(id))continue;

@@ -79,7 +79,7 @@ public final class AgentWatcher {
                 t = new Trace();
                 t.tick = now;
                 t.pos = agent.position();
-                startStrategy(t, agent, now);
+                startStrategy(t, agent, now, strategyState(agent, now));
                 observeCombat(t, agent, now);
                 traces.put(agent.getUUID(), t);
                 continue;
@@ -88,8 +88,7 @@ public final class AgentWatcher {
                 observeWork(agent,t.tick,now);
                 learnCombat(t, agent, now, weight);
                 if (now - t.stratTick >= 40 || !agent.isAlive()) {
-                    learnStrategy(t, agent, now, weight);
-                    startStrategy(t, agent, now);
+                    startStrategy(t, agent, now, learnStrategy(t, agent, now, weight));
                 }
             }
             observeCombat(t, agent, now);
@@ -263,17 +262,22 @@ public final class AgentWatcher {
 
     // ------------------------------------------------------------------ strategy imitation
 
-    private void startStrategy(Trace t, Player agent, long now) {
+    private int strategyState(Player agent, long now) {
+        return agent.isAlive() ? Senses.strategyState(perception, agent, self, brain.get(), now) : -1;
+    }
+
+    private void startStrategy(Trace t, Player agent, long now, int state) {
         t.stratTick = now;
         t.stratPos = agent.position();
         t.stratHp = agent.getHealth();
         t.stratFood = agent.getFoodData().getFoodLevel();
-        t.stratState = agent.isAlive() ? Senses.strategyState(perception, agent, self, brain.get(), now) : -1;
+        t.stratState = state;
     }
 
-    private void learnStrategy(Trace t, Player agent, long now, float weight) {
+    /** Learns from what they did since the last sample; returns the state they are in now (what the next sample starts from). */
+    private int learnStrategy(Trace t, Player agent, long now, float weight) {
         if (t.stratState < 0) {
-            return;
+            return strategyState(agent, now);
         }
         List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.stratTick, now);
         Option option = inferOption(agent, t, events, now);
@@ -297,6 +301,7 @@ public final class AgentWatcher {
         if (reward >= 0) {
             b.recordDemo(Brain.STRATEGY, t.stratState, option.ordinal());
         }
+        return died ? -1 : s2;
     }
 
     private static float strategyReward(List<AgentEvents.Event> events) {
