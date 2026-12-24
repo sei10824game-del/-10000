@@ -21,6 +21,27 @@ import javax.annotation.Nullable;
  * {@link CloneController} instead of a network client.
  */
 public class ClonePlayer extends ServerPlayer {
+    /** A clone mob whose body goes through blocks (a vex): the soul passes through them too (the player's own collision-off state is the spectator's). */
+    public boolean phasing;
+    /** A clone mob's hit box is its body's (the biggest of a chimera's): it stands where the body fits, not where a player does. Null = a player's. */
+    @javax.annotation.Nullable
+    public net.minecraft.world.entity.EntityDimensions bodyDims;
+
+    @Override
+    public net.minecraft.world.entity.EntityDimensions getDimensions(net.minecraft.world.entity.Pose pose) {
+        return bodyDims != null ? bodyDims : super.getDimensions(pose);
+    }
+
+    @Override
+    public float getStandingEyeHeight(net.minecraft.world.entity.Pose pose, net.minecraft.world.entity.EntityDimensions dims) {
+        return bodyDims != null ? bodyDims.height * 0.85f : super.getStandingEyeHeight(pose, dims);
+    }
+
+    @Override
+    public boolean isSpectator() {
+        return phasing || super.isSpectator();
+    }
+
     private Brain brain;
     private final CloneController controller;
     private boolean aiEnabled = true;
@@ -29,7 +50,7 @@ public class ClonePlayer extends ServerPlayer {
     private String cloneTeam = DEFAULT_TEAM;
 
     public ClonePlayer(MinecraftServer server, ServerLevel level, GameProfile profile, Brain brain) {
-        super(server, level, profile);
+        super(server, level, CloneProfiles.mark(profile));
         this.brain = brain;
         this.controller = new CloneController(this);
         this.setMaxUpStep(0.6F);
@@ -79,6 +100,12 @@ public class ClonePlayer extends ServerPlayer {
             }
         }
         this.doTick();
+    }
+
+    /** The synthetic client discards system chat packets. AI chat is delivered separately by Chat.deliver. */
+    @Override
+    public void sendSystemMessage(Component message, boolean bypassHiddenChat) {
+        // Do not construct a packet which CloneConnection would immediately discard.
     }
 
     /** Called for every sound packet a human client at this position would have received. */

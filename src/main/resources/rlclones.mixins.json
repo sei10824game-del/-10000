@@ -1,0 +1,23 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.rlclones.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "rlclones.refmap.json",
+  "client": [
+    "CloneSkinMixin",
+    "CloneArmorDetailMixin",
+    "CloneCapeDetailMixin",
+    "CloneShadowDetailMixin",
+    "CloneOuterLayerDetailMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "mixins": [
+    "TerrainPaletteMixin",
+    "HumanMiningClaimMixin",
+    "EntityGeometryMixin",
+    "TrackedEntityPassengersMixin"
+  ]
+}

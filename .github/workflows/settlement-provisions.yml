@@ -1,0 +1,37 @@
+name: Settlement food stocking and migration validation
+on:
+  push:
+    branches: [feature/settlement-provisions-20261130]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provisions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and unit tests
+        run: bash ./gradlew --no-daemon build
+      - name: Real stocking, founding site and physical migration tests
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_founding,rlclones_migration runGameTestServer 2>&1 | tee provisions.log
+          grep -F '3 GAME TESTS COMPLETE' provisions.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settlement-provisions-validation
+          path: |
+            provisions.log
+            run/logs/
+            build/test-results/
+          if-no-files-found: warn

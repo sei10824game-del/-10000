@@ -57,6 +57,9 @@ public final class Lighting {
         }
         ServerLevel level = self.serverLevel();
         BlockPos feet = self.blockPosition();
+        if (!level.canSeeSky(feet.above()) && wallTorch(level, feet, slot)) {
+            return true; // underground: on the wall, out of the way of the feet (and of the next block that goes down there)
+        }
         BlockPos below = feet.below();
         if (!level.getBlockState(feet).canBeReplaced() || !level.getFluidState(feet).isEmpty()
                 || !level.getBlockState(below).isFaceSturdy(level, below, Direction.UP)) {
@@ -70,6 +73,70 @@ public final class Lighting {
         if (before < Inventory.getSelectionSize()) {
             self.getInventory().selected = before;
         }
+        return true;
+    }
+
+    /** A torch on a side wall at head height (a tunnel, a staircase): the first wall with a face to put it on. True when one went up. */
+    private boolean wallTorch(ServerLevel level, BlockPos feet, int slot) {
+        BlockPos at = feet.above();
+        if (!level.getBlockState(at).canBeReplaced() || !level.getFluidState(at).isEmpty()) {
+            return false;
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos wall = at.relative(d);
+            if (level.getBlockState(wall).isFaceSturdy(level, wall, d.getOpposite())) {
+                int before = self.getInventory().selected;
+                Equipment.select(self, slot);
+                boolean ok = motor.useOnFace(wall, d.getOpposite()) && level.getBlockState(at).is(net.minecraft.world.level.block.Blocks.WALL_TORCH);
+                if (before < Inventory.getSelectionSize()) {
+                    self.getInventory().selected = before;
+                }
+                if (ok) {
+                    torchesPlaced++;
+                    wallTorches++;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Torches put on a wall (tests, soak). */
+    public int wallTorches;
+
+    private BlockPos proofSpot;
+
+    /** R-26: more than 16 spare torches and resting by a base: walk to a dark spot round it (the tick above then puts one down). True while walking. */
+    public boolean proofTick(long now) {
+        if (torchSlot(self) < 0 || self.getInventory().countItem(Items.TORCH) <= 16 || !self.onGround() || !Config.get(Config.ALLOW_BLOCK_PLACING, true)) {
+            proofSpot = null;
+            return false;
+        }
+        ServerLevel level = self.serverLevel();
+        if (proofSpot != null && level.getBrightness(LightLayer.BLOCK, proofSpot) > 0) {
+            proofSpot = null; // lit meanwhile
+        }
+        if (proofSpot == null) {
+            if ((now + self.getId()) % 100 != 0 || com.rlclones.clone.Bases.get(self.getServer()).nearest(level.dimension(), self.position(), 12) == null) {
+                return false;
+            }
+            BlockPos feet = self.blockPosition();
+            for (BlockPos p : BlockPos.betweenClosed(feet.offset(-8, -1, -8), feet.offset(8, 1, 8))) {
+                if (level.getBrightness(LightLayer.BLOCK, p) == 0 && level.getBlockState(p).isAir() && level.getBlockState(p.below()).isFaceSturdy(level, p.below(), Direction.UP)
+                        && level.getBrightness(LightLayer.SKY, p) < 8) {
+                    proofSpot = p.immutable();
+                    break;
+                }
+            }
+            if (proofSpot == null) {
+                return false;
+            }
+        }
+        if (self.blockPosition().distSqr(proofSpot) <= 2) {
+            proofSpot = null; // there: tick() puts the torch down
+            return false;
+        }
+        motor.navigate(net.minecraft.world.phys.Vec3.atBottomCenterOf(proofSpot), 1.0, false);
         return true;
     }
 }

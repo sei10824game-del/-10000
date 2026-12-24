@@ -1,0 +1,72 @@
+name: Integrated water project validation
+on:
+  push:
+    branches: [optimization/adaptive-core-selected-20261129]
+    paths: [.github/workflows/water-project-integration.yml, src/main/java/com/rlclones/ai/WaterSource.java, src/main/java/com/rlclones/ai/Consumables.java]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        case: [water-spring, normal-water, fall-water, fire-water, milk]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run unchanged original behavior assertion in isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/isolate-ai-regression.py --root . --case ${{ matrix.case }}
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          bash ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_isolated_failure runGameTestServer 2>&1 | tee isolated.log
+          grep -Eq '(^|[^0-9])1 GAME TESTS COMPLETE' isolated.log
+          grep -q 'All 1 required tests passed' isolated.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-water-${{ matrix.case }}
+          path: |
+            isolated.log
+            run/logs/
+          if-no-files-found: warn
+  capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compare 400 clones against the pre-water-fix integration revision
+        run: |
+          python3 scripts/compare-population.py --baseline e1be621a66af72cdca69029dab474e5fbdec379a --candidate HEAD --counts 400 --ticks 2400 --repeats 3 --seed rlclones --timeout 3600 --output "$RUNNER_TEMP/water-capacity"
+      - name: Report
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/water-capacity/comparison.csv"; then
+            cat "$RUNNER_TEMP/water-capacity/comparison.csv" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrated-water-capacity
+          path: ${{ runner.temp }}/water-capacity/
+          if-no-files-found: warn

@@ -1,5 +1,7 @@
 package com.rlclones.ai;
 
+import com.rlclones.Config;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -20,6 +22,7 @@ import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.RecipeBookMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.Tiers;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.Item;
@@ -34,6 +37,7 @@ import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SmeltingRecipe;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.Tags;
@@ -56,6 +60,7 @@ public final class Crafting {
     private static final Item[] SWORDS = {Items.DIAMOND_SWORD, Items.IRON_SWORD, Items.STONE_SWORD, Items.WOODEN_SWORD};
     private static final Item[] PICKAXES = {Items.DIAMOND_PICKAXE, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.WOODEN_PICKAXE};
     private static final Item[] AXES = {Items.DIAMOND_AXE, Items.IRON_AXE, Items.STONE_AXE, Items.WOODEN_AXE};
+    private static final Item[] SHOVELS = {Items.DIAMOND_SHOVEL, Items.IRON_SHOVEL, Items.STONE_SHOVEL, Items.WOODEN_SHOVEL};
     private static final Item[] ARMOR = {Items.DIAMOND_HELMET, Items.DIAMOND_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_BOOTS,
             Items.IRON_HELMET, Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_BOOTS};
 
@@ -76,6 +81,10 @@ public final class Crafting {
     @Nullable
     private BlockPos furnace;
     private long furnaceReadyAt;
+    /** What the furnace is cooking: more of the same is added while passing by instead of waiting for the batch to end. */
+    @Nullable
+    private Item furnaceItem;
+    private long topUpAt;
 
     public int crafted;
     public int smelted;
@@ -87,6 +96,7 @@ public final class Crafting {
     public BlockPos lastTable;
     /** When a better pickaxe last made crafting urgent (once in 400 ticks: no loop if it cannot be made after all). */
     private long upgradeAt = Long.MIN_VALUE / 2;
+    private long toolUpgradeAt = Long.MIN_VALUE / 2;
     /** When smelting (or taking out what was smelted) last made crafting urgent. */
     private long smeltUrgentAt = Long.MIN_VALUE / 2;
     /** What a recipe makes -> game time until which it is left alone (it could not be carried out here: no room for a table...). */
@@ -109,6 +119,7 @@ public final class Crafting {
     private int workInv = -1;
     private long workSeen = Long.MIN_VALUE;
     private boolean workCached;
+    private long workRecipeGeneration = -1;
     @Nullable
     private Item workForced;
 
@@ -117,10 +128,11 @@ public final class Crafting {
         long now = self.level().getGameTime();
         int inv = self.getInventory().getTimesChanged();
         long seen = perception.lastUpdate();
-        if (now == workTick && inv == workInv && seen == workSeen && forcedTarget == workForced) {
+        if (now == workTick && inv == workInv && seen == workSeen && forcedTarget == workForced && workRecipeGeneration == recipeGeneration) {
             return workCached;
         }
-        workCached = plan(self) != null || smeltWork() || furnaceReady() || stationToPlace() != null;
+        workCached = plan(self) != null || smeltWork() || furnaceReady() || stationToPlace() != null || doneFurnace() != null;
+        workRecipeGeneration = recipeGeneration;
         workForced = forcedTarget;
         workTick = now;
         workInv = inv;
@@ -175,7 +187,7 @@ public final class Crafting {
         if (tierOf(p, AxeItem.class) < 1) {
             need += 3;
         }
-        if (count(p, Items.FURNACE) == 0 && !furnaceNearby(p)) {
+        if (count(p, Items.FURNACE) == 0 && (!furnaceNearby(p) || furnaceShort(p))) {
             need += 8;
         }
         if (hasItem(p, Items.BLAZE_ROD) && !hasItem(p, Items.BREWING_STAND) && !brewingStandNearby(p)) {
@@ -189,13 +201,88 @@ public final class Crafting {
         return furnace != null && self.blockPosition().distSqr(furnace) > 40 * 40;
     }
 
+    /** A smelt is waiting on us (ore and fuel and a furnace to hand, or a batch ready to take): long jobs break off for it (same pacing as {@link #urgent}). */
+    public boolean smeltDue() {
+        return (smeltWork() || furnaceReady()) && self.level().getGameTime() - smeltUrgentAt >= 400;
+    }
+
+    /** The furnace a batch was left in is gone (broken, burnt away): forgotten, or it would stop every later smelting and the one in the bag from being put down. */
+    private void validateFurnace() {
+        if (furnace != null && self.level().isLoaded(furnace) && !(self.level().getBlockState(furnace).getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock)) {
+            furnace = null;
+        }
+    }
+
+    /** A furnace within reach of what we have seen with finished goods in its output (ours or anybody's, whatever we remember of it): the nearest, or null. */
+    @Nullable
+    public BlockPos doneFurnace() {
+        BlockPos best = null;
+        double bestD = 30 * 30;
+        for (var e : perception.blocks().entrySet()) {
+            if (e.getValue() != Perception.BlockKind.FURNACE) {
+                continue;
+            }
+            double d = e.getKey().distSqr(self.blockPosition());
+            if (d < bestD && self.level().getBlockEntity(e.getKey()) instanceof AbstractFurnaceBlockEntity f && !f.getItem(2).isEmpty()) {
+                bestD = d;
+                best = e.getKey().immutable();
+            }
+        }
+        return best;
+    }
+
+    /** The furnace we know of is cooking a batch of something (a bag of other raw food / ore waits behind it). */
+    public boolean furnaceBusy() {
+        validateFurnace();
+        return furnace != null && !furnaceFar() && self.level().getGameTime() < furnaceReadyAt;
+    }
+
+    private static boolean busyNear(Player p) {
+        return p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().crafting().furnaceBusy();
+    }
+
+    /** Four or more raw things to cook, the furnace round here taken up and none to put down: a second one is wanted (the cobblestone for it first). */
+    public static boolean furnaceShort(Player p) {
+        return count(p, Items.FURNACE) == 0 && busyNear(p) && smeltables(p).size() >= 1 && rawCount(p) >= 4;
+    }
+
+    private static int rawCount(Player p) {
+        int n = 0;
+        for (int i : smeltables(p)) {
+            n += p.getInventory().items.get(i).getCount();
+        }
+        return n;
+    }
+
+    @Nullable
+    private BlockPos ownFurnace;
+
     private boolean furnaceReady() {
+        validateFurnace();
         return furnace != null && !furnaceFar() && self.level().getGameTime() >= furnaceReadyAt;
     }
 
     @Nullable
+    /** Three or more other clones within 8 blocks: a walk that does not arrive is the crowd's doing, and no reason for yet another table. */
+    private boolean crowded() {
+        int n = 0;
+        for (Player p : self.level().players()) {
+            if (p != self && p.distanceToSqr(self) < 64) {
+                n++;
+            }
+        }
+        return n >= 3;
+    }
+
+    /** Tables / furnaces a walk did not get to: left out until the time given. */
+    private final com.rlclones.ai.util.UnreachableMemory unreachable = new com.rlclones.ai.util.UnreachableMemory();
+
+    private boolean reachable(@javax.annotation.Nullable BlockPos p) {
+        return p != null && !unreachable.blocked(self.level(),self.blockPosition(),p,self.level().getGameTime());
+    }
+
     private BlockPos nearest(Perception.BlockKind kind, double radius) {
-        return Senses.nearestBlock(perception, self, kind, radius);
+        return Senses.nearestBlock(perception, self, kind, radius, this::reachable);
     }
 
     private static int count(Player p, Item item) {
@@ -245,14 +332,38 @@ public final class Crafting {
     }
 
     private static boolean armorUpgrade(Player p, ArmorItem target) {
-        EquipmentSlot slot = target.getEquipmentSlot();
-        double worn = p.getItemBySlot(slot).getItem() instanceof ArmorItem a ? a.getDefense() : 0;
-        for (ItemStack s : p.getInventory().items) {
-            if (s.getItem() instanceof ArmorItem a && a.getEquipmentSlot() == slot) {
-                worn = Math.max(worn, a.getDefense());
+        return armorImproves(p, new ItemStack(target));
+    }
+
+    /** One inventory pass for the eight standard armor candidates. Rebuilt on every call. */
+    public static void addArmorUpgrades(Player p, List<Item> out) {
+        var best = new java.util.EnumMap<net.minecraft.world.entity.EquipmentSlot, Double>(
+                net.minecraft.world.entity.EquipmentSlot.class);
+        for (Item it : ARMOR) {
+            var slot = ((ArmorItem) it).getEquipmentSlot();
+            best.computeIfAbsent(slot, k -> Equipment.armorScore(p.getItemBySlot(k)));
+        }
+        for (ItemStack stack : p.getInventory().items) {
+            if (stack.getItem() instanceof ArmorItem armor && best.containsKey(armor.getEquipmentSlot())) {
+                var slot = armor.getEquipmentSlot();
+                best.put(slot, Math.max(best.get(slot), Equipment.armorScore(stack)));
             }
         }
-        return target.getDefense() > worn;
+        for (Item it : ARMOR) {
+            if (Equipment.armorScore(new ItemStack(it)) > best.get(((ArmorItem) it).getEquipmentSlot()) + 0.01) {
+                out.add(it);
+            }
+        }
+    }
+
+    public static boolean armorImproves(Player p, ItemStack target) {
+        if (!(target.getItem() instanceof ArmorItem armor)) return false;
+        var slot = armor.getEquipmentSlot();
+        double best = Equipment.armorScore(p.getItemBySlot(slot));
+        for (ItemStack stack : p.getInventory().items)
+            if (stack.getItem() instanceof ArmorItem other && other.getEquipmentSlot() == slot)
+                best = Math.max(best, Equipment.armorScore(stack));
+        return Equipment.armorScore(target) > best + 0.01;
     }
 
     /** Items that would improve the clone, most important first. */
@@ -264,17 +375,194 @@ public final class Crafting {
         return forced instanceof PickaxeItem fp && tierOf(p, PickaxeItem.class) >= ((TieredItem) fp).getTier().getLevel();
     }
 
+    private static int countFresh(Player p, Item item) {
+        int n = 0;
+        for (ItemStack st : p.getInventory().items) {
+            if (st.is(item) && !Equipment.worn(st)) {
+                n += st.getCount();
+            }
+        }
+        return n;
+    }
+
+    /** The best pickaxe / axe / sword in the bag is worn out (a sixth left): one of the same material is wanted again (the worn one stays as the spare). */
+    private static final Item[][] REPLACEMENT_KINDS={PICKAXES,AXES,SWORDS};
+    private static final Map<Item,Integer> REPLACEMENT_BITS=makeReplacementBits();
+    private static Map<Item,Integer> makeReplacementBits(){
+        Map<Item,Integer> bits=new java.util.IdentityHashMap<>();
+        int index=0;
+        for(Item[] kind:REPLACEMENT_KINDS)for(Item item:kind)bits.put(item,1<<index++);
+        return java.util.Collections.unmodifiableMap(bits);
+    }
+
+    /** One live inventory scan. No tick cache, so direct ItemStack damage changes are seen immediately. */
+    public static void addWornReplacements(Player p,List<Item> out){
+        int have=0,sound=0;
+        for(ItemStack stack:p.getInventory().items){
+            Integer bit=REPLACEMENT_BITS.get(stack.getItem());
+            if(bit==null||!stack.is(stack.getItem()))continue;
+            have|=bit;
+            if(!Equipment.worn(stack))sound|=bit;
+        }
+        int index=0;
+        for(Item[] kind:REPLACEMENT_KINDS){
+            int mask=((1<<kind.length)-1)<<index;
+            int best=Integer.lowestOneBit(have&mask);
+            if(best!=0&&(sound&best)==0)out.add(0,kind[Integer.numberOfTrailingZeros(best)-index]);
+            index+=kind.length;
+        }
+    }
+
+    private static Object modOwner;
+    private static List<Entry> modGear = List.of();
+    private static List<Entry> freeGear = List.of();
+
+    private static java.util.Map<Item, List<Entry>> modGearByIngredient = java.util.Map.of();
+
+    /** Recipe-driven equipment of any namespace; rebuilt after recipe reload. */
+    private static void ensureModGear(ServerPlayer sp) {
+        var manager = sp.serverLevel().getRecipeManager();
+        if (modOwner == manager) {
+            return;
+        }
+        List<Entry> list = new ArrayList<>();
+        for (Entry e : index(sp)) {
+            Item it = e.result().getItem();
+            // Recipes can be supplied by mods/datapacks even when their output uses a vanilla item ID.
+            if (it instanceof ArmorItem || it instanceof SwordItem || it instanceof TieredItem) {
+                list.add(e);
+            }
+        }
+        java.util.Map<Item, List<Entry>> byIngredient = new java.util.HashMap<>();
+        List<Entry> free = new ArrayList<>();
+        for (Entry e : list) {
+            if (e.recipe().getIngredients().stream().allMatch(ing -> ing.isEmpty())) free.add(e);
+            for (var ing : e.recipe().getIngredients()) {
+                for (ItemStack st : ing.getItems()) {
+                    var es = byIngredient.computeIfAbsent(st.getItem(), k -> new ArrayList<>());
+                    if (!es.contains(e)) {
+                        es.add(e);
+                    }
+                }
+            }
+        }
+        modGear = list;
+        freeGear = free;
+        modGearByIngredient = byIngredient;
+        modOwner = manager;
+    }
+
+    /** The mod gear would beat what is worn / held (armour by defence in its slot, a sword by damage, a tool by tier). */
+    private static boolean modBetter(Player p, ItemStack result) {
+        Item it = result.getItem();
+        boolean better;
+        if (it instanceof net.minecraft.world.item.ArmorItem a) {
+            better = armorImproves(p, result);
+        } else if (it instanceof SwordItem) {
+            better = Equipment.attackDamage(result) > bestWeapon(p) + 0.01;
+        } else if (it instanceof PickaxeItem || it instanceof AxeItem || it instanceof net.minecraft.world.item.ShovelItem || it instanceof HoeItem) {
+            int have = it instanceof PickaxeItem ? tierOf(p, PickaxeItem.class) : it instanceof AxeItem ? tierOf(p, AxeItem.class)
+                    : it instanceof HoeItem ? tierOf(p, HoeItem.class) : tierOf(p, net.minecraft.world.item.ShovelItem.class);
+            better = ((TieredItem) it).getTier().getLevel() > have;
+        } else {
+            better = false;
+        }
+        return better;
+    }
+
+    /**
+     * An ingredient of some other mod's armour / weapon / tool that would beat what this clone has (copper ingots for a copper set...): kept in the
+     * bag and fetched from the chest, not put away as a surplus - the gear needs a bagful of it before it can be made.
+     */
+    public static boolean modGearMaterial(Player p, ItemStack s) { return gearMaterial(p, s, false); }
+    public static boolean armorMaterial(Player p, ItemStack s) { return gearMaterial(p, s, true); }
+    private static boolean gearMaterial(Player p, ItemStack s, boolean armorOnly) {
+        if (!(p instanceof ServerPlayer sp) || s.isEmpty()) {
+            return false;
+        }
+        ensureModGear(sp);
+        var es = modGearByIngredient.get(s.getItem());
+        if (es == null) {
+            return false;
+        }
+        for (Entry e : es) {
+            if (armorOnly && !(e.result().getItem() instanceof ArmorItem)) continue;
+            if (modBetter(p, e.result())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static java.util.Set<Entry> gearCandidates(ServerPlayer p) {
+        ensureModGear(p);
+        java.util.Set<Entry> candidates = new java.util.LinkedHashSet<>(freeGear);
+        for (ItemStack stack : p.getInventory().items) {
+            var uses = modGearByIngredient.get(stack.getItem());
+            if (!stack.isEmpty() && uses != null) candidates.addAll(uses);
+        }
+        return candidates;
+    }
+
+    private static boolean craftableArmor(ServerPlayer p) {
+        for (Entry e : gearCandidates(p))
+            if (e.result().getItem() instanceof ArmorItem && armorImproves(p, e.result()) && canCraft(p, e.recipe())) return true;
+        return false;
+    }
+
+    /** Armour / weapons / tools of other mods that the bag holds the materials for and that beat what we wear / hold: made as well (their recipes are read, not named here). */
+    private static void addModGear(Player p, List<Item> out) {
+        if (!(p instanceof ServerPlayer sp)) {
+            return;
+        }
+        ensureModGear(sp);
+        java.util.Set<Entry> candidates = gearCandidates(sp);
+        List<Entry> available = new ArrayList<>();
+        for (Entry e : candidates) {
+            if (modBetter(p, e.result()) && canCraft(p, e.recipe())) available.add(e);
+        }
+        available.sort(java.util.Comparator.<Entry>comparingDouble(e -> Equipment.armorScore(e.result())).reversed()
+                .thenComparing(e -> e.recipe().getId().toString()));
+        java.util.Set<Item> added = new java.util.HashSet<>();
+        Item forced = p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null ? c.controller().crafting().forcedTarget : null;
+        int priority = forced != null && !out.isEmpty() && out.get(0) == forced ? 1 : 0;
+        for (Entry e : available) {
+            Item item = e.result().getItem();
+            if (!added.add(item) || item == forced && out.contains(item)) continue;
+            if (item instanceof ArmorItem) {
+                // Complete a useful armor set before discretionary tools/cosmetics.
+                out.remove(item);
+                out.add(priority++, item);
+            } else if (!out.contains(item)) out.add(item);
+        }
+    }
+
+    public static boolean deferEarlyTool(Player player,Item item) {
+        if(item!=Items.WOODEN_HOE&&item!=Items.STONE_HOE&&item!=Items.WOODEN_SHOVEL&&item!=Items.STONE_SHOVEL)return false;
+        for(var slot:new net.minecraft.world.entity.EquipmentSlot[]{net.minecraft.world.entity.EquipmentSlot.HEAD,net.minecraft.world.entity.EquipmentSlot.CHEST,net.minecraft.world.entity.EquipmentSlot.LEGS,net.minecraft.world.entity.EquipmentSlot.FEET})
+            if(!(player.getItemBySlot(slot).getItem() instanceof ArmorItem armor)||armor.getMaterial()!=net.minecraft.world.item.ArmorMaterials.NETHERITE)return true;
+        return false;
+    }
+
     private static List<Item> wanted(Player p) {
         List<Item> out = new ArrayList<>();
+        if (!com.rlclones.clone.CloneMobs.canUseHands(p)) {
+            return out; // a clone mob with no hands crafts nothing
+        }
         if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().crafting().forcedTarget != null
                 && !satisfied(p, c.controller().crafting().forcedTarget)) {
             out.add(c.controller().crafting().forcedTarget);
         }
-        if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().swamALot() && Boating.boatSlot(p) < 0) {
+        if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && (c.controller().swamALot() || Boating.onIce(p)) && Boating.boatSlot(p) < 0) {
             out.addAll(List.of(BOATS)); // lots of swimming lately: a boat would help
+        }
+        if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().swamALot()
+                && countTag(p, ItemTags.PLANKS) >= 6 && countTag(p, ItemTags.WOODEN_DOORS) == 0) {
+            out.add(Items.OAK_DOOR); // R-23: somewhere to breathe under water
         }
         if (tierOf(p, HoeItem.class) < 0 && (Farming.seedSlot(p) >= 0 || tierOf(p, PickaxeItem.class) >= 0)) {
             // a field feeds us for good: the hoe comes right after the first pickaxe, before weapons and other tools
+            if(tierOf(p,PickaxeItem.class)>=Tiers.IRON.getLevel())out.add(Items.IRON_HOE);
             out.add(Items.STONE_HOE);
             out.add(Items.WOODEN_HOE);
         }
@@ -299,11 +587,14 @@ public final class Crafting {
                 out.add(it);
             }
         }
-        for (Item it : ARMOR) {
-            if (armorUpgrade(p, (ArmorItem) it)) {
-                out.add(it);
+        int shovel = tierOf(p, net.minecraft.world.item.ShovelItem.class);
+        for (Item it : SHOVELS) {
+            if (((TieredItem) it).getTier().getLevel() > shovel && ((TieredItem) it).getTier().getLevel() <= Math.max(pick, 0) + 1
+                    && countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4 >= 12) { // (only from spare wood: the pen's gate, the table... come first)
+                out.add(it); // dirt, sand and gravel go fast with it (stairs and shafts dig a lot of them); never a better one than the pickaxe
             }
         }
+        addArmorUpgrades(p, out);
 
         if (hasItem(p, Items.BLAZE_ROD) && !hasItem(p, Items.BREWING_STAND) && !brewingStandNearby(p)) {
             out.add(Items.BREWING_STAND);
@@ -328,6 +619,13 @@ public final class Crafting {
         if (Fishing.rodSlot(p) < 0 && count(p, Items.STRING) >= 2 && sticksAndPlanks >= 3) {
             out.add(Items.FISHING_ROD);
         }
+        if (count(p, Items.WHEAT) >= 3 && FoodAid.foodItems(p) < 12) {
+            out.add(Items.BREAD); // wheat from a field or a hay bale: bread
+        }
+        if (count(p, Items.CAMPFIRE) == 0 && Campfire.hasRaw(p) && count(p, Items.COAL) + count(p, Items.CHARCOAL) >= 1 && countTag(p, ItemTags.LOGS) >= 3
+                && sticksAndPlanks >= 3 && !(p instanceof com.rlclones.clone.ClonePlayer cc && cc.controller() != null && cc.controller().campfire().existing() != null)) {
+            out.add(Items.CAMPFIRE); // raw food and nothing to cook it on: a campfire burns no fuel
+        }
         if (count(p, Items.GUNPOWDER) >= 5 && countTag(p, ItemTags.SAND) >= 4) {
             out.add(Items.TNT);
         }
@@ -337,13 +635,38 @@ public final class Crafting {
         if (!hasItem(p, Items.FLINT_AND_STEEL) && hasItem(p, Items.IRON_INGOT) && hasItem(p, Items.FLINT) && count(p, Items.OBSIDIAN) >= 10) {
             out.add(Items.FLINT_AND_STEEL); // to light the portal frame
         }
+        // a base with no furnace by it: one for the house (cobblestone to spare; it is put down by the clone like any station)
+        if (p instanceof com.rlclones.clone.ClonePlayer hc && count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && !furnaceNearby(p)
+                && com.rlclones.clone.Bases.get(hc.getServer()).nearest(hc.level().dimension(), hc.position(), 12) != null) {
+            out.add(Items.FURNACE);
+        }
         if (count(p, Items.IRON_INGOT) >= 3 && !hasBucket(p)) {
-            if (firstBucketWanted(p)) {
+            // (an iron pickaxe that can be made now comes first: the first three ingots were going into the bucket, and diamonds wait for the pickaxe)
+            if (firstBucketWanted(p) && (pick >= 2 || !makeable(p, Items.IRON_PICKAXE))) {
                 out.add(0, Items.BUCKET); // never had one: the bucket first (water for a field, putting out fire...)
             } else {
                 out.add(Items.BUCKET);
             }
         }
+        // Advanced progression: use the ordinary recipe book and ingredients, not item spawning.
+        if (pick >= Tiers.DIAMOND.getLevel() && count(p, Items.ENCHANTING_TABLE) == 0
+                && count(p, Items.DIAMOND) >= 2 && count(p, Items.OBSIDIAN) >= 4 && hasItem(p, Items.BOOK)) {
+            out.add(Items.ENCHANTING_TABLE);
+        }
+        if (count(p, Items.ENDER_EYE) < 12 && hasItem(p, Items.ENDER_PEARL) && hasItem(p, Items.BLAZE_POWDER)) {
+            out.add(Items.ENDER_EYE);
+        }
+        if (count(p, Items.ENDER_EYE) < 12 && hasItem(p, Items.ENDER_PEARL) && !hasItem(p, Items.BLAZE_POWDER)
+                && hasItem(p, Items.BLAZE_ROD)) out.add(Items.BLAZE_POWDER);
+        addWornReplacements(p, out);
+        addModGear(p, out);
+        if (pick < Tiers.IRON.getLevel()) {
+            // soak: ingots arrive one by one and a shield / iron sword / iron armour took them before the third: nothing of iron but the pickaxe until it is made
+            out.removeIf(it -> it == Items.SHIELD || it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.IRON
+                    || it instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.IRON);
+        }
+        out.removeIf(it -> it instanceof TieredItem && !(it instanceof PickaxeItem) && countFresh(p, it) >= 1 || it instanceof PickaxeItem && countFresh(p, it) >= 2); // (one of a tool is enough: a bag full of wooden hoes is no help)
+        out.removeIf(item->deferEarlyTool(p,item));
         return out;
     }
 
@@ -359,7 +682,7 @@ public final class Crafting {
         long now = self.level().getGameTime();
         if (now - curiosityAt < 100) {
             return curiosityRecipe != null && canCraft(self, curiosityRecipe) && (tableAccess || curiosityRecipe.canCraftInDimensions(2, 2))
-                    && !knows(curiosityRecipe) ? curiosityRecipe : null;
+                    && !knows(curiosityRecipe) && !deferEarlyTool(self,curiosityRecipe.getResultItem(self.level().registryAccess()).getItem()) ? curiosityRecipe : null;
         }
         curiosityAt = now;
         curiosityRecipe = null;
@@ -380,7 +703,7 @@ public final class Crafting {
         self.getInventory().fillStackedContents(contents);
         for (Entry e : index(self)) {
             ItemStack r = e.result();
-            if (r.isEmpty() || r.is(Tags.Items.STORAGE_BLOCKS) || b.knowsItem(Discovery.keyOf(r))) {
+            if (deferEarlyTool(self,r.getItem()) || r.isEmpty() || r.is(Tags.Items.STORAGE_BLOCKS) || b.knowsItem(Discovery.keyOf(r))) {
                 continue;
             }
             if (!tableAccess && !e.recipe().canCraftInDimensions(2, 2)) {
@@ -442,11 +765,31 @@ public final class Crafting {
         return contents.canCraft(r, null);
     }
 
+    /** Real crafting recipes usable for cooperative armor production; no hard-coded material IDs. */
+    public static List<CraftingRecipe> armorRecipes(ServerPlayer receiver){
+        return index(receiver).stream().filter(e->e.result().getItem() instanceof ArmorItem&&(!(receiver instanceof com.rlclones.clone.ClonePlayer c)||!c.controller().crafting().blocked(e.recipe()))&&armorImproves(receiver,e.result())&&e.recipe().canCraftInDimensions(3,3))
+                .sorted(java.util.Comparator.<Entry>comparingInt(e->(int)e.recipe().getIngredients().stream().filter(g->!g.isEmpty()).count()).thenComparing(e->e.recipe().getId().toString())).map(Entry::recipe).toList();
+    }
+    public static boolean armorWorkshop(Player p){return count(p,Items.CRAFTING_TABLE)>0||tableNearby(p)||woodUnits(p)>=4;}
+
     private record Entry(CraftingRecipe recipe, ItemStack result) {
+    }
+
+    private static long recipeGeneration;
+    public static void invalidateRecipes() {
+        cacheOwner = null;
+        modOwner = null;
+        cache = List.of();
+        recipesByOutput = java.util.Map.of();
+        modGear = List.of();
+        freeGear = List.of();
+        modGearByIngredient = java.util.Map.of();
+        recipeGeneration++;
     }
 
     private static Object cacheOwner;
     private static List<Entry> cache = List.of();
+    private static java.util.Map<Item,List<Entry>> recipesByOutput = java.util.Map.of();
 
     private static List<Entry> index(ServerPlayer p) {
         var manager = p.serverLevel().getRecipeManager();
@@ -457,6 +800,9 @@ public final class Crafting {
                     list.add(new Entry(r, r.getResultItem(p.serverLevel().registryAccess())));
                 }
             }
+            var outputs=new java.util.IdentityHashMap<Item,List<Entry>>();
+            for(Entry e:list)outputs.computeIfAbsent(e.result().getItem(),k->new ArrayList<>()).add(e);
+            recipesByOutput=outputs;
             cache = list;
             cacheOwner = manager;
         }
@@ -485,21 +831,67 @@ public final class Crafting {
     public static List<CraftingRecipe> recipesFor(ServerPlayer p, java.util.function.Predicate<ItemStack> result) {
         List<CraftingRecipe> out = new ArrayList<>();
         for (Entry e : index(p)) {
-            if (result.test(e.result())) {
+            if (!deferEarlyTool(p,e.result().getItem()) && result.test(e.result())) {
                 out.add(e.recipe());
             }
         }
         return out;
     }
 
+    /** Exact item queries keep the same recipe ordering and current equipment restrictions. */
+    public static List<CraftingRecipe> recipesForItem(ServerPlayer p, Item item) {
+        if(item==Items.AIR)return recipesFor(p,s->s.is(item));
+        index(p);
+        List<CraftingRecipe> out=new ArrayList<>();
+        if(deferEarlyTool(p,item))return out;
+        for(Entry e:recipesByOutput.getOrDefault(item,List.of()))if(e.result().is(item))out.add(e.recipe());
+        return out;
+    }
+    @Nullable
+    private static CraftingRecipe craftableItem(ServerPlayer p, Item item) {
+        return firstCraftable(p,recipesForItem(p,item));
+    }
     @Nullable
     private static CraftingRecipe craftable(ServerPlayer p, java.util.function.Predicate<ItemStack> result) {
-        for (CraftingRecipe r : recipesFor(p, result)) {
+        return firstCraftable(p,recipesFor(p,result));
+    }
+    @Nullable
+    private static CraftingRecipe firstCraftable(ServerPlayer p,List<CraftingRecipe> recipes) {
+        CraftingRecipe first = null;
+        for (CraftingRecipe r : recipes) {
             if (canCraft(p, r)) {
                 return r;
             }
+            if (first == null) {
+                first = r;
+            }
+        }
+        if (first != null) {
+            noteMissing(p, first); // wanted and could not be made: what was lacking is dearer to this clone from now on
         }
         return null;
+    }
+
+    /** The ingredients of {@code r} that nothing in the bag fits: noted as short (the price the clone puts on them rises, see ItemValue). */
+    private static void noteMissing(ServerPlayer p, CraftingRecipe r) {
+        for (net.minecraft.world.item.crafting.Ingredient ing : r.getIngredients()) {
+            if (ing.isEmpty()) {
+                continue;
+            }
+            boolean have = false;
+            for (ItemStack s : p.getInventory().items) {
+                if (!s.isEmpty() && ing.test(s)) {
+                    have = true;
+                    break;
+                }
+            }
+            if (!have) {
+                ItemStack[] options = ing.getItems();
+                if (options.length > 0) {
+                    ItemValue.noteShort(p, options[0].getItem());
+                }
+            }
+        }
     }
 
     /** Next recipe to craft (all ingredients in the inventory), or null. */
@@ -512,17 +904,17 @@ public final class Crafting {
         if (satisfied(p, forced)) {
             forced = null;
         }
-        if (forced instanceof PickaxeItem) {
+        if (forced instanceof PickaxeItem || forced instanceof ArmorItem) {
             wanted = List.of(forced); // a pickaxe for the mining at hand: nothing else may eat up its materials
         } else if (furnaceWanted(p)) {
             // raw meat / ore in the bag and the stone for a furnace: the furnace comes before anything else made of stone
             if (tableAccess) {
-                CraftingRecipe r = craftable(p, s -> s.is(Items.FURNACE));
+                CraftingRecipe r = craftableItem(p, Items.FURNACE);
                 if (r != null) {
                     return r;
                 }
             } else if (countTag(p, ItemTags.PLANKS) >= 4) {
-                CraftingRecipe r = craftable(p, s -> s.is(Items.CRAFTING_TABLE));
+                CraftingRecipe r = craftableItem(p, Items.CRAFTING_TABLE);
                 if (r != null) {
                     return r;
                 }
@@ -533,10 +925,10 @@ public final class Crafting {
                 }
             }
         }
-        if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().swamALot() && Boating.boatSlot(p) < 0) {
+        if (!(forced instanceof ArmorItem) && p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().swamALot() && Boating.boatSlot(p) < 0) {
             // a boat first: keep the wood for it (5 planks + a table) instead of spending it on other things
             for (Item boat : BOATS) {
-                for (CraftingRecipe r : recipesFor(p, s -> s.is(boat))) {
+                for (CraftingRecipe r : recipesForItem(p, boat)) {
                     if (tableAccess && canCraft(p, r)) {
                         return r;
                     }
@@ -545,7 +937,7 @@ public final class Crafting {
             int planks = countTag(p, ItemTags.PLANKS);
             int logs = countTag(p, ItemTags.LOGS);
             if (!tableAccess && planks >= 4 && planks + logs * 4 >= 9) {
-                CraftingRecipe r = craftable(p, s -> s.is(Items.CRAFTING_TABLE));
+                CraftingRecipe r = craftableItem(p, Items.CRAFTING_TABLE);
                 if (r != null) {
                     return r;
                 }
@@ -558,7 +950,7 @@ public final class Crafting {
             }
         }
         for (Item item : wanted) {
-            for (CraftingRecipe r : recipesFor(p, s -> s.is(item))) {
+            for (CraftingRecipe r : recipesForItem(p, item)) {
                 if ((tableAccess || r.canCraftInDimensions(2, 2)) && canCraft(p, r)) {
                     return r;
                 }
@@ -576,25 +968,25 @@ public final class Crafting {
         int logs = countTag(p, ItemTags.LOGS);
         int sticks = count(p, Items.STICK);
         if (wantsTools && !haveTable && planks >= 4 && !tableNearby(p)) {
-            CraftingRecipe r = craftable(p, s -> s.is(Items.CRAFTING_TABLE));
+            CraftingRecipe r = craftableItem(p, Items.CRAFTING_TABLE);
             if (r != null) {
                 return r;
             }
         }
         if (wantsTools && sticks < 2 && planks >= 2) {
-            CraftingRecipe r = craftable(p, s -> s.is(Items.STICK));
+            CraftingRecipe r = craftableItem(p, Items.STICK);
             if (r != null) {
                 return r;
             }
         }
-        if (logs > 0 && planks < 8) {
+        if (logs > 0 && (planks < 8 || logs > 8 && planks < Builder.BLOCKS)) { // (and a house wants ~55 blocks: logs beyond 8 kept for the log-only recipes become planks)
             CraftingRecipe r = craftable(p, s -> s.is(ItemTags.PLANKS));
             if (r != null) {
                 return r;
             }
         }
         if (count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && !furnaceNearby(p)) {
-            CraftingRecipe r = craftable(p, s -> s.is(Items.FURNACE));
+            CraftingRecipe r = craftableItem(p, Items.FURNACE);
             if (r != null) {
                 return r;
             }
@@ -607,7 +999,7 @@ public final class Crafting {
                     return r;
                 }
                 if (count(p, Items.STICK) < 2) {
-                    r = craftable(p, s -> s.is(Items.STICK));
+                    r = craftableItem(p, Items.STICK);
                     if (r != null) {
                         return r;
                     }
@@ -619,11 +1011,32 @@ public final class Crafting {
                     return r;
                 }
                 if (count(p, Items.STICK) < 4) {
-                    r = craftable(p, s -> s.is(Items.STICK));
+                    r = craftableItem(p, Items.STICK);
                     if (r != null) {
                         return r;
                     }
                 }
+            }
+        }
+        // R-57: a hut with no automatic door yet: a door and two pressure plates for it
+        if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && tableAccess && c.controller().persona().wantsAutoDoor()) {
+            if (countTag(p, ItemTags.WOODEN_DOORS) < 1) {
+                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.WOODEN_DOORS));
+                if (r != null) {
+                    return r;
+                }
+            }
+            if (countTag(p, ItemTags.WOODEN_PRESSURE_PLATES) < 2) {
+                CraftingRecipe r = craftable(p, s -> s.is(ItemTags.WOODEN_PRESSURE_PLATES));
+                if (r != null) {
+                    return r;
+                }
+            }
+        }
+        if (p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && tableAccess && c.controller().bedding().bedWanted()) {
+            CraftingRecipe r = craftable(p, s -> s.is(ItemTags.BEDS));
+            if (r != null) {
+                return r; // wool from the sheep: a bed for the base (the respawn point)
             }
         }
         // curiosity: make something never made before (cheap materials only)
@@ -635,7 +1048,7 @@ public final class Crafting {
 
     /** No furnace anywhere near, the cobblestone for one (8) and something worth smelting in the bag. */
     public static boolean furnaceWanted(Player p) {
-        return count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && !furnaceNearby(p) && !smeltables(p).isEmpty();
+        return count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && (!furnaceNearby(p) || furnaceShort(p)) && !smeltables(p).isEmpty();
     }
 
     /** Can this pickaxe be made right now from what is in the bag (sticks, the head material, a table here or in the bag)? */
@@ -665,6 +1078,35 @@ public final class Crafting {
     /** Planks, counting each log as four. */
     public static int woodUnits(Player p) {
         return countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4;
+    }
+
+    /** A stone sword / axe / shovel / hoe the clone does not have a stone (or better) one of, with the cobblestone and wood for it in the bag (null = none). */
+    @Nullable
+    private static Item stoneToolUpgrade(Player p) {
+        if (cobble(p) < 1 || woodUnits(p) + count(p, Items.STICK) < 2) {
+            return null;
+        }
+        boolean table = count(p, Items.CRAFTING_TABLE) > 0 || tableNearby(p) || woodUnits(p) >= 4;
+        if (!table) {
+            return null;
+        }
+        if (tierOf(p, PickaxeItem.class) < 1 || count(p, Items.FURNACE) == 0 && !furnaceNearby(p) && cobble(p) < 12) {
+            return null; // the stone pickaxe and the furnace come first (their cobblestone is not spent on the lesser tools)
+        }
+        int spare = cobble(p);
+        if (bestWeapon(p) < Equipment.attackDamage(new ItemStack(Items.STONE_SWORD)) - 0.01 && spare >= 2) {
+            return Items.STONE_SWORD;
+        }
+        if (tierOf(p, AxeItem.class) < 1 && spare >= 3) {
+            return Items.STONE_AXE;
+        }
+        if (!deferEarlyTool(p,Items.STONE_SHOVEL)&&tierOf(p, net.minecraft.world.item.ShovelItem.class) == 0 && spare >= 1) {
+            return Items.STONE_SHOVEL;
+        }
+        if (!deferEarlyTool(p,Items.STONE_HOE)&&tierOf(p, HoeItem.class) == 0 && spare >= 2) {
+            return Items.STONE_HOE;
+        }
+        return null;
     }
 
     /** The best pickaxe better than the one in the bag that can be made right now (null = none). */
@@ -712,14 +1154,58 @@ public final class Crafting {
                 && !c.getCloneBrain().hasFlag("had_bucket");
     }
 
+    /** Raw meat / ore in the bag and no furnace in it or near: one is wanted before the catch is eaten raw. */
+    public boolean furnaceFirst() {
+        return count(self, Items.FURNACE) == 0 && !furnaceNearby(self) && !smeltables(self).isEmpty();
+    }
+
+    /** The materials for a better pickaxe (stone / iron / diamond, three of them) are in the bag and only the wood (sticks, a table) is lacking. */
+    public static boolean pickaxeWoodShort(Player p) {
+        int have = tierOf(p, PickaxeItem.class);
+        if (have < 0) {
+            return false;
+        }
+        for (Item it : PICKAXES) {
+            int tier = ((TieredItem) it).getTier().getLevel();
+            if (tier <= have) {
+                continue;
+            }
+            boolean mats = it == Items.STONE_PICKAXE ? cobble(p) >= 3 : it == Items.IRON_PICKAXE ? count(p, Items.IRON_INGOT) >= 3
+                    : it == Items.DIAMOND_PICKAXE && count(p, Items.DIAMOND) >= 3;
+            if (mats && !makeable(p, it)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** About to dig for iron / diamonds with a pickaxe and under six planks' worth of wood (sticks 2 + a table 4) to make a new one when it wears out deep down (soak: tier 0, no wood, stuck at y 16-38). */
+    public static boolean spareWoodShort(Player p) {
+        return tierOf(p, PickaxeItem.class) >= 0 && Progression.digWanted(p) && woodUnits(p) + count(p, Items.STICK) / 2 < 6;
+    }
+
+    /** A better pickaxe, or a stone sword / axe / shovel / hoe, can be made right now: asked for first thing (the forced target is set to it). */
+    public boolean toolsPending() {
+        Item up = pickaxeUpgrade(self);
+        Item tool = up == null ? stoneToolUpgrade(self) : null;
+        if (up == null && tool == null) {
+            return false;
+        }
+        if (forcedTarget == null) {
+            forcedTarget = up != null ? up : tool;
+        }
+        return true;
+    }
+
     /** Crafting that should not wait for the policy to get round to it (a furnace for the raw food/ore, the first bucket, a pickaxe for mining). */
+    private long armorUrgentAt = -1000;
     public boolean urgent() {
         if (forcedTarget instanceof PickaxeItem) {
             return true;
         }
         Item up = pickaxeUpgrade(self);
         long now = self.level().getGameTime();
-        if (up != null && now - upgradeAt >= 400) {
+        if (up != null && now - upgradeAt >= 100) {
             // a better pickaxe can be made right now: nothing else may eat its wood / stone first
             upgradeAt = now;
             if (forcedTarget == null) {
@@ -727,11 +1213,23 @@ public final class Crafting {
             }
             return true;
         }
-        if ((smeltWork() || furnaceReady()) && now - smeltUrgentAt >= 400) {
+        Item tool = stoneToolUpgrade(self);
+        if (tool != null && now - toolUpgradeAt >= 100) {
+            toolUpgradeAt = now; // wooden sword / axe / shovel / hoe and the cobblestone for the stone one: not left to chance
+            if (forcedTarget == null) {
+                forcedTarget = tool;
+            }
+            return true;
+        }
+        if ((smeltWork() || furnaceReady() || doneFurnace() != null) && now - smeltUrgentAt >= 100) {
             smeltUrgentAt = now; // raw iron / raw meat in the bag and a furnace to use (or a batch waiting in it): not left to chance
             return true;
         }
         boolean tableAccess = count(self, Items.CRAFTING_TABLE) > 0 || tableNearby(self) || countTag(self, ItemTags.PLANKS) + countTag(self, ItemTags.LOGS) * 4 >= 4;
+        if (tableAccess && now - armorUrgentAt >= 100) {
+            armorUrgentAt = now;
+            if (forcedTarget == null && craftableArmor(self)) return true;
+        }
         return tableAccess && (furnaceWanted(self) || firstBucketWanted(self)) || stationToPlace() == Items.FURNACE;
     }
 
@@ -745,7 +1243,7 @@ public final class Crafting {
     // Perception is per clone; the static planner only knows about stations the player can see right now.
     private static boolean tableNearby(Player p) {
         return p instanceof com.rlclones.clone.ClonePlayer c
-                && Senses.nearestBlock(c.controller().perception(), p, Perception.BlockKind.TABLE, 24) != null;
+                && c.controller().crafting().reachable(Senses.nearestBlock(c.controller().perception(), p, Perception.BlockKind.TABLE, 24)); // (a table no walk gets to is no table: another is made)
     }
 
     private static boolean furnaceNearby(Player p) {
@@ -757,41 +1255,86 @@ public final class Crafting {
         return out.isEdible() || out.is(Tags.Items.INGOTS);
     }
 
+    // Only exact, simple vanilla smelting recipes can be classified by input Item.
+    // Custom Forge recipes/ingredients and ambiguous matches keep vanilla lookup semantics.
+    public static void invalidateSmeltingIndex(){smeltingOwner=null;smeltingIndex=null;}
+    private static Object smeltingOwner;
+    private static long smeltingGeneration = Long.MIN_VALUE;
+    private static java.util.Map<Item, List<SmeltingRecipe>> smeltingIndex;
+    private static java.util.Map<Item,List<SmeltingRecipe>> smeltingIndex(ServerLevel level) {
+        var manager=level.getRecipeManager();
+        if(smeltingOwner==manager&&smeltingGeneration==recipeGeneration)return smeltingIndex;
+        java.util.Map<Item,List<SmeltingRecipe>> next=new java.util.IdentityHashMap<>();
+        for(SmeltingRecipe recipe:manager.getAllRecipesFor(RecipeType.SMELTING)){
+            var ingredients=recipe.getIngredients();
+            if(recipe.getClass()!=SmeltingRecipe.class||ingredients.size()!=1
+                    ||ingredients.get(0).getClass()!=net.minecraft.world.item.crafting.Ingredient.class
+                    ||!ingredients.get(0).isSimple()){
+                next=null;break;
+            }
+            for(ItemStack input:ingredients.get(0).getItems()){
+                var entries=next.computeIfAbsent(input.getItem(),k->new java.util.ArrayList<>());
+                if(!entries.contains(recipe))entries.add(recipe);
+            }
+        }
+        smeltingOwner=manager;smeltingGeneration=recipeGeneration;smeltingIndex=next;
+        return next;
+    }
+    private static boolean usefulSmeltInput(ServerLevel level,ItemStack stack,java.util.Map<Item,List<SmeltingRecipe>> index){
+        if(index!=null){
+            var candidates=index.get(stack.getItem());
+            if(candidates==null)return false;
+            if(candidates.size()==1){
+                var recipe=candidates.get(0);
+                if(recipe.getIngredients().get(0).test(stack))return usefulSmeltResult(recipe.getResultItem(level.registryAccess()));
+            }
+        }
+        var recipe=level.getRecipeManager().getRecipeFor(RecipeType.SMELTING,new SimpleContainer(stack.copy()),level);
+        return recipe.isPresent()&&usefulSmeltResult(recipe.get().getResultItem(level.registryAccess()));
+    }
+
     /** Inventory slots holding something worth smelting (raw ores, raw meat). */
     private static List<Integer> smeltables(Player p) {
         List<Integer> out = new ArrayList<>();
         ServerLevel level = (ServerLevel) p.level();
         Inventory inv = p.getInventory();
+        int logAt = -1;
+        Integer spare = null;
+        var recipes=smeltingIndex(level);
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
-            if (s.isEmpty()) {
-                continue;
-            }
             if (s.is(ItemTags.LOGS)) {
-                if (spareLogs(p) > 0) {
-                    out.add(i); // R-21: charcoal for fuel
+                if(spare==null)spare=spareLogs(p);
+                if (spare > 0 && logAt < 0) {
+                    logAt = i; // R-21: charcoal from spare logs (nothing else to burn): after everything else
                 }
                 continue;
             }
-            Optional<SmeltingRecipe> r = level.getRecipeManager().getRecipeFor(RecipeType.SMELTING, new SimpleContainer(s.copy()), level);
-            if (r.isPresent() && usefulSmeltResult(r.get().getResultItem(level.registryAccess()))) {
+            if (s.isEmpty()) {
+                continue;
+            }
+            if (usefulSmeltInput(level,s,recipes)) {
                 out.add(i);
             }
+        }
+        if (logAt >= 0) {
+            out.add(logAt);
         }
         return out;
     }
 
-    /** Logs beyond what tools, tables and ladders need (8), when there is no coal or charcoal: worth charring (at most 8). */
+    /** Logs beyond the 8 kept for tables / tools / ladders, when there is no coal or charcoal (at most 8). */
     private static int spareLogs(Player p) {
         if (count(p, Items.COAL) + count(p, Items.CHARCOAL) > 0) {
             return 0;
         }
-        return Math.min(8, countTag(p, ItemTags.LOGS) - 8);
+        return Math.min(32, countTag(p, ItemTags.LOGS) - 8);
     }
 
     private static int fuelSlot(Player p) {
         Inventory inv = p.getInventory();
         int best = -1;
+        int saplings = -1;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (s.isEmpty() || s.is(ItemTags.LOGS) || !AbstractFurnaceBlockEntity.isFuel(s)) {
@@ -800,8 +1343,20 @@ public final class Crafting {
             if (s.is(Items.COAL) || s.is(Items.CHARCOAL)) {
                 return i;
             }
-            if (best < 0 && !s.is(Items.LAVA_BUCKET)) {
+            if (s.is(ItemTags.SAPLINGS) && s.getCount() >= 5) {
+                saplings = i; // a heap of saplings (more than the few kept for planting): fuel, before the planks / sticks / tools that also burn
+            } else if (best < 0 && !s.is(Items.LAVA_BUCKET) && !s.is(ItemTags.SAPLINGS)) {
                 best = i;
+            }
+        }
+        if (saplings >= 0) {
+            return saplings;
+        }
+        if (best < 0 && spareLogs(p) > 0) {
+            for (int i = 0; i < inv.items.size(); i++) {
+                if (inv.items.get(i).is(ItemTags.LOGS)) {
+                    return i; // R-21: nothing else burns: a spare log fires the furnace (it makes the charcoal)
+                }
             }
         }
         if (best < 0) {
@@ -814,7 +1369,19 @@ public final class Crafting {
         return best;
     }
 
+    /** The furnace nearby is still cooking and the bag holds more of the same: add it (smelting goes on while we do other things). */
+    private boolean topUp() {
+        if (self.level().getGameTime() < topUpAt || furnace == null || furnaceItem == null || self.blockPosition().distSqr(furnace) > 8 * 8 || self.level().getGameTime() >= furnaceReadyAt) {
+            return false;
+        }
+        return !new ItemStack(furnaceItem).is(ItemTags.LOGS) && count(self, furnaceItem) > 0;
+    }
+
     private boolean smeltWork() {
+        validateFurnace();
+        if (topUp()) {
+            return true;
+        }
         return self.level().getGameTime() >= stationBlockedUntil && (furnace == null || furnaceFar()) && !smeltables(self).isEmpty() && fuelSlot(self) >= 0
                 && (nearest(Perception.BlockKind.FURNACE, 24) != null || count(self, Items.FURNACE) > 0);
     }
@@ -834,6 +1401,8 @@ public final class Crafting {
     }
 
     public void reset() {
+        awayTicks = 0;
+        awayTarget = null;
         placeOnly = false;
         placeItem = null;
         closeUi();
@@ -856,6 +1425,13 @@ public final class Crafting {
     public Status tick() {
         timer++;
         if (timer > 400 || actions > 12) {
+            if (stage == 2 && station != null && timer > 400 && !crowded()) {
+                // walked the whole time and never got to the table / furnace (it is across a pit, on another level): not that one for a while, and this
+                // counts as a failure (it used to end quietly, and the same walk was chosen again for hours: soak, a clone with wood and stone and no pickaxe)
+                unreachable.remember(self.level(),self.blockPosition(),station,self.level().getGameTime(),240);
+                perception.forgetBlock(station);
+                return giveUp();
+            }
             reset();
             return Status.DONE;
         }
@@ -882,6 +1458,13 @@ public final class Crafting {
             stage = 2;
             return Status.WORKING;
         }
+        BlockPos done = doneFurnace();
+        if (done != null) {
+            smelting = true;
+            station = done; // what is cooked and left in a furnace is taken out
+            stage = 2;
+            return Status.WORKING;
+        }
         Item toPlace = stationToPlace();
         if (toPlace != null) {
             placeItem = toPlace;
@@ -902,7 +1485,7 @@ public final class Crafting {
         }
         if (smeltWork()) {
             smelting = true;
-            station = nearest(Perception.BlockKind.FURNACE, 24);
+            station = ownFurnace != null && self.level().getBlockState(ownFurnace).getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock ? ownFurnace : nearest(Perception.BlockKind.FURNACE, 24);
             stage = station == null ? 1 : 2;
             return Status.WORKING;
         }
@@ -957,11 +1540,42 @@ public final class Crafting {
             stage = -1;
             return;
         }
+        BlockPos existing = item == Items.FURNACE && placeOnly && furnaceBusy() ? null : existingStation(item); // (a busy furnace is no reason not to put down another)
+        if (existing != null && reachable(existing)) {
+            // one stands within a dozen blocks (not necessarily in view): use it, do not put down another beside it
+            perception.noteBlock(existing);
+            if (placeOnly) {
+                placeOnly = false;
+                placeItem = null;
+                stage = 0;
+            } else {
+                station = existing;
+                stage = 2;
+            }
+            return;
+        }
         Equipment.select(self, slot);
         ServerLevel level = self.serverLevel();
         BlockPos feet = self.blockPosition();
+        if (awayTicks < 120 && stairSpaceAround(level, feet)) {
+            awayTicks++;
+            if (awayTarget == null) {
+                awayTarget = spotAwayFromStairs(level, feet); // (looked for once: the search is not cheap)
+            }
+            BlockPos away = awayTarget;
+            if (away != null) {
+                motor.navigate(Vec3.atBottomCenterOf(away), 0.8, false); // at the mouth of a staircase: step off to where a station is no hindrance, then put it down
+                return;
+            }
+        }
+        if (nicheStation(level, feet, slot)) {
+            return; // in a tunnel: into the wall, not into the way
+        }
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockPos spot = feet.relative(d);
+            if (stairSpace(level, spot)) {
+                continue; // not in the way of a staircase: the stairs would be cut about it, and cut again
+            }
             if (level.getBlockState(spot).canBeReplaced() && level.getBlockState(spot.above()).canBeReplaced()
                     && !level.getBlockState(spot.below()).getCollisionShape(level, spot.below()).isEmpty()) {
                 motor.lookAt(Vec3.atCenterOf(spot));
@@ -975,7 +1589,7 @@ public final class Crafting {
         for (Direction d : Direction.Plane.HORIZONTAL) {
             for (int up = 0; up <= 1; up++) {
                 BlockPos spot = feet.relative(d).above(up);
-                if (level.getBlockState(spot).canBeReplaced() && motor.placeBlockAt(spot)) {
+                if (!stairSpace(level, spot) && level.getBlockState(spot).canBeReplaced() && motor.placeBlockAt(spot)) {
                     placed(spot);
                     return;
                 }
@@ -990,8 +1604,154 @@ public final class Crafting {
         stage = -1;
     }
 
+    private int awayTicks;
+    private BlockPos awayTarget;
+
+    /** The cell or one of the four beside it is where a staircase runs. */
+    private boolean stairSpaceAround(ServerLevel level, BlockPos feet) {
+        if (stairSpaceWide(level, feet)) {
+            return true;
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            if (stairSpaceWide(level, feet.relative(d))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The nearest standable cell (6 out at most, a step or two up or down) with no staircase in or beside it. */
+    @javax.annotation.Nullable
+    private BlockPos spotAwayFromStairs(ServerLevel level, BlockPos feet) {
+        BlockPos best = null;
+        int bestD = Integer.MAX_VALUE;
+        for (int dx = -6; dx <= 6; dx++) {
+            for (int dz = -6; dz <= 6; dz++) {
+                for (int dy = -2; dy <= 2; dy++) {
+                    BlockPos p = feet.offset(dx, dy, dz);
+                    int dist = dx * dx + dz * dz + dy * dy;
+                    if (dist >= bestD || !level.isLoaded(p) || !level.getBlockState(p).getCollisionShape(level, p).isEmpty()
+                            || !level.getBlockState(p.above()).getCollisionShape(level, p.above()).isEmpty()
+                            || level.getBlockState(p.below()).getCollisionShape(level, p.below()).isEmpty() || !level.getFluidState(p).isEmpty()
+                            || stairSpaceAround(level, p)) {
+                        continue;
+                    }
+                    best = p;
+                    bestD = dist;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** The spot is where a recorded staircase runs (or its entrance): no station goes there. */
+    private boolean stairSpace(ServerLevel level, BlockPos spot) {
+        return self.getServer() != null && com.rlclones.clone.Bases.get(self.getServer()).isStairSpace(level.dimension(), spot);
+    }
+
+    /** The same with the walls beyond the lanes and the unfinished run: where nothing is to be put if there is another place. */
+    private boolean stairSpaceWide(ServerLevel level, BlockPos spot) {
+        return self.getServer() != null && com.rlclones.clone.Bases.get(self.getServer()).isStairSpace(level.dimension(), spot, true);
+    }
+
+    @Nullable
+    private BlockPos niche;
+
+    /**
+     * Underground between walls (a tunnel, a staircase): the station is not put down in the passage - a block of the wall is dug out beside us and the
+     * station set in the hole, so nobody has to climb over it. True while at it (the dig and the placing take a few ticks). ponytail: the first wall
+     * block that is solid, breakable, holds no water or lava behind it; with no tool for it the old way (on the ground) is used.
+     */
+    private boolean nicheStation(ServerLevel level, BlockPos feet, int slot) {
+        if (level.canSeeSky(feet.above()) || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            niche = null;
+            return false;
+        }
+        if (niche != null && !niche.closerThan(feet, 3.0)) {
+            niche = null;
+        }
+        if (niche == null) {
+            int walls = 0;
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                walls += solidFull(level, feet.relative(d)) ? 1 : 0;
+            }
+            if (walls < 2) {
+                return false; // open ground: the ordinary way
+            }
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos wall = feet.relative(d);
+                BlockState st = level.getBlockState(wall);
+                if (solidFull(level, wall) && !stairSpaceWide(level, wall) && st.getDestroySpeed(level, wall) >= 0 && !st.hasBlockEntity() && quietBehind(level, wall)
+                        && (!st.requiresCorrectToolForDrops() || Equipment.bestToolSlot(self, st) >= 0)) {
+                    niche = wall.immutable();
+                    break;
+                }
+            }
+            if (niche == null) {
+                return false;
+            }
+        }
+        BlockState st = level.getBlockState(niche);
+        if (!st.isAir() && !st.canBeReplaced()) {
+            Equipment.select(self, Equipment.bestToolSlot(self, st));
+            motor.stop();
+            motor.mine(niche);
+            return true;
+        }
+        Equipment.select(self, slot);
+        motor.lookAt(Vec3.atCenterOf(niche));
+        if (motor.placeBlockAt(niche)) {
+            placed(niche);
+            niche = null;
+        }
+        return true;
+    }
+
+    private static boolean solidFull(ServerLevel level, BlockPos p) {
+        BlockState st = level.getBlockState(p);
+        return st.isSolidRender(level, p) && level.getFluidState(p).isEmpty();
+    }
+
+    /** No water or lava touching the block (taking it out would let it run). */
+    private static boolean quietBehind(ServerLevel level, BlockPos p) {
+        for (Direction d : Direction.values()) {
+            if (!level.getFluidState(p.relative(d)).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A crafting table (or furnace) of the same kind already standing within 12 blocks, the nearest, looked for in the world itself, not only in what the clone has seen. */
+    @javax.annotation.Nullable
+    private BlockPos existingStation(Item item) {
+        net.minecraft.world.level.block.Block want = item == Items.CRAFTING_TABLE ? net.minecraft.world.level.block.Blocks.CRAFTING_TABLE
+                : item == Items.FURNACE ? net.minecraft.world.level.block.Blocks.FURNACE : null;
+        if (want == null) {
+            return null;
+        }
+        ServerLevel level = self.serverLevel();
+        BlockPos c = self.blockPosition();
+        BlockPos best = null;
+        double bestD = Double.MAX_VALUE;
+        for (BlockPos p : com.rlclones.ai.util.TerrainSections.positions(level, c.offset(-12, -3, -12), c.offset(12, 3, 12), item == Items.CRAFTING_TABLE ? com.rlclones.ai.util.TerrainSections.Target.TABLE : com.rlclones.ai.util.TerrainSections.Target.FURNACE)) {
+            if (level.getBlockState(p).is(want) && reachable(p)) {
+                double d = p.distSqr(c);
+                if (d < bestD) {
+                    bestD = d;
+                    best = p.immutable();
+                }
+            }
+        }
+        return best;
+    }
+
     private void placed(BlockPos spot) {
         perception.noteBlock(spot);
+        if (self.level().getBlockState(spot).getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock && furnaceBusy()) {
+            ownFurnace = spot.immutable(); // the second furnace: the next smelt goes there
+            furnace = null;
+        }
         station = spot;
         stage = 2;
         if (placeOnly) {
@@ -1049,6 +1809,11 @@ public final class Crafting {
             stage = 0;
             return;
         }
+        if (menu instanceof AbstractFurnaceMenu) {
+            self.closeContainer(); // a furnace screen left open (a smelt broken off): a crafting recipe cannot be laid out in it
+            stage = 0;
+            return;
+        }
         if (recipe == null || !(menu instanceof RecipeBookMenu<?> book)) {
             stage = 0;
             return;
@@ -1089,17 +1854,32 @@ public final class Crafting {
             menu.clicked(2, 0, ClickType.QUICK_MOVE, self);
             smelted++;
         }
+        if (menu.getSlot(1).getItem().isEmpty() && !menu.getSlot(0).getItem().isEmpty() && fuelSlot(self) >= 0) {
+            shiftClickInventorySlot(menu, fuelSlot(self)); // a batch cooking with nothing to burn (the fuel ran out): fuel first, whatever else is done
+        }
         boolean inputEmpty = menu.getSlot(0).getItem().isEmpty();
+        int cooking = menu.getSlot(0).getItem().getCount();
+        if (!inputEmpty && furnaceItem != null && menu.getSlot(0).getItem().is(furnaceItem) && !menu.getSlot(0).getItem().is(ItemTags.LOGS)) {
+            for (int i = 0; i < self.getInventory().items.size(); i++) {
+                if (self.getInventory().items.get(i).is(furnaceItem)) {
+                    shiftClickInventorySlot(menu, i); // top up the running batch
+                }
+            }
+            int added = menu.getSlot(0).getItem().getCount() - cooking;
+            if (added > 0) {
+                furnaceReadyAt += 200L * added;
+            }
+            topUpAt = self.level().getGameTime() + 200;
+            self.closeContainer();
+            return;
+        }
         // 2) load new input + fuel with shift-clicks from the inventory part of the screen
         if (inputEmpty) {
             List<Integer> todo = smeltables(self);
-            if (!todo.isEmpty()) {
-                int first = todo.get(0);
-                if (self.getInventory().items.get(first).is(ItemTags.LOGS)) {
-                    putSpareLogs(menu, first);
-                } else {
-                    shiftClickInventorySlot(menu, first);
-                }
+            if (!todo.isEmpty() && self.getInventory().items.get(todo.get(0)).is(ItemTags.LOGS)) {
+                loadSpareLogs(menu, todo.get(0), spareLogs(self));
+            } else if (!todo.isEmpty()) {
+                shiftClickInventorySlot(menu, todo.get(0));
                 int fuel = fuelSlot(self);
                 if (fuel >= 0 && menu.getSlot(1).getItem().isEmpty()) {
                     shiftClickInventorySlot(menu, fuel);
@@ -1109,6 +1889,7 @@ public final class Crafting {
         ItemStack input = menu.getSlot(0).getItem();
         if (!input.isEmpty()) {
             furnace = station;
+            furnaceItem = input.getItem();
             furnaceReadyAt = self.level().getGameTime() + 200L * input.getCount() + 20;
         } else {
             furnace = null;
@@ -1116,18 +1897,39 @@ public final class Crafting {
         self.closeContainer();
     }
 
-    /** Only the spare logs go into the furnace: pick the stack up, right-click them in one by one, put the rest back. */
-    private void putSpareLogs(AbstractContainerMenu menu, int inventoryIndex) {
-        int n = spareLogs(self);
+    /**
+     * Charcoal from {@code total} spare logs with nothing else to burn: about 3/5 go in as input and the rest as fuel (a log burns 300 ticks, a
+     * smelt takes 200: two logs of fuel for three of input). Logs go in one by one (pick the stack up, right-click them in, put the rest back).
+     */
+    private void loadSpareLogs(AbstractContainerMenu menu, int inventoryIndex, int total) {
+        Slot from = null;
         for (Slot slot : menu.slots) {
             if (slot.container == self.getInventory() && slot.getContainerSlot() == inventoryIndex) {
-                menu.clicked(slot.index, 0, ClickType.PICKUP, self);
-                for (int k = 0; k < n && !menu.getCarried().isEmpty(); k++) {
-                    menu.clicked(0, 1, ClickType.PICKUP, self); // furnace input slot
-                }
-                menu.clicked(slot.index, 0, ClickType.PICKUP, self);
-                return;
+                from = slot;
             }
+        }
+        if (from == null || total <= 0) {
+            return;
+        }
+        total = Math.min(total, from.getItem().getCount());
+        int input = Math.max(1, total * 3 / 5);
+        int fuel = Math.max(1, (2 * input + 2) / 3);
+        if (input + fuel > from.getItem().getCount()) {
+            fuel = from.getItem().getCount() - input;
+        }
+        if (fuel < 1) {
+            return; // not even one log to burn: do not load a furnace that cannot run
+        }
+        menu.clicked(from.index, 0, ClickType.PICKUP, self);
+        for (int i = 0; i < input; i++) {
+            menu.clicked(0, 1, ClickType.PICKUP, self);
+        }
+        for (int i = 0; i < fuel; i++) {
+            menu.clicked(1, 1, ClickType.PICKUP, self);
+        }
+        menu.clicked(from.index, 0, ClickType.PICKUP, self);
+        if (!menu.getCarried().isEmpty()) {
+            menu.clicked(from.index, 0, ClickType.QUICK_MOVE, self); // the rest of a stack that would not go back
         }
     }
 

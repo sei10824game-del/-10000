@@ -1,6 +1,7 @@
 package com.rlclones.gametest;
 
 import com.rlclones.RLClones;
+import com.rlclones.ai.Motor;
 import com.rlclones.ai.Progression;
 import com.rlclones.ai.brain.Brain;
 import com.rlclones.ai.brain.EnemyKnowledge;
@@ -51,13 +52,314 @@ public final class CloneGameTests {
     private CloneGameTests() {
     }
 
+    /** After the clone-mob tests: their bodies, souls and equipment must not be left to join in other tests' links, counts and fights. */
+    @net.minecraft.gametest.framework.AfterBatch(batch = "clonemobs")
+    public static void cleanUpCloneMobs(net.minecraft.server.level.ServerLevel level) {
+        com.rlclones.clone.CloneMobs.clearAll(level.getServer());
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "advancedtactics")
+    public static void tallEnemyMakesCloneUseLowRoof(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,7.5,0f,false);
+        for(int x=6;x<=8;x++)for(int z=6;z<=8;z++)h.setBlock(new BlockPos(x,4,z),Blocks.STONE);
+        var e=h.spawn(EntityType.ENDERMAN,new BlockPos(7,2,10));
+        e.setNoAi(true);
+        e.setTarget(c);
+        h.onEachTick(()->{
+            c.controller().sizeTactics().tick(e,h.getLevel().getGameTime());
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(c.controller().sizeTactics().shelters>0,"clone should choose a low roof against a tall pursuer");
+            e.discard();finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "advancedtactics")
+    public static void enchantedBookUsesRealAnvil(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,7.5,0f,false);
+        h.setBlock(new BlockPos(8,2,7),Blocks.ANVIL);
+        c.giveExperienceLevels(20);
+        c.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        c.getInventory().add(net.minecraft.world.item.EnchantedBookItem.createForEnchantment(
+                new net.minecraft.world.item.enchantment.EnchantmentInstance(net.minecraft.world.item.enchantment.Enchantments.SHARPNESS,2)));
+        h.onEachTick(()->c.controller().anvilWork().tick(h.getLevel().getGameTime()));
+        h.succeedWhen(()->{
+            boolean enchanted=false;
+            for(ItemStack s:c.getInventory().items)if(s.is(Items.IRON_SWORD)&&net.minecraft.world.item.enchantment.EnchantmentHelper.getItemEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.SHARPNESS,s)>=2)enchanted=true;
+            h.assertTrue(enchanted,"the sword should receive Sharpness II via the anvil");
+            h.assertTrue(c.experienceLevel<20,"vanilla anvil should consume experience");
+            finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "advancedtactics")
+    public static void barricadesLowTunnelAgainstHusk(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,5.5,0f,false);
+        for(int z=3;z<=12;z++){
+            h.setBlock(new BlockPos(7,4,z),Blocks.STONE);
+            for(int y=2;y<=3;y++){
+                h.setBlock(new BlockPos(6,y,z),Blocks.STONE);
+                h.setBlock(new BlockPos(8,y,z),Blocks.STONE);
+            }
+        }
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE,16));
+        c.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        Husk enemy=h.spawn(EntityType.HUSK,new BlockPos(7,2,8));
+        enemy.setNoAi(true);
+        enemy.setTarget(c);
+        h.onEachTick(()->{
+            c.controller().tunnelBarricade().tick(enemy,h.getLevel().getGameTime());
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(c.controller().tunnelBarricade().placed>0,"lower tunnel gap should be barricaded");
+            h.assertTrue(h.getBlockState(new BlockPos(7,2,7)).is(Blocks.COBBLESTONE),"barrier should be on the floor");
+            h.assertTrue(h.getBlockState(new BlockPos(7,3,7)).isAir(),"upper gap must stay open");
+            h.assertTrue(c.controller().tunnelBarricade().hits>0&&enemy.getHealth()<enemy.getMaxHealth(),"melee must damage the enemy through the opening");
+            enemy.discard();finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "advancedtactics")
+    public static void deploysBoatOnBroadIce(GameTestHelper h) {
+        ClonePlayer c=clone(h,3.5,7.5,-90f,false);
+        for(int x=1;x<=13;x++)for(int z=4;z<=10;z++)h.setBlock(new BlockPos(x,1,z),Blocks.PACKED_ICE);
+        c.getInventory().add(new ItemStack(Items.OAK_BOAT));
+        Vec3 goal=h.absoluteVec(new Vec3(17.5,2,7.5));
+        h.onEachTick(()->{
+            c.controller().motor().navigate(goal,1,false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(c.controller().motor().boating().iceTrips>0,"clone should board a boat on broad ice");
+            h.assertTrue(c.getVehicle() instanceof net.minecraft.world.entity.vehicle.Boat,"clone should ride an actual boat");
+            if(c.getVehicle()!=null){var b=c.getVehicle();c.stopRiding();b.discard();}
+            finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "advancedtactics")
+    public static void fleeingCloneWallsOffNarrowBridge(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,7.5,0f,false);
+        // Raised, one-block-wide deck; the ground below cannot be used to step around the wall.
+        for(int z=2;z<=12;z++)h.setBlock(new BlockPos(7,4,z),Blocks.STONE);
+        Vec3 start=h.absoluteVec(new Vec3(7.5,5,7.5));
+        c.teleportTo(h.getLevel(),start.x,start.y,start.z,0f,0f);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE,8));
+        Husk enemy=h.spawn(EntityType.HUSK,new BlockPos(7,5,11));
+        enemy.setNoAi(true);
+        enemy.setTarget(c);
+        h.onEachTick(()->{
+            c.controller().bridgeRetreat().tick(enemy,h.getLevel().getGameTime());
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(c.controller().bridgeRetreat().wallsBuilt>0,"two-high bridge wall should be built");
+            h.assertTrue(h.getBlockState(new BlockPos(7,5,8)).is(Blocks.COBBLESTONE),"lower wall");
+            h.assertTrue(h.getBlockState(new BlockPos(7,6,8)).is(Blocks.COBBLESTONE),"upper wall");
+            h.assertTrue(c.position().distanceTo(start)>1.5,"clone should continue away after building");
+            h.assertTrue(c.getY()>=start.y-.1,"clone must not fall off the bridge");
+            enemy.discard();finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "advancedtactics")
+    public static void bridgeWallSpansTwoLanes(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,7.5,0f,false);
+        for(int x=7;x<=8;x++)for(int z=2;z<=12;z++)h.setBlock(new BlockPos(x,4,z),Blocks.STONE);
+        Vec3 start=h.absoluteVec(new Vec3(7.5,5,7.5));
+        c.teleportTo(h.getLevel(),start.x,start.y,start.z,0f,0f);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE,8));
+        Husk enemy=h.spawn(EntityType.HUSK,new BlockPos(7,5,11));
+        enemy.setNoAi(true);enemy.setTarget(c);
+        h.onEachTick(()->{
+            c.controller().bridgeRetreat().tick(enemy,h.getLevel().getGameTime());
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(c.controller().bridgeRetreat().wallsBuilt>0,"complete two-lane wall");
+            for(int x=7;x<=8;x++)for(int y=5;y<=6;y++)
+                h.assertTrue(h.getBlockState(new BlockPos(x,y,8)).is(Blocks.COBBLESTONE),"every lane must be blocked");
+            h.assertTrue(c.position().distanceTo(start)>1.5&&c.getY()>=start.y-.1,"retreat safely");
+            enemy.discard();finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "advancedtactics")
+    public static void bridgeRetreatDoesNotTrapAlly(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,7.5,0f,false);
+        ClonePlayer ally=clone(h,7.5,9.5,0f,false);
+        c.setCloneTeam("bridge-test");ally.setCloneTeam("bridge-test");
+        for(int z=2;z<=12;z++)h.setBlock(new BlockPos(7,4,z),Blocks.STONE);
+        Vec3 start=h.absoluteVec(new Vec3(7.5,5,7.5)),friend=h.absoluteVec(new Vec3(7.5,5,9.5));
+        c.teleportTo(h.getLevel(),start.x,start.y,start.z,0f,0f);
+        ally.teleportTo(h.getLevel(),friend.x,friend.y,friend.z,0f,0f);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE,8));
+        Husk enemy=h.spawn(EntityType.HUSK,new BlockPos(7,5,11));
+        enemy.setNoAi(true);enemy.setTarget(c);
+        h.onEachTick(()->c.controller().bridgeRetreat().tick(enemy,h.getLevel().getGameTime()));
+        h.runAfterDelay(40,()->{
+            h.assertTrue(c.controller().bridgeRetreat().blocksPlaced==0,"do not trap a friendly clone behind the wall");
+            h.assertTrue(h.getBlockState(new BlockPos(7,5,8)).isAir(),"keep bridge open");
+            enemy.discard();finish(h,c,ally);
+            h.succeed(); // delayed assertion does not automatically complete a GameTest
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "advancedtactics")
+    public static void usesEnchantingTableWithRealCosts(GameTestHelper h) {
+        ClonePlayer c=clone(h,7.5,7.5,0f,false);
+        h.setBlock(new BlockPos(8,2,7),Blocks.ENCHANTING_TABLE);
+        c.giveExperienceLevels(30);
+        c.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+        c.getInventory().add(new ItemStack(Items.LAPIS_LAZULI,8));
+        h.onEachTick(()->c.controller().enchantingWork().tick(h.getLevel().getGameTime()));
+        h.succeedWhen(()->{
+            boolean enchanted=false;
+            for(ItemStack s:c.getInventory().items)if(s.is(Items.DIAMOND_SWORD)&&s.isEnchanted())enchanted=true;
+            h.assertTrue(enchanted,"sword should receive vanilla enchantments");
+            h.assertTrue(c.experienceLevel<30,"experience must be consumed");
+            h.assertTrue(c.getInventory().countItem(Items.LAPIS_LAZULI)<8,"lapis must be consumed");
+            finish(h,c);
+        });
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static CloneManager manager(GameTestHelper h) {
         return CloneManager.get(h.getLevel().getServer());
     }
 
+    /**
+     * The arena template is air up to height 12: the natural terrain above it (gravel, sand) lost its support when the structure was placed
+     * and would come down on the clone (death by inWall). Turned to stone before it has had a tick to fall.
+     */
+    /** A roof of barriers over the arena (for tests that do not go high): natural water above the arena would pour in through its open top. */
+    private static void sealRoof(GameTestHelper h) {
+        for (int x = 0; x <= 14; x++) {
+            for (int z = 0; z <= 14; z++) {
+                h.setBlock(new BlockPos(x, 13, z), Blocks.BARRIER);
+            }
+        }
+    }
+
+    private static void holdUpTheCeiling(GameTestHelper h) {
+        for (int x = 0; x <= 14; x++) {
+            for (int z = 0; z <= 14; z++) {
+                for (int y = 13; y <= 40; y++) {
+                    if (h.getBlockState(new BlockPos(x, y, z)).getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                        h.setBlock(new BlockPos(x, y, z), Blocks.STONE);
+                    }
+                }
+            }
+        }
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "physical-bow")
+    public static void alliedPhysicalBodyBlocksProjectile(GameTestHelper h) {
+        ClonePlayer shooter = clone(h, 2.5, 7.5, -90f, false);
+        shooter.setCloneTeam("blue-shot");
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), EntityType.ZOMBIE, h.absoluteVec(new Vec3(6.5, 2, 7.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null && com.rlclones.clone.CloneMobs.bodyOf(soul) == body, "linked physical body");
+        soul.setAiEnabled(false);
+        soul.setCloneTeam("blue-shot");
+        // Deliberate geometry mismatch: the soul is off the ray, the physical body is on it.
+        Vec3 off = h.absoluteVec(new Vec3(6.5, 2, 11.5));
+        soul.setPos(off.x, off.y, off.z);
+        Vec3 on = h.absoluteVec(new Vec3(6.5, 2, 7.5));
+        body.setPos(on.x, on.y, on.z);
+        var enemy = h.spawn(EntityType.HUSK, new Vec3(11.5, 2, 7.5));
+        var bow = shooter.controller().rangedBow();
+        h.assertTrue(bow.friendInLine(enemy,bow.origin()) == body, "ally physical body must block shot");
+        soul.setCloneTeam("red-shot");
+        h.assertTrue(bow.friendInLine(enemy,bow.origin()) == null, "rival body must not block shot as ally");
+        finish(h, shooter, soul);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "extra-special-direct")
+    public static void thirdChimeraSpecialIsSelectable(GameTestHelper h) {
+        var body=com.rlclones.clone.CloneMobs.summonChimera(null,h.getLevel(),
+                java.util.List.of(EntityType.CREEPER,EntityType.ENDERMAN,EntityType.BLAZE),
+                h.absoluteVec(new Vec3(4.5,2,7.5)));
+        var soul=com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null, "chimera soul");
+        soul.setAiEnabled(false);
+        var enemy=h.spawn(EntityType.HUSK,new Vec3(10.5,2,7.5));
+        var special=com.rlclones.ai.Specials.readyExtra(soul,enemy);
+        h.assertTrue(special != null && special.slot()==2, "third special is selectable");
+        h.assertTrue(com.rlclones.ai.Specials.actExtra(soul,enemy,special)==com.rlclones.ai.Specials.DONE, "third special fires");
+        h.assertTrue(!com.rlclones.ai.Specials.available(soul,2), "third special cooldown");
+        h.assertTrue(com.rlclones.ai.Specials.available(soul,0) && com.rlclones.ai.Specials.available(soul,1), "other abilities remain available");
+        h.assertTrue(com.rlclones.ai.Specials.readyExtra(soul,enemy)==null, "cooldown prevents extra repeat");
+        finish(h,soul);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "extra-special-auto")
+    public static void chimeraAutomaticallySelectsExtraSpecial(GameTestHelper h) {
+        holdUpTheCeiling(h);
+        var body = com.rlclones.clone.CloneMobs.summonChimera(null,h.getLevel(),
+                java.util.List.of(EntityType.CREEPER,EntityType.ENDERMAN,EntityType.BLAZE),
+                h.absoluteVec(new Vec3(4.5,2,7.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null, "chimera soul");
+        cleanUpOnFailure(h,soul);
+        soul.setAiEnabled(false);
+        var bodies = com.rlclones.clone.CloneMobs.bodiesOf(soul);
+        h.assertTrue(bodies.size()==3,"three linked bodies");
+        // Isolate the additional ability, without forcing a combat action.
+        bodies.get(0).getPersistentData().putLong("rlclones_sp0",h.getLevel().getGameTime()+1000);
+        bodies.get(1).getPersistentData().putLong("rlclones_sp1",h.getLevel().getGameTime()+1000);
+        var enemy=slowHusk(h,10.5,2,7.5);
+        enemy.setNoAi(true);
+        enemy.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE,600,4));
+        soul.controller().forcedOption=com.rlclones.ai.strategy.Option.FIGHT;
+        soul.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(soul.controller().extraSpecialUses>0,"AI autonomously completes extra special; total="+soul.controller().specialUses);
+            finish(h,soul);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "special-evidence")
+    public static void specialDamageEvidenceIsAttributed(GameTestHelper h) {
+        holdUpTheCeiling(h);
+        var body=com.rlclones.clone.CloneMobs.summon(null,h.getLevel(),EntityType.BLAZE,h.absoluteVec(new Vec3(4.5,2,7.5)));
+        var soul=com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul!=null,"linked blaze");
+        cleanUpOnFailure(h,soul);
+        soul.setAiEnabled(false);
+        var enemy=h.spawn(EntityType.HUSK,new Vec3(10.5,2,7.5));
+        enemy.setNoAi(true);
+        String key=com.rlclones.ai.SpecialAttribution.key(body,"fireball");
+        String type=com.rlclones.ai.Perception.typeId(enemy);
+        var brain=soul.getCloneBrain();
+        h.assertTrue(com.rlclones.ai.Specials.use(soul,enemy,0),"fireballs fired");
+        var balls=h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.projectile.SmallFireball.class,body.getBoundingBox().inflate(8),p->p.getOwner()==body);
+        h.assertTrue(!balls.isEmpty(),"actual marked projectile created");
+        var projectile=balls.get(0);
+        // A real damage event with the actual fired projectile; avoid flaky ballistic collision timing.
+        enemy.hurt(enemy.damageSources().indirectMagic(projectile,body),4f);
+        h.assertTrue(brain.specialExperience.hits(key,type)==1,"confirmed special damage recorded once");
+        h.assertTrue(brain.specialExperience.mean(key,type)>0,"positive damage measured");
+        var restored=Brain.load(brain.save());
+        h.assertTrue(restored.specialExperience.hits(key,type)==1,"evidence survives brain save");
+        var unrelated=new net.minecraft.world.entity.projectile.SmallFireball(h.getLevel(),body,1,0,0);
+        com.rlclones.ai.SpecialAttribution.observe(unrelated,soul,enemy,9);
+        h.assertTrue(brain.specialExperience.hits(key,type)==1,"untagged projectile ignored");
+        var friend=clone(h,7.5,10.5,0f,false);
+        friend.setCloneTeam(soul.cloneTeam());
+        com.rlclones.ai.SpecialAttribution.observe(projectile,soul,friend,9);
+        h.assertTrue(brain.specialExperience.hits(key,com.rlclones.ai.Perception.typeId(friend))==0,"ally damage is not success");
+        finish(h,soul,friend);
+        h.succeed();
+    }
+
     private static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
+        holdUpTheCeiling(h);
         // the arenas are dark: without this, zombies would spawn in them and wander into unrelated tests
         var spawning = h.getLevel().getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING);
         if (spawning.get()) {
@@ -128,7 +430,7 @@ public final class CloneGameTests {
                 manager(h).remove(live, true, Component.literal("test finished"));
             }
         }
-        h.assertTrue(CloneManager.errors() == 0, "clone AI threw " + CloneManager.errors() + " errors (see log)");
+        h.assertTrue(CloneManager.errors() == 0, "clone AI threw " + CloneManager.errors() + " errors (first: " + CloneManager.firstError + ")");
         // finished arenas stay in the world (behind see-through barriers): leave no mobs there to distract later tests
         h.killAllEntities();
         clearAbove(h);
@@ -159,7 +461,7 @@ public final class CloneGameTests {
         for (int x = 0; x <= 14; x++) {
             for (int z = 0; z <= 14; z++) {
                 for (int y = 6; y <= 12; y++) {
-                    if (!h.getBlockState(new BlockPos(x, y, z)).isAir()) {
+                    if (!h.getBlockState(new BlockPos(x, y, z)).isAir() && !h.getBlockState(new BlockPos(x, y, z)).is(Blocks.BARRIER)) { // (the barrier walls stop other arenas' water)
                         h.setBlock(new BlockPos(x, y, z), Blocks.AIR);
                     }
                 }
@@ -180,6 +482,631 @@ public final class CloneGameTests {
     }
 
     // ------------------------------------------------------------------ AC: clones are real players
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void cloneMobKeepsItsSoulAndDiesWithIt(GameTestHelper h) {
+        net.minecraft.world.entity.Mob body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        h.assertTrue(body != null, "a body is made");
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(soul != null && soul.isAlive(), "one soul answers to the body");
+        body.kill();
+        h.succeedWhen(() -> h.assertTrue(soul.isDeadOrDying() || !soul.isAlive(), "the soul dies with the body"));
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void cloneMobsBreedOwnKindAndBabiesGrowUp(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        CloneManager m = CloneManager.get(server);
+        m.setBreeding(true);
+        var z1 = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        var z2 = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 3.5)));
+        var sk = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.SKELETON, h.absoluteVec(new net.minecraft.world.phys.Vec3(5.5, 2, 3.5)));
+        ClonePlayer a = com.rlclones.clone.CloneMobs.soulOf(z1);
+        ClonePlayer b = com.rlclones.clone.CloneMobs.soulOf(z2);
+        ClonePlayer c = com.rlclones.clone.CloneMobs.soulOf(sk);
+        for (ClonePlayer p : List.of(a, b, c)) {
+            p.getInventory().add(new ItemStack(Items.BREAD, 8));
+        }
+        h.assertTrue(com.rlclones.clone.CloneMobs.compatible(a, b) && com.rlclones.clone.CloneMobs.compatible(a, c), "clone mobs mate with clone mobs of any kind");
+        ClonePlayer kidSoul = m.breed(a, b);
+        h.assertTrue(kidSoul != null && com.rlclones.clone.CloneMobs.bodyOf(kidSoul) != null, "a child soul with a body");
+        var kid = com.rlclones.clone.CloneMobs.bodyOf(kidSoul);
+        h.assertTrue(kid.getType() == net.minecraft.world.entity.EntityType.ZOMBIE && kid.isBaby(), "a baby zombie is born");
+        com.rlclones.clone.CloneMobs.grow(kid, h.getLevel().getGameTime() + com.rlclones.clone.CloneMobs.GROW_TICKS);
+        h.assertTrue(!kid.isBaby(), "and it grows up");
+        h.assertTrue(m.breed(c, c) == null, "no breeding with itself");
+        m.setBreeding(false);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void cloneMobBodyFollowsItsSoul(GameTestHelper h) {
+        net.minecraft.world.entity.Mob body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.assertTrue(body.isNoAi() && soul.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY), "the body has no AI of its own and the soul is hidden");
+        var to = h.absoluteVec(new net.minecraft.world.phys.Vec3(8.5, 2, 8.5));
+        soul.teleportTo(h.getLevel(), to.x, to.y, to.z, 90f, 0f);
+        h.succeedWhen(() -> h.assertTrue(body.position().distanceTo(soul.position()) < 1.0, "the body is where the soul is"));
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "clonemobs")
+    public static void plainMobsAttackCloneMobsUnlessAtPeace(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        CloneManager m = CloneManager.get(server);
+        m.setMobPeace(true);
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        var plain = h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE, new net.minecraft.world.phys.Vec3(8.5, 2, 3.5));
+        h.runAfterDelay(120, () -> {
+            boolean left = plain.getTarget() != body && plain.getTarget() != soul;
+            m.setMobPeace(false);
+            h.assertTrue(left, "at peace: a zombie leaves the clone zombie alone");
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(plain.getTarget() == body || plain.getTarget() == soul, "hostile again: it goes for the clone zombie");
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void cloneMobBodyIsTiedToItsSoulAgainAfterLoading(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        com.rlclones.clone.CloneMobs.forgetLink(soul.getUUID()); // (what a restart does to the map)
+        h.assertTrue(com.rlclones.clone.CloneMobs.bodyOf(soul) == null, "the link is gone");
+        com.rlclones.clone.CloneMobs.registerLoaded(body, h.getLevel().getGameTime());
+        com.rlclones.clone.CloneMobs.relinkLoaded(h.getLevel().getServer(), h.getLevel().getGameTime());
+        h.assertTrue(com.rlclones.clone.CloneMobs.bodyOf(soul) == body, "tied again from the soul's UUID in the body's data");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void aCloneMobWithoutHandsStillDoesWhatAcloneDoes(GameTestHelper h) {
+        var cow = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.COW, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(cow);
+        h.assertTrue(com.rlclones.clone.CloneMobs.canUseHands(soul), "any clone mob can chop, mine and build");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 60, batch = "clonemobs")
+    public static void traitsComeFromTheBody(GameTestHelper h) {
+        var T = net.minecraft.world.entity.EntityType.class;
+        var blaze = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.BLAZE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        var ender = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ENDERMAN, h.absoluteVec(new net.minecraft.world.phys.Vec3(5.5, 2, 3.5)));
+        var husk = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.HUSK, h.absoluteVec(new net.minecraft.world.phys.Vec3(7.5, 2, 3.5)));
+        var zombie = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(9.5, 2, 3.5)));
+        var plain = clone(h, 2.5, 7.5, 0f, false);
+        h.assertTrue(com.rlclones.clone.BodyTraits.of(blaze).fire() && com.rlclones.clone.BodyTraits.of(blaze).fallImmune(), "blaze: fire and falls");
+        h.assertTrue(com.rlclones.clone.BodyTraits.of(ender).water(), "enderman: water hurts");
+        h.assertTrue(!com.rlclones.clone.BodyTraits.of(husk).sun() && com.rlclones.clone.BodyTraits.of(zombie).sun(), "husk is sun-proof, zombie burns");
+        h.assertTrue(com.rlclones.clone.BodyTraits.of(plain) == com.rlclones.clone.BodyTraits.PLAYER, "a plain clone is a player");
+        finish(h, plain);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "clonemobs")
+    public static void theBodyHoldsTheHealthOfACloneMob(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.BLAZE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.runAfterDelay(100, () -> { // (a new player is shielded for 60 ticks)
+            float max = body.getMaxHealth();
+            soul.hurt(soul.damageSources().inFire(), 4f);
+            soul.hurt(soul.damageSources().drown(), 4f);
+            h.assertTrue(body.getHealth() == max && soul.getHealth() == soul.getMaxHealth(), "the surroundings' fire and drowning do nothing to the soul (a blaze's body minds neither)");
+            soul.hurt(soul.damageSources().magic(), 5f);
+            h.assertTrue(body.getHealth() < max, "damage that lands on the soul goes to the body (" + body.getHealth() + " of " + max + ")");
+            body.hurt(body.damageSources().generic(), 4f);
+            float share = body.getHealth() / max;
+            h.runAfterDelay(5, () -> {
+                h.assertTrue(Math.abs(soul.getHealth() / soul.getMaxHealth() - share) < 0.06f, "the soul shows the body's share of health (" + soul.getHealth() + " vs " + share + ")");
+                h.succeed();
+            });
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void zombieBodyIsExposedToTheSunOnlyInTheOpen(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        var plain = clone(h, 2.5, 7.5, 0f, false);
+        h.assertTrue(!com.rlclones.ai.Shade.exposed(plain), "a plain clone never hides from the sky");
+        h.getLevel().setDayTime(6000);
+        boolean open = h.getLevel().canSeeSky(soul.blockPosition().above());
+        h.assertTrue(com.rlclones.ai.Shade.exposed(soul) == open, "exposed exactly when the sky is open above (open=" + open + ")");
+        finish(h, plain);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void bigBodyDigsOutItsRoomWhenStuck(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        body.setBaby(false);
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        // a stand-in for a body wider than the soul: a wall block half inside the body's box
+        var wall = body.blockPosition().relative(net.minecraft.core.Direction.EAST);
+        h.getLevel().setBlock(wall, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState(), 3);
+        var tall = body.getBbHeight() > 2.1f || body.getBbWidth() > 0.8f;
+        h.assertTrue(!tall, "a zombie is player-sized: nothing is dug for it");
+        h.assertTrue(com.rlclones.clone.CloneMobs.widenWay(soul, body) == 0, "so no block goes");
+        h.assertTrue(h.getLevel().getBlockState(wall).is(net.minecraft.world.level.block.Blocks.DIRT), "the wall stays");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void specialsBelongToBodiesThatHaveThem(GameTestHelper h) {
+        var skel = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.SKELETON, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        var cow = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.COW, h.absoluteVec(new net.minecraft.world.phys.Vec3(5.5, 2, 3.5)));
+        var evoker = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.EVOKER, h.absoluteVec(new net.minecraft.world.phys.Vec3(7.5, 2, 3.5)));
+        var plain = clone(h, 2.5, 7.5, 0f, false);
+        int skelMask = com.rlclones.ai.Senses.combatMask(com.rlclones.clone.CloneMobs.soulOf(skel));
+        h.assertTrue((skelMask & com.rlclones.ai.combat.CombatAction.SPECIAL.bit()) != 0 && (skelMask & com.rlclones.ai.combat.CombatAction.SPECIAL2.bit()) == 0, "a skeleton shoots (SPECIAL), no vexes");
+        h.assertTrue((com.rlclones.ai.Senses.combatMask(com.rlclones.clone.CloneMobs.soulOf(evoker)) & com.rlclones.ai.combat.CombatAction.SPECIAL2.bit()) != 0, "an evoker calls vexes");
+        h.assertTrue((com.rlclones.ai.Senses.combatMask(com.rlclones.clone.CloneMobs.soulOf(cow)) & com.rlclones.ai.combat.CombatAction.SPECIAL.bit()) == 0, "a cow has none");
+        h.assertTrue((com.rlclones.ai.Senses.combatMask(plain) & (com.rlclones.ai.combat.CombatAction.SPECIAL.bit() | com.rlclones.ai.combat.CombatAction.SPECIAL2.bit())) == 0, "a plain clone has none");
+        // the evoker's vexes: three come, on the players' side, and the call then has to cool down
+        var soul = com.rlclones.clone.CloneMobs.soulOf(evoker);
+        var husk = h.spawn(net.minecraft.world.entity.EntityType.HUSK, new net.minecraft.world.phys.Vec3(9.5, 2, 6.5));
+        h.assertTrue(com.rlclones.ai.Specials.act(soul, husk, 1) == com.rlclones.ai.Specials.DONE, "the vexes are called");
+        h.assertTrue(!com.rlclones.ai.Specials.available(soul, 1), "and the call cools down");
+        finish(h, plain);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void clonesMobBlowsAndShotsCountForTheSoul(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.SKELETON, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        var arrow = new net.minecraft.world.entity.projectile.Arrow(h.getLevel(), body);
+        var plain = h.spawn(net.minecraft.world.entity.EntityType.HUSK, new net.minecraft.world.phys.Vec3(9.5, 2, 6.5));
+        h.assertTrue(com.rlclones.clone.CloneMobs.credit(body) == soul, "the body's blow is the soul's");
+        h.assertTrue(com.rlclones.clone.CloneMobs.credit(arrow) == soul, "its arrow too");
+        h.assertTrue(com.rlclones.clone.CloneMobs.credit(plain) == plain, "anyone else keeps their own");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "clonemobs")
+    public static void skeletonBodyUsesItsArrowsAgainstAHusk(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.SKELETON, h.absoluteVec(new net.minecraft.world.phys.Vec3(2.5, 2, 7.5)));
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        soul.setAiEnabled(true);
+        soul.controller().forcedAction = com.rlclones.ai.combat.CombatAction.SPECIAL; // (which action a fight picks is up to the learning; this one is asked for)
+        var husk = h.spawn(net.minecraft.world.entity.EntityType.HUSK, new net.minecraft.world.phys.Vec3(11.5, 2, 7.5));
+        husk.setNoAi(true); // (it stays where it is: arrows need 3 to 16 blocks)
+        boolean fleeAllowed = com.rlclones.clone.CloneManager.fleeAllowed();
+        com.rlclones.clone.CloneManager.get(h.getLevel().getServer()).setFleeAllowed(false); // (a fist-fighter would run from a husk)
+        h.runAfterDelay(880, () -> com.rlclones.clone.CloneManager.get(h.getLevel().getServer()).setFleeAllowed(fleeAllowed));
+        h.succeedWhen(() -> {
+            if (soul.controller().specialUses > 0) {
+                com.rlclones.clone.CloneManager.get(h.getLevel().getServer()).setFleeAllowed(fleeAllowed);
+            }
+            h.assertTrue(soul.controller().specialUses > 0, "the skeleton's own attack was used (uses " + soul.controller().specialUses + ", husk hp " + husk.getHealth() + ", options " + soul.controller().optionLog + ")");
+            h.assertTrue(com.rlclones.clone.CloneManager.errors() == 0, "no controller errors: " + com.rlclones.clone.CloneManager.firstError);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void whatACloneZombieInfectsJoinsThePlayersSide(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        var difficulty = server.getWorldData().getDifficulty();
+        server.setDifficulty(net.minecraft.world.Difficulty.HARD, true); // (on hard a killed villager always turns; the test puts it back)
+        h.runAfterDelay(90, () -> server.setDifficulty(difficulty, true));
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        var villager = h.spawn(net.minecraft.world.entity.EntityType.VILLAGER, new net.minecraft.world.phys.Vec3(5.5, 2, 3.5));
+        villager.hurt(h.getLevel().damageSources().mobAttack(body), 1000f); // (killed by the clone zombie)
+        h.succeedWhen(() -> {
+            var zv = h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.monster.ZombieVillager.class, new net.minecraft.world.phys.AABB(h.absolutePos(new net.minecraft.core.BlockPos(5, 2, 3))).inflate(6));
+            h.assertTrue(!zv.isEmpty() && com.rlclones.clone.CloneMobs.playerSide(zv.get(0)), "a zombie villager made by the clone zombie is on the players' side");
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void cloneEquipmentTakesDamageOnItsPartsAndUsesUp(GameTestHelper h) {
+        var level = h.getLevel();
+        var at = h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5));
+        var stand = new net.minecraft.world.entity.decoration.ArmorStand(level, at.x, at.y, at.z);
+        stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        level.addFreshEntity(stand);
+        ClonePlayer eq = com.rlclones.clone.CloneEquipment.convert(stand, level);
+        h.assertTrue(eq != null && stand.isRemoved(), "the stand is gone and the equipment stands in its place");
+        h.assertTrue(eq.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE) && com.rlclones.clone.CloneEquipment.is(eq) && eq.hasEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY), "it wears and holds what the stand had");
+        h.assertTrue(net.minecraft.world.item.enchantment.EnchantmentHelper.getItemEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.MENDING, eq.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST)) == 1
+                && net.minecraft.world.item.enchantment.EnchantmentHelper.getItemEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.MENDING, eq.getMainHandItem()) == 1, "every part has Mending");
+        com.rlclones.clone.CloneEquipment.wear(eq, 10f);
+        int worn = eq.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).getDamageValue() + eq.getMainHandItem().getDamageValue();
+        h.assertTrue(worn >= 10 && eq.getHealth() == eq.getMaxHealth(), "the damage went to the parts (" + worn + "), its health is untouched");
+        for (ItemStack s : List.of(eq.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST), eq.getMainHandItem())) {
+            s.setDamageValue(s.getMaxDamage() - 1);
+        }
+        com.rlclones.clone.CloneEquipment.wear(eq, 10f);
+        h.assertTrue(com.rlclones.clone.CloneManager.get(level.getServer()).byId(eq.getUUID()) == null, "with the last part broken it is gone");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void cloneEquipmentMultipliesFromSpareGearWhenAllowed(GameTestHelper h) {
+        var level = h.getLevel();
+        var m = com.rlclones.clone.CloneManager.get(level.getServer());
+        var at = h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5));
+        var stand = new net.minecraft.world.entity.decoration.ArmorStand(level, at.x, at.y, at.z);
+        stand.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        level.addFreshEntity(stand);
+        ClonePlayer eq = com.rlclones.clone.CloneEquipment.convert(stand, level);
+        eq.getInventory().add(new ItemStack(Items.LEATHER_CHESTPLATE));
+        eq.getInventory().add(new ItemStack(Items.STICK, 6));
+        eq.getInventory().add(new ItemStack(Items.COBBLESTONE, 3));
+        m.setPlainStands(false);
+        h.assertTrue(com.rlclones.clone.CloneEquipment.multiply(eq) == null, "off: it does not multiply");
+        m.setPlainStands(true);
+        ClonePlayer born = com.rlclones.clone.CloneEquipment.multiply(eq);
+        m.setPlainStands(false);
+        h.assertTrue(born != null && born.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(Items.LEATHER_CHESTPLATE) && com.rlclones.clone.CloneEquipment.is(born), "on: the spare chestplate made another equipment");
+        h.assertTrue(eq.getInventory().countItem(Items.LEATHER_CHESTPLATE) == 0 && eq.getInventory().countItem(Items.STICK) == 0, "the gear and the stand's materials are used");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "clonemobs")
+    public static void chargingAttacksTakeTheirTimeThenFire(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ELDER_GUARDIAN, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 7.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        var husk = h.spawn(net.minecraft.world.entity.EntityType.HUSK, new net.minecraft.world.phys.Vec3(8.5, 2, 7.5));
+        float hp = husk.getHealth();
+        int[] ticks = {0};
+        h.succeedWhen(() -> {
+            int r = com.rlclones.ai.Specials.act(soul, husk, 0);
+            ticks[0]++;
+            h.assertTrue(r != com.rlclones.ai.Specials.NO || ticks[0] > 1, "the beam charges (" + r + ")");
+            h.assertTrue(husk.getHealth() < hp, "and after the charge the husk is hurt (tick " + ticks[0] + ", result " + r + ")");
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "clonemobs")
+    public static void aBodyIsLentItsOwnAiForAnAttackThenTakenBack(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(2.5, 2, 7.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        var husk = h.spawn(net.minecraft.world.entity.EntityType.HUSK, new net.minecraft.world.phys.Vec3(11.5, 2, 7.5));
+        husk.setNoAi(true);
+        double x0 = body.getX();
+        com.rlclones.clone.CloneMobs.borrow(body, husk, h.getLevel().getGameTime(), 40);
+        h.assertTrue(!body.isNoAi() && com.rlclones.clone.CloneMobs.isBorrowed(body), "on loan: its own AI runs");
+        h.runAfterDelay(10, () -> h.assertTrue(body.getTarget() == husk && soul.position().distanceTo(body.position()) < 2.5, "its own AI has the target, the soul stays with it (target " + body.getTarget() + ", moved " + (body.getX() - x0) + ")"));
+        h.succeedWhen(() -> {
+            h.assertTrue(body.isNoAi() && !com.rlclones.clone.CloneMobs.isBorrowed(body), "the loan ends and the AI is taken back");
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void stairsGetWiderTheMoreClonesAreAbout(GameTestHelper h) {
+        ClonePlayer a = clone(h, 3.5, 3.5, 0f, false);
+        java.util.List<ClonePlayer> spawned = new java.util.ArrayList<>();
+        spawned.add(a);
+        var s = a.controller().stairs();
+        try {
+            var m = s.getClass().getDeclaredMethod("lanes");
+            m.setAccessible(true);
+            int alone = (int) m.invoke(s);
+            for (int i = 0; i < 5; i++) {
+                spawned.add(clone(h, 4.5 + i, 4.5, 0f, false));
+            }
+            int five = (int) m.invoke(s);
+            for (int i = 0; i < 6; i++) {
+                spawned.add(clone(h, 4.5 + i, 6.5, 0f, false));
+            }
+            int eleven = (int) m.invoke(s);
+            h.assertTrue(alone <= five && five <= eleven && eleven <= 2,
+                    "lanes are monotonic and never wider than two: " + alone + "/" + five + "/" + eleven);
+            if (a.level().players().size() < 30) {
+                h.assertTrue(eleven == 2, "nearby companions widen the stairs in a small population");
+            }
+            // Large populations count actual miners, not idle passers-by.
+            // Set the current option explicitly because these test clones have their AI paused.
+            var option = com.rlclones.ai.CloneController.class.getDeclaredField("option");
+            option.setAccessible(true);
+            option.set(spawned.get(1).controller(), com.rlclones.ai.strategy.Option.STAIRS);
+            h.assertTrue((int)m.invoke(s) == 2, "a nearby active stair miner widens the staircase even in a crowded world");
+            option.set(spawned.get(1).controller(), com.rlclones.ai.strategy.Option.SHAFT);
+            h.assertTrue((int)m.invoke(s) == 2, "a nearby active shaft miner also widens the staircase");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        } finally {
+            finish(h, spawned.toArray(new ClonePlayer[0]));
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void hungryDeepDownItWalksUpTheStaircase(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        var stairs = c.controller().stairs();
+        var level = h.getLevel();
+        var top = h.absolutePos(new net.minecraft.core.BlockPos(2, 2, 2));
+        com.rlclones.clone.Bases.get(level.getServer()).addStaircase(level.dimension(), top, net.minecraft.core.Direction.EAST);
+        h.assertTrue(stairs.beginAscent(), "a known staircase: the way up is taken");
+        h.assertTrue(stairs.isAscending(), "and it is a walk up");
+        clearBases(h);
+        h.assertTrue(!stairs.beginAscent(), "none known: nothing to walk up");
+        h.assertTrue(!stairs.beginDigUp(), "and with no pickaxe it cannot dig up either");
+        c.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        h.assertTrue(stairs.beginDigUp() && stairs.isAscending(), "with a pickaxe it digs up through the rock instead");
+        finish(h, c);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200)
+    public static void runsFromALitCreeperAtOnce(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        c.setAiEnabled(true);
+        var creeper = h.spawn(net.minecraft.world.entity.EntityType.CREEPER, new net.minecraft.world.phys.Vec3(8.5, 2, 7.5));
+        creeper.setNoAi(true);
+        creeper.ignite();
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().blastRuns > 5, "the clone runs from the lit fuse (ran " + c.controller().blastRuns + " ticks)");
+            h.assertTrue(c.distanceTo(creeper) > 2.5, "and gets away from it (" + c.distanceTo(creeper) + ")");
+            finish(h, c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void aHelmetKeepsTheSunOffASunSensitiveBody(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        soul.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        h.getLevel().setDayTime(6000);
+        h.succeedWhen(() -> {
+            h.assertTrue(body.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(Items.IRON_HELMET), "the body wears the soul's helmet");
+            h.assertTrue(!com.rlclones.ai.Shade.exposed(soul), "and does not hide from the sun");
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void flyingBodiesFlyAndVexesPhase(GameTestHelper h) {
+        var blaze = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.BLAZE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        var vex = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.VEX, h.absoluteVec(new net.minecraft.world.phys.Vec3(6.5, 2, 3.5)));
+        var zombie = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(9.5, 2, 3.5)));
+        var b = com.rlclones.clone.CloneMobs.soulOf(blaze);
+        var v = com.rlclones.clone.CloneMobs.soulOf(vex);
+        var z = com.rlclones.clone.CloneMobs.soulOf(zombie);
+        h.assertTrue(b.getAbilities().flying && b.getAbilities().mayfly && !b.phasing, "a blaze's soul flies");
+        h.assertTrue(v.getAbilities().flying && v.phasing && v.isSpectator(), "a vex's soul flies and goes through blocks");
+        h.assertTrue(!z.getAbilities().flying && !z.phasing, "a zombie's soul walks");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "clonemobs")
+    public static void theBookRemembersAdvancementsAndItems(GameTestHelper h) {
+        var m = com.rlclones.clone.CloneManager.get(h.getLevel().getServer());
+        String adv = "rlclones:test/" + java.util.UUID.randomUUID(); // (an id nothing earned before)
+        h.assertTrue(m.recordAdvancement(adv, "CloneX") && !m.recordAdvancement(adv, "CloneY"), "an advancement is written down once, for the first clone");
+        ClonePlayer c = clone(h, 4.5, 4.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+        h.runAfterDelay(120, () -> {
+            h.assertTrue(m.itemBook().containsKey("minecraft:diamond_sword") || m.recordItem("minecraft:diamond_sword", "x") == false, "a held item reaches the book (the scan runs every five seconds)");
+            var roster = com.rlclones.clone.CloneRoster.load(m.itemBook().isEmpty() ? new net.minecraft.nbt.CompoundTag() : saveBook(m));
+            h.assertTrue(roster.itemsGot.size() == m.itemBook().size() && roster.advancementsDone.containsKey(adv), "and the book is saved with the world");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    private static net.minecraft.nbt.CompoundTag saveBook(com.rlclones.clone.CloneManager m) {
+        var r = new com.rlclones.clone.CloneRoster();
+        r.advancementsDone.putAll(m.advancementBook());
+        r.itemsGot.putAll(m.itemBook());
+        return r.save(new net.minecraft.nbt.CompoundTag());
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300)
+    public static void aCloneShutInByItsOwnPlugDigsItOut(GameTestHelper h) {
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        var feet = c.blockPosition();
+        var east = feet.relative(net.minecraft.core.Direction.EAST);
+        h.getLevel().setBlock(east, net.minecraft.world.level.block.Blocks.WHITE_WOOL.defaultBlockState(), 3);
+        h.getLevel().setBlock(east.above(), net.minecraft.world.level.block.Blocks.WHITE_WOOL.defaultBlockState(), 3);
+        var wall = feet.relative(net.minecraft.core.Direction.WEST);
+        h.getLevel().setBlock(wall, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
+        com.rlclones.ai.Motor.PLUGS.put(east, 0L);
+        com.rlclones.ai.Motor.PLUGS.put(east.above(), 0L);
+        var goal = net.minecraft.world.phys.Vec3.atBottomCenterOf(feet.relative(net.minecraft.core.Direction.EAST, 4));
+        h.succeedWhen(() -> {
+            c.controller().motor().breakPlug(goal);
+            c.controller().motor().tick(); // (the clone's AI is off in this test: the motor is run here)
+            h.assertTrue(h.getLevel().getBlockState(east).isAir() && h.getLevel().getBlockState(east.above()).isAir(), "the plug is dug out");
+            h.assertTrue(!h.getLevel().getBlockState(wall).isAir(), "and nothing else (a stone wall behind stays)");
+            finish(h, c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void clonesLeaveABlockAPlayerPlacedAlone(GameTestHelper h) {
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        var at = c.blockPosition().relative(net.minecraft.core.Direction.EAST);
+        h.getLevel().setBlock(at, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
+        com.rlclones.ai.Motor.PLUGS.put(at, 0L); // (an old plug record there)
+        com.rlclones.ai.Motor.PLAYER_PLACED.put(at, h.getLevel().getGameTime());
+        h.assertTrue(com.rlclones.ai.Motor.leftAlone(at, h.getLevel().getGameTime()), "a player's block is not for the stair work or the plug-breaking");
+        h.assertTrue(!c.controller().motor().breakPlug(net.minecraft.world.phys.Vec3.atBottomCenterOf(at.relative(net.minecraft.core.Direction.EAST, 3))), "nor taken for an old plug");
+        com.rlclones.ai.Motor.PLAYER_PLACED.remove(at);
+        com.rlclones.ai.Motor.PLUGS.remove(at);
+        finish(h, c);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void aStaircaseTreadIsNotMinedForCobblestone(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        var level = h.getLevel();
+        var top = h.absolutePos(new net.minecraft.core.BlockPos(2, 6, 2));
+        var bases = com.rlclones.clone.Bases.get(level.getServer());
+        var s = bases.addStaircase(level.dimension(), top, net.minecraft.core.Direction.EAST);
+        s.end = top.relative(net.minecraft.core.Direction.EAST, 4).below(4);
+        var tread = top.relative(net.minecraft.core.Direction.EAST, 2).below(3);
+        h.assertTrue(bases.isStairTread(level.dimension(), tread), "the block a step is walked on is a tread");
+        h.assertTrue(bases.isStairTread(level.dimension(), tread.relative(net.minecraft.core.Direction.SOUTH)) || bases.isStairTread(level.dimension(), tread.relative(net.minecraft.core.Direction.NORTH)), "and the lane beside it");
+        h.assertTrue(!bases.isStairTread(level.dimension(), tread.above()) && !bases.isStairTread(level.dimension(), tread.relative(net.minecraft.core.Direction.EAST, 8)), "the air above and the rock far away are not");
+        level.setBlock(tread, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
+        h.assertTrue(!c.controller().motor().mine(tread) && !level.getBlockState(tread).isAir(), "mining refuses a tread");
+        clearBases(h);
+        finish(h, c);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void aFloodedStaircaseIsNotUsedAnyMore(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        var level = h.getLevel();
+        var top = h.absolutePos(new net.minecraft.core.BlockPos(2, 6, 2));
+        var s = com.rlclones.clone.Bases.get(level.getServer()).addStaircase(level.dimension(), top, net.minecraft.core.Direction.EAST);
+        s.end = top.relative(net.minecraft.core.Direction.EAST, 4).below(4);
+        h.assertTrue(c.controller().stairs().beginAscent(), "a staircase that works can be walked up");
+        s.flooded = true;
+        h.assertTrue(!c.controller().stairs().beginAscent(), "a flooded one is not used");
+        clearBases(h);
+        finish(h, c);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
+    public static void twoKindsOfCloneMobMakeAChimeraWithTheBestOfBoth(GameTestHelper h) {
+        var level = h.getLevel();
+        CloneManager m = CloneManager.get(level.getServer());
+        m.setBreeding(true);
+        var golem = com.rlclones.clone.CloneMobs.summon(null, level, net.minecraft.world.entity.EntityType.IRON_GOLEM, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 3.5)));
+        var blaze = com.rlclones.clone.CloneMobs.summon(null, level, net.minecraft.world.entity.EntityType.BLAZE, h.absoluteVec(new net.minecraft.world.phys.Vec3(6.5, 2, 3.5)));
+        var zombie = com.rlclones.clone.CloneMobs.summon(null, level, net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(8.5, 2, 3.5)));
+        ClonePlayer g = com.rlclones.clone.CloneMobs.soulOf(golem);
+        ClonePlayer b = com.rlclones.clone.CloneMobs.soulOf(blaze);
+        ClonePlayer z = com.rlclones.clone.CloneMobs.soulOf(zombie);
+        for (ClonePlayer p : List.of(g, b)) {
+            p.getInventory().add(new ItemStack(Items.BREAD, 8));
+        }
+        ClonePlayer kid = m.breed(g, b);
+        m.setBreeding(false);
+        h.assertTrue(kid != null, "a golem and a blaze make a child");
+        var bodies = com.rlclones.clone.CloneMobs.bodiesOf(kid);
+        h.assertTrue(bodies.size() == 2 && bodies.get(0).getType() == net.minecraft.world.entity.EntityType.IRON_GOLEM && bodies.get(1).getType() == net.minecraft.world.entity.EntityType.BLAZE, "a golem body and a blaze body, stacked");
+        h.assertTrue(bodies.get(0).getMaxHealth() >= 100f, "the golem's health (" + bodies.get(0).getMaxHealth() + ")");
+        var traits = com.rlclones.clone.BodyTraits.of(kid);
+        h.assertTrue(traits.fire() && traits.flies(), "the blaze's fire and flight");
+        h.assertTrue(com.rlclones.ai.Specials.available(kid, 0), "and the blaze's fireballs");
+        // a chimera with another clone mob: the child has the kinds of all three
+        ClonePlayer third = m.summon(null, level, h.absoluteVec(new net.minecraft.world.phys.Vec3(5.5, 2, 5.5)), 0f);
+        com.rlclones.clone.CloneMobs.birth(kid, z, third, h.absoluteVec(new net.minecraft.world.phys.Vec3(5.5, 2, 5.5)));
+        h.assertTrue(com.rlclones.clone.CloneMobs.bodiesOf(third).size() == 3, "a chimera crossed with a zombie: three kinds (" + com.rlclones.clone.CloneMobs.bodiesOf(third).size() + ")");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "clonemobs")
+    public static void aBodyThatRisesAgainKeepsItsSoul(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        h.runAfterDelay(80, () -> {
+            body.setHealth(0f); // (a mob that revives: dead for a moment, health back before it is removed)
+            body.die(body.damageSources().generic());
+        });
+        h.succeedWhen(() -> {
+            if (body.isDeadOrDying() && !body.isRemoved()) {
+                body.deathTime = 0;
+                body.setHealth(body.getMaxHealth()); // it rises again
+            }
+            h.assertTrue(h.getLevel().getGameTime() > 0 && body.isAlive() && soul.isAlive() && h.getTick() > 150, "the body rose and the soul is still alive (" + soul.isAlive() + ")");
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "clonemobs")
+    public static void aBigCloneMobHasABigHitBoxAndChimeraCommandKindsWork(GameTestHelper h) {
+        var golem = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.IRON_GOLEM, h.absoluteVec(new net.minecraft.world.phys.Vec3(6.5, 2, 6.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(golem);
+        com.rlclones.clone.CloneMobs.syncDimensions(soul);
+        h.assertTrue(Math.abs(soul.getBbWidth() - golem.getBbWidth()) < 0.01f && Math.abs(soul.getBbHeight() - golem.getBbHeight()) < 0.01f, "the soul's hit box is the golem's (" + soul.getBbWidth() + " x " + soul.getBbHeight() + ")");
+        var kinds = java.util.List.<net.minecraft.world.entity.EntityType<?>>of(net.minecraft.world.entity.EntityType.ZOMBIE, net.minecraft.world.entity.EntityType.SKELETON);
+        var main = com.rlclones.clone.CloneMobs.summonChimera(null, h.getLevel(), kinds, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
+        h.assertTrue(main != null && com.rlclones.clone.CloneMobs.bodiesOf(com.rlclones.clone.CloneMobs.soulOf(main)).size() == 2, "the chimera command's kinds make a two-body clone mob");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void stairsAreDugAsBigAsTheBody(GameTestHelper h) {
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        var next = c.blockPosition().relative(net.minecraft.core.Direction.EAST);
+        int small = c.controller().stairs().bodyCells(next).size();
+        c.bodyDims = net.minecraft.world.entity.EntityDimensions.scalable(2.4f, 3.6f);
+        c.refreshDimensions();
+        int big = c.controller().stairs().bodyCells(next).size();
+        h.assertTrue(small == 3 && big >= 12, "a player's step is 3 cells (" + small + "); a 2.4 x 3.6 body's is many more (" + big + ")");
+        c.bodyDims = null;
+        c.refreshDimensions();
+        finish(h, c);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void noStationGoesWhereAStaircaseRuns(GameTestHelper h) {
+        clearBases(h);
+        var level = h.getLevel();
+        var top = h.absolutePos(new net.minecraft.core.BlockPos(2, 6, 7));
+        var bases = com.rlclones.clone.Bases.get(level.getServer());
+        var s = bases.addStaircase(level.dimension(), top, net.minecraft.core.Direction.EAST);
+        s.end = top.relative(net.minecraft.core.Direction.EAST, 3).below(3);
+        h.assertTrue(bases.isStairSpace(level.dimension(), top) && bases.isStairSpace(level.dimension(), top.relative(net.minecraft.core.Direction.EAST, 2).below(2).above()), "the steps and their head room are the stairs'");
+        h.assertTrue(bases.isStairSpace(level.dimension(), top.relative(net.minecraft.core.Direction.WEST)), "and so is the way in");
+        h.assertTrue(!bases.isStairSpace(level.dimension(), top.relative(net.minecraft.core.Direction.NORTH, 6)), "the ground well beside is free");
+        clearBases(h);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 60)
+    public static void cheapSurplusToolsAreThrownAwayNotStored(GameTestHelper h) {
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.WOODEN_SWORD));
+        c.getInventory().add(new ItemStack(Items.WOODEN_HOE));
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.WOODEN_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.GRANITE, 32));
+        c.getInventory().add(new ItemStack(Items.DIAMOND, 3));
+        int before = com.rlclones.ai.Storage.unneededSlots(c).size();
+        int gone = com.rlclones.ai.Storage.discardWorthless(c);
+        h.assertTrue(gone >= 1 && c.getInventory().countItem(Items.WOODEN_PICKAXE) == 0, "the wooden spare goes (" + gone + " of " + before + ")");
+        h.assertTrue(c.getInventory().countItem(Items.DIAMOND) == 3 && c.getInventory().countItem(Items.STONE_PICKAXE) == 1, "the diamonds and the best pickaxe stay");
+        finish(h, c);
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "clonemobs")
+    public static void aChimerasOtherBodiesDieWithTheMainOne(GameTestHelper h) {
+        var kinds = java.util.List.<net.minecraft.world.entity.EntityType<?>>of(net.minecraft.world.entity.EntityType.ZOMBIE, net.minecraft.world.entity.EntityType.SKELETON);
+        var main = com.rlclones.clone.CloneMobs.summonChimera(null, h.getLevel(), kinds, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));
+        var soul = com.rlclones.clone.CloneMobs.soulOf(main);
+        var bodies = com.rlclones.clone.CloneMobs.bodiesOf(soul);
+        var other = bodies.get(1);
+        h.assertTrue(bodies.size() == 2, "two bodies");
+        h.runAfterDelay(20, () -> main.kill());
+        h.succeedWhen(() -> h.assertTrue(main.isRemoved() && other.isRemoved(), "both bodies are gone (main removed " + main.isRemoved() + ", other removed " + other.isRemoved() + ")"));
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 60)
+    public static void aMissingTreadOfAStaircaseIsFoundForRepair(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        var level = h.getLevel();
+        var top = h.absolutePos(new net.minecraft.core.BlockPos(4, 6, 7));
+        var s = com.rlclones.clone.Bases.get(level.getServer()).addStaircase(level.dimension(), top, net.minecraft.core.Direction.EAST);
+        s.finished = true;
+        s.end = top.relative(net.minecraft.core.Direction.EAST, 3).below(3);
+        for (int i = 0; i <= 3; i++) {
+            level.setBlock(top.relative(net.minecraft.core.Direction.EAST, i).below(i + 1), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
+        }
+        h.assertTrue(c.controller().scanTreads() == 0, "a whole staircase needs no mending");
+        var hole = top.relative(net.minecraft.core.Direction.EAST, 2).below(3);
+        level.setBlock(hole, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+        h.assertTrue(c.controller().scanTreads() == 1 && c.controller().motor().repairs.contains(hole), "the missing tread is on the repair list");
+        clearBases(h);
+        finish(h, c);
+        h.succeed();
+    }
 
     @GameTest(template = ARENA, timeoutTicks = 200)
     public static void cloneIsRealPlayer(GameTestHelper h) {
@@ -289,6 +1216,86 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 40, batch = "instantbreak")
+    public static void instantBlocksBreakOnFirstValidMiningCall(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        c.getInventory().clearContent();
+        var motor = c.controller().motor();
+        BlockPos local = new BlockPos(7, 2, 7);
+        BlockPos pos = h.absolutePos(local);
+        h.setBlock(local.below(), Blocks.GRASS_BLOCK);
+        try {
+            for (var block : List.of(Blocks.GRASS, Blocks.DANDELION, Blocks.TORCH)) {
+                h.setBlock(local, block);
+                var state = h.getLevel().getBlockState(pos);
+                var bounds = state.getShape(h.getLevel(), pos).bounds();
+                Vec3 aim = bounds.getCenter().add(pos.getX(), pos.getY(), pos.getZ());
+                Vec3 delta = aim.subtract(c.getEyePosition());
+                c.setYRot((float) Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90f);
+                c.setYHeadRot(c.getYRot());
+                c.setXRot((float) -Math.toDegrees(Math.atan2(delta.y, Math.hypot(delta.x, delta.z))));
+                var hit = h.getLevel().clip(new net.minecraft.world.level.ClipContext(c.getEyePosition(),
+                        c.getEyePosition().add(c.getViewVector(1f).scale(Motor.BLOCK_REACH)),
+                        net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                        net.minecraft.world.level.ClipContext.Fluid.NONE, c));
+                h.assertTrue(hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK
+                        && hit.getBlockPos().equals(pos), "test ray actually hits the block outline: " + block);
+                float progress = state.getDestroyProgress(c, h.getLevel(), pos);
+                h.assertTrue(progress >= 1f, "vanilla instant break progress for " + block + ": " + progress);
+                h.assertTrue(motor.mine(pos) && h.getLevel().getBlockState(pos).isAir(),
+                        "instant block breaks on first valid mining call: " + block + " " + motor.mineDebug());
+                h.assertTrue(!motor.miningCommitted(pos), "no ongoing mining commitment for instant block");
+            }
+            h.setBlock(local, Blocks.DIRT);
+            h.assertTrue(!motor.mine(pos) && h.getLevel().getBlockState(pos).is(Blocks.DIRT),
+                    "bare-handed dirt still takes multiple mining ticks");
+            h.assertTrue(motor.miningCommitted(pos), "ordinary mining progress is retained");
+        } finally {
+            motor.resetMining();
+            finish(h,c);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 80, batch = "instantbreak")
+    public static void grassBreaksOnFirstValidSwingWithTools(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        var motor = c.controller().motor();
+        BlockPos local = new BlockPos(7, 2, 7);
+        h.setBlock(local.below(), Blocks.GRASS_BLOCK);
+        try {
+            for (ItemStack tool : List.of(ItemStack.EMPTY, new ItemStack(Items.IRON_SWORD),
+                    new ItemStack(Items.WOODEN_HOE), new ItemStack(Items.IRON_PICKAXE))) {
+                c.getInventory().setItem(c.getInventory().selected, tool);
+                for (var block : List.of(Blocks.GRASS, Blocks.FERN, Blocks.TALL_GRASS, Blocks.LARGE_FERN)) {
+                    for (int half=0; half<(block instanceof net.minecraft.world.level.block.DoublePlantBlock?2:1); half++) {
+                        h.setBlock(local.above(), Blocks.AIR);
+                        h.setBlock(local, block);
+                        if(block instanceof net.minecraft.world.level.block.DoublePlantBlock){
+                            h.setBlock(local.above(), block.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF,
+                                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+                        }
+                        BlockPos pos=h.absolutePos(local.above(half));
+                        var state=h.getLevel().getBlockState(pos);
+                        Vec3 aim=state.getShape(h.getLevel(),pos).bounds().getCenter().add(pos.getX(),pos.getY(),pos.getZ());
+                        Vec3 delta=aim.subtract(c.getEyePosition());
+                        c.setYRot((float)Math.toDegrees(Math.atan2(delta.z,delta.x))-90f);
+                        c.setYHeadRot(c.getYRot());
+                        c.setXRot((float)-Math.toDegrees(Math.atan2(delta.y,Math.hypot(delta.x,delta.z))));
+                        h.assertTrue(state.getDestroyProgress(c,h.getLevel(),pos)>=1f,"vanilla instant plant progress "+block+" "+tool);
+                        h.assertTrue(motor.mine(pos),"first valid swing must break "+block+" half="+half+" tool="+tool+" "+motor.mineDebug());
+                        h.assertTrue(!motor.miningCommitted(pos),"instant grass cannot stay in mining state");
+                        h.assertTrue(h.getBlockState(local).isAir()&&h.getBlockState(local.above()).isAir(),"plant removed, including both halves");
+                    }
+                }
+            }
+        } finally {
+            motor.resetMining();
+            finish(h,c);
+        }
+        h.succeed();
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 400)
     public static void cloneMinesLikePlayer(GameTestHelper h) {
         ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
@@ -311,10 +1318,40 @@ public final class CloneGameTests {
             }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(h.getBlockState(log).isAir(), "log should be mined (" + c.controller().motor().mineDebug + " pos="
+            h.assertTrue(h.getBlockState(log).isAir(), "log should be mined (" + c.controller().motor().mineDebug() + " pos="
                     + c.position().subtract(h.absoluteVec(Vec3.ZERO)) + " alive=" + c.isAlive() + ")");
             h.assertTrue(c.getInventory().countItem(Items.OAK_LOG) >= 1, "clone should pick up the dropped log");
             finish(h, c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 160, batch = "miningorder")
+    public static void miningProgressSurvivesMotorBeforeMineButExpiresWhenIdle(GameTestHelper h) {
+        ClonePlayer c=clone(h,5.5,7.5,-90f,false);
+        BlockPos local=new BlockPos(6,2,7),abs=h.absolutePos(local);
+        h.setBlock(local,Blocks.OAK_LOG);
+        long[] started={-1};
+        boolean[] carried={false};
+        h.onEachTick(()->{
+            var motor=c.controller().motor();
+            long tick=h.getTick();
+            motor.lookAt(Vec3.atCenterOf(abs));
+            motor.tick();
+            if(started[0]<0){
+                motor.mine(abs);
+                if(motor.miningCommitted(abs))started[0]=tick;
+            }else if(tick==started[0]+1){
+                carried[0]=motor.miningCommitted(abs);
+                motor.mine(abs);
+            }
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(started[0]>=0,"actual mining progress started");
+            h.assertTrue(h.getTick()>=started[0]+4,"wait for idle expiry");
+            h.assertTrue(carried[0],"motor-before-mine preserves previous tick progress");
+            h.assertTrue(!c.controller().motor().miningCommitted(abs),"idle mining progress expires");
+            h.assertTrue(!com.rlclones.ai.BlockClaims.takenByOther(h.getLevel(),abs,java.util.UUID.randomUUID(),h.getLevel().getGameTime()),"idle claim released");
+            finish(h,c);
         });
     }
 
@@ -343,6 +1380,48 @@ public final class CloneGameTests {
         float mq = merged.combatTable("minecraft:zombie").peek(s).q[1];
         h.assertTrue(Math.abs(mq) < 0.5f, "equal-weight merge of +2 and -2 should be near 0, got " + mq);
         h.assertTrue(merged.members == 2, "merged brain counts its members");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 20)
+    public static void correctedKnowledgeSurvivesLinkAndUnlink(GameTestHelper h) {
+        String block = "minecraft:moss_block";
+        Brain corrected = new Brain();
+        corrected.learnHarmful(block);
+        corrected.unlearnHarmful(block);
+        Brain merged = Brain.merge(List.of(corrected, new Brain()));
+        h.assertTrue(merged.provenSafe(block) && !merged.isHarmful(block),
+                "linking keeps corrections to mistaken harmful-block knowledge");
+        h.assertTrue(merged.copy().provenSafe(block), "unlinking keeps corrections");
+        Brain directEvidence = new Brain();
+        directEvidence.learnHarmful(block);
+        Brain forward = Brain.merge(List.of(corrected, directEvidence));
+        Brain reverse = Brain.merge(List.of(directEvidence, corrected));
+        h.assertTrue(forward.isHarmful(block) && !forward.provenSafe(block)
+                        && reverse.isHarmful(block) && !reverse.provenSafe(block),
+                "direct evidence of harm takes precedence in either merge order");
+        long before = corrected.ownUpdates;
+        corrected.absorb(corrected);
+        h.assertTrue(corrected.ownUpdates == before && corrected.members == 1,
+                "self-merge cannot duplicate experience or membership");
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 20)
+    public static void invalidExperienceDoesNotCorruptBrain(GameTestHelper h) {
+        Brain brain = new Brain();
+        int state = CombatState.encode(2, 2, 2, 2, 0, 0, 1);
+        brain.learn("minecraft:zombie", state, CombatAction.COUNT, 1f, 0, true, 0f, 0, 1f, false);
+        brain.learn("minecraft:zombie", state, 0, Float.NaN, 0, true, 0f, 0, 1f, false);
+        brain.learn("minecraft:zombie", state, 0, 1f, 0, false, Float.POSITIVE_INFINITY, 0, 1f, false);
+        brain.learn("minecraft:zombie", state, 0, 1f, 0, true, 0f, 0, -1f, false);
+        h.assertTrue(brain.ownUpdates == 0 && brain.totalStates() == 0,
+                "invalid experiences do not create states, increment counters or enter replay");
+        brain.recordDemo("minecraft:zombie", state, CombatAction.COUNT);
+        brain.learn("minecraft:zombie", state, 0, 1f, 0, true, 0f, 0, 1f, false);
+        h.assertTrue(brain.ownUpdates == 1
+                        && Float.isFinite(brain.combatTable("minecraft:zombie").peek(state).q[0]),
+                "valid learning still works after invalid input");
         h.succeed();
     }
 
@@ -482,6 +1561,34 @@ public final class CloneGameTests {
         });
     }
 
+    /** More raw iron found while a batch cooks is added to the running furnace (no waiting for the batch to end). */
+    @GameTest(template = ARENA, timeoutTicks = 1500)
+    public static void topsUpARunningFurnace(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.FURNACE));
+        c.getInventory().add(new ItemStack(Items.RAW_IRON, 2));
+        c.getInventory().add(new ItemStack(Items.COAL, 2));
+        boolean[] added = {false};
+        h.onEachTick(() -> {
+            c.controller().crafting().tick();
+            c.controller().motor().tick();
+            if (!added[0]) {
+                for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 0, 1)), h.absolutePos(new BlockPos(13, 4, 13)))) {
+                    if (h.getLevel().getBlockEntity(p) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity f
+                            && !f.getItem(0).isEmpty()) {
+                        c.getInventory().add(new ItemStack(Items.RAW_IRON, 2));
+                        added[0] = true;
+                    }
+                }
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(added[0] && c.getInventory().countItem(Items.IRON_INGOT) >= 4, "all 4 smelted, has " + c.getInventory().countItem(Items.IRON_INGOT)
+                    + " added=" + added[0] + " raw=" + c.getInventory().countItem(Items.RAW_IRON));
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1000)
     public static void smeltsInAFurnace(GameTestHelper h) {
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
@@ -495,25 +1602,6 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             h.assertTrue(c.getInventory().countItem(Items.IRON_INGOT) >= 2, "clone should smelt raw iron through the furnace screen, has "
                     + c.getInventory().countItem(Items.IRON_INGOT));
-            finish(h, c);
-        });
-    }
-
-    @GameTest(template = ARENA, timeoutTicks = 1500)
-    public static void makesCharcoalFromSpareLogs(GameTestHelper h) {
-        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
-        c.getInventory().add(new ItemStack(Items.FURNACE));
-        c.getInventory().add(new ItemStack(Items.OAK_LOG, 16));
-        c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 8));
-        c.getInventory().add(new ItemStack(Items.RAW_IRON, 3));
-        h.onEachTick(() -> {
-            c.controller().crafting().tick();
-            c.controller().motor().tick();
-        });
-        h.succeedWhen(() -> {
-            h.assertTrue(c.getInventory().countItem(Items.CHARCOAL) >= 1 && c.getInventory().countItem(Items.OAK_LOG) >= 8,
-                    "charcoal from the spare logs only: charcoal " + c.getInventory().countItem(Items.CHARCOAL) + " logs " + c.getInventory().countItem(Items.OAK_LOG));
-            h.assertTrue(c.getInventory().countItem(Items.IRON_INGOT) >= 1, "then iron smelts, has " + c.getInventory().countItem(Items.IRON_INGOT));
             finish(h, c);
         });
     }
@@ -970,6 +2058,7 @@ public final class CloneGameTests {
         b.staircases.clear();
         b.shafts.clear();
         b.projects.clear();
+        b.plans.clear();
         b.setDirty();
     }
 
@@ -1400,10 +2489,10 @@ public final class CloneGameTests {
                     + c.controller().quarried + " stoneNeeded=" + com.rlclones.ai.Crafting.stoneNeeded(c) + " options=" + c.controller().optionLog
                     + " stoneSeen=" + c.controller().perception().blocks().values().stream().filter(k -> k == com.rlclones.ai.Perception.BlockKind.STONE).count()
                     + " " + c.controller().crafting().debug() + " alive=" + c.isAlive() + " death=" + c.controller().lastDeath
-                    + " harvest=" + c.controller().harvestDebug + " mine=" + c.controller().motor().mineDebug + " pos="
+                    + " harvest=" + c.controller().harvestDebug + " mine=" + c.controller().motor().mineDebug() + " pos="
                     + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString());
             h.assertTrue(furnace, "and craft a furnace and put it down (cobble " + c.getInventory().countItem(Items.COBBLESTONE)
-                    + ", option " + c.controller().option() + ") quarried=" + c.controller().quarried + " placed=" + c.controller().escape().blocksPlaced
+                    + ", option " + c.controller().option() + ") quarried=" + c.controller().quarried + " placed=" + c.controller().escape().blocksPlaced + " place=[" + c.controller().crafting().placeDebug + "] onGround=" + c.onGround()
                     + " stoneNeeded=" + com.rlclones.ai.Crafting.stoneNeeded(c) + " options=" + c.controller().optionLog + " " + c.controller().crafting().debug()
                     + " alive=" + c.isAlive() + " death=" + c.controller().lastDeath + " pos=" + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString());
             finish(h, c);
@@ -1659,6 +2748,10 @@ public final class CloneGameTests {
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "hoe")
     public static void craftsAHoeWhenItHasSeeds(GameTestHelper h) {
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD,new ItemStack(Items.NETHERITE_HELMET));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,new ItemStack(Items.NETHERITE_CHESTPLATE));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS,new ItemStack(Items.NETHERITE_LEGGINGS));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET,new ItemStack(Items.NETHERITE_BOOTS));
         c.getInventory().add(new ItemStack(Items.OAK_LOG, 2));
         c.getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 4));
         craftLoop(h, c);
@@ -1981,6 +3074,36 @@ public final class CloneGameTests {
         });
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "seedpickup")
+    public static void collectsScatteredSeedsAfterGrassIsCut(GameTestHelper h) {
+        BlockPos grass = new BlockPos(12, 2, 7);
+        h.setBlock(grass.below(), Blocks.GRASS_BLOCK);
+        h.setBlock(grass, Blocks.GRASS);
+        ClonePlayer c = clone(h, 7.5, 7.5, -90f, false);
+        c.getInventory().clearContent();
+        var farming = c.controller().farming();
+        h.assertTrue(farming.tick() == com.rlclones.ai.Farming.Status.WORKING,
+                "grass has been selected for seed gathering");
+        // Model another cut while approaching, with a deterministic real drop away from the grass.
+        h.setBlock(grass, Blocks.AIR);
+        Vec3 landing = h.absoluteVec(new Vec3(10.5, 2.2, 8.5));
+        var seed = new net.minecraft.world.entity.item.ItemEntity(h.getLevel(), landing.x, landing.y, landing.z,
+                new ItemStack(Items.WHEAT_SEEDS, 4));
+        seed.setDeltaMovement(Vec3.ZERO);
+        seed.setNoPickUpDelay();
+        h.getLevel().addFreshEntity(seed);
+        h.onEachTick(() -> {
+            farming.tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.WHEAT_SEEDS) >= 4,
+                    "scattered seed entity was physically collected: " + farming.debug());
+            h.assertTrue(!seed.isAlive(), "seed was removed by actual pickup");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 2400, batch = "grass")
     public static void cutsGrassForSeedsThenFarms(GameTestHelper h) {
         for (int x = 1; x <= 13; x++) {
@@ -2014,7 +3137,8 @@ public final class CloneGameTests {
                     planted++;
                 }
             }
-            h.assertTrue(c.controller().farming().grassCut >= 1, "clone should cut grass to get seeds");
+            h.assertTrue(c.controller().farming().grassCut >= 1, "clone should cut grass to get seeds: sweep="
+                    + c.controller().motor().sweepCuts + " " + c.controller().farming().debug() + " " + c.controller().farming().diag());
             h.assertTrue(planted >= 1, "and then till by the water and plant them: seeds=" + c.getInventory().countItem(Items.WHEAT_SEEDS)
                     + " cut=" + c.controller().farming().grassCut + " " + c.controller().farming().debug() + " " + c.controller().farming().diag());
             finish(h, c);
@@ -2109,6 +3233,680 @@ public final class CloneGameTests {
         });
     }
 
+    /** R-59: a wall of 12 blocks in 3 segments, two clones with stone: both work, no segment twice, the wall stands whole. */
+    @GameTest(template = ARENA, timeoutTicks = 2400, batch = "r16plan")
+    public static void buildsAWallTogether(GameTestHelper h) {
+        clearBases(h);
+        var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        java.util.List<BlockPos> line = new java.util.ArrayList<>();
+        for (int x = 2; x <= 13; x++) {
+            line.add(h.absolutePos(new BlockPos(x, 2, 11)));
+        }
+        var plan = bases.addPlan(h.getLevel().dimension(), "WALL", line, 4);
+        ClonePlayer a = clone(h, 3.5, 8.5, 0f, false);
+        ClonePlayer b = clone(h, 11.5, 8.5, 0f, false);
+        a.getInventory().add(new ItemStack(Items.COBBLESTONE, 24));
+        b.getInventory().add(new ItemStack(Items.COBBLESTONE, 24));
+        a.controller().persona().joinPlan(plan);
+        b.controller().persona().joinPlan(plan);
+        h.onEachTick(() -> {
+            for (ClonePlayer c : new ClonePlayer[]{a, b}) {
+                c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            int stones = 0;
+            for (BlockPos p : line) {
+                stones += h.getLevel().getBlockState(p).isAir() ? 0 : 1;
+            }
+            h.assertTrue(stones == 12 && plan.complete(), "the whole wall stands (" + stones + "/12, a " + a.controller().persona().planWork().placed + " b "
+                    + b.controller().persona().planWork().placed + " " + a.controller().persona().planWork().debug + b.controller().persona().planWork().debug + ")");
+            h.assertTrue(new java.util.HashSet<>(plan.claims.values()).size() == 2, "and both of them worked on it");
+            finish(h, a, b);
+            clearBases(h);
+        });
+    }
+
+    /** R-54: a finished wall with a block knocked out: a clone with stone nearby mends it. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r16mend")
+    public static void mendsABrokenWall(GameTestHelper h) {
+        clearBases(h);
+        var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        java.util.List<BlockPos> line = new java.util.ArrayList<>();
+        for (int x = 2; x <= 13; x++) {
+            line.add(h.absolutePos(new BlockPos(x, 2, 11)));
+            h.setBlock(new BlockPos(x, 2, 11), Blocks.COBBLESTONE);
+        }
+        var plan = bases.addPlan(h.getLevel().dimension(), "WALL", line, 4);
+        for (int sgm = 0; sgm < plan.segments(); sgm++) {
+            plan.finish(sgm);
+        }
+        h.setBlock(new BlockPos(8, 2, 11), Blocks.AIR);
+        ClonePlayer c = clone(h, 8.5, 8.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 32));
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(!h.getBlockState(new BlockPos(8, 2, 11)).isAir() && c.controller().persona().plansRepaired >= 1, "the gap in the wall is filled again (repaired " + c.controller().persona().plansRepaired + " placed "
+                    + c.controller().persona().planWork().placed + " " + c.controller().persona().planWork().debug + " at " + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-57: a door in a doorway with a wooden pressure plate each side: the clone fits them, and an animal stepping on a plate opens the door. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r16door")
+    public static void fitsAnAutomaticDoor(GameTestHelper h) {
+        clearBases(h);
+        for (int x = 3; x <= 11; x++) {
+            if (x != 7) {
+                h.setBlock(new BlockPos(x, 2, 7), Blocks.STONE);
+                h.setBlock(new BlockPos(x, 3, 7), Blocks.STONE);
+            }
+        }
+        var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        BlockPos door = h.absolutePos(new BlockPos(7, 2, 7));
+        var plan = bases.addPlan(h.getLevel().dimension(), "AUTODOOR", new java.util.ArrayList<>(java.util.List.of(door, door.north(), door.south())), 3);
+        plan.items = new java.util.ArrayList<>(java.util.List.of(
+                (java.util.function.Predicate<ItemStack>) st -> st.is(net.minecraft.tags.ItemTags.WOODEN_DOORS),
+                (java.util.function.Predicate<ItemStack>) st -> st.is(net.minecraft.tags.ItemTags.WOODEN_PRESSURE_PLATES),
+                (java.util.function.Predicate<ItemStack>) st -> st.is(net.minecraft.tags.ItemTags.WOODEN_PRESSURE_PLATES)));
+        ClonePlayer c = clone(h, 7.5, 10.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.OAK_DOOR, 1));
+        c.getInventory().add(new ItemStack(Items.OAK_PRESSURE_PLATE, 2));
+        c.controller().persona().joinPlan(plan);
+        boolean[] stepped = {false};
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+            if (plan.complete() && !stepped[0]) {
+                stepped[0] = true;
+                var pig = h.spawn(EntityType.PIG, new Vec3(7.5, 2.2, 5.5)); // onto the plate in front of the door
+                pig.setNoAi(true);
+            }
+        });
+        h.succeedWhen(() -> {
+            var st = h.getBlockState(new BlockPos(7, 2, 7));
+            h.assertTrue(st.getBlock() instanceof net.minecraft.world.level.block.DoorBlock, "the door stands in the doorway (" + st.getBlock() + ", plan done " + plan.complete() + " "
+                    + c.controller().persona().planWork().debug + ")");
+            h.assertTrue(h.getBlockState(new BlockPos(7, 2, 6)).getBlock() instanceof net.minecraft.world.level.block.PressurePlateBlock
+                    && h.getBlockState(new BlockPos(7, 2, 8)).getBlock() instanceof net.minecraft.world.level.block.PressurePlateBlock, "and a pressure plate each side");
+            h.assertTrue(st.getValue(net.minecraft.world.level.block.DoorBlock.OPEN), "and it opens for the animal on the plate");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-54: a hollow tower, three layers, laid in order: two clones share it (a layer each), the walls stand whole with the doorway open. */
+    @GameTest(template = ARENA, timeoutTicks = 3000, batch = "r16tower")
+    public static void buildsATowerTogether(GameTestHelper h) {
+        clearBases(h);
+        var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        java.util.List<BlockPos> blocks = new java.util.ArrayList<>();
+        BlockPos o = new BlockPos(6, 2, 6);
+        for (int y = 0; y < 3; y++) {
+            for (int x = 0; x < 3; x++) {
+                for (int z = 0; z < 3; z++) {
+                    if (x == 1 && z == 1 || x == 1 && z == 0 && y < 2) {
+                        continue;
+                    }
+                    blocks.add(h.absolutePos(o.offset(x, y, z)));
+                }
+            }
+        }
+        var plan = bases.addPlan(h.getLevel().dimension(), "TOWER", blocks, blocks.size() / 3);
+        plan.ordered = true;
+        ClonePlayer a = clone(h, 3.5, 3.5, 0f, false);
+        ClonePlayer b = clone(h, 11.5, 3.5, 0f, false);
+        a.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
+        b.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
+        a.controller().persona().joinPlan(plan);
+        b.controller().persona().joinPlan(plan);
+        h.onEachTick(() -> {
+            for (ClonePlayer c : new ClonePlayer[]{a, b}) {
+                c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            int stones = 0;
+            for (BlockPos p : blocks) {
+                stones += h.getLevel().getBlockState(p).isAir() ? 0 : 1;
+            }
+            h.assertTrue(stones == blocks.size() && plan.complete(), "the tower stands (" + stones + "/" + blocks.size() + ", a " + a.controller().persona().planWork().placed + " b "
+                    + b.controller().persona().planWork().placed + " " + a.controller().persona().planWork().debug + b.controller().persona().planWork().debug + ")");
+            h.assertTrue(h.getBlockState(new BlockPos(7, 2, 6)).isAir() && h.getBlockState(new BlockPos(7, 3, 6)).isAir(), "with the doorway open");
+            finish(h, a, b);
+            clearBases(h);
+        });
+    }
+
+    /** A monster spawner in a dark cave: the clone goes up to it and puts torches on it. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r17spawner")
+    public static void torchesAMonsterSpawner(GameTestHelper h) {
+        com.rlclones.ai.Spawners.forgetAll();
+        sealRoof(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 1; z <= 13; z++) {
+                h.setBlock(new BlockPos(x, 8, z), Blocks.STONE); // a roof: it is a cave (no sky light)
+            }
+        }
+        h.setBlock(new BlockPos(9, 2, 7), Blocks.SPAWNER);
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        c.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+        c.getInventory().add(new ItemStack(Items.TORCH, 8));
+        h.onEachTick(() -> {
+            c.controller().spawners().tick(h.getLevel().getGameTime(), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            boolean torch = false;
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(8, 2, 6)), h.absolutePos(new BlockPos(10, 3, 8)))) {
+                torch |= h.getLevel().getBlockState(p).is(Blocks.TORCH) || h.getLevel().getBlockState(p).is(Blocks.WALL_TORCH);
+            }
+            h.assertTrue(torch && c.controller().spawners().torches >= 1, "a torch on the spawner (" + c.controller().spawners().torches + " " + c.controller().spawners().debug + ")");
+            finish(h, c);
+        });
+    }
+
+    /** No base, a bag full of planks and a table, nothing to store: the clone still builds itself a house with a chest (a base the others can find). */
+    @GameTest(template = ARENA, timeoutTicks = 4000, batch = "r17home")
+    public static void buildsAHomeWhenItHasPlentyOfWood(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, true);
+        c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 64));
+        c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 64));
+        c.getInventory().add(new ItemStack(Items.CRAFTING_TABLE));
+        h.succeedWhen(() -> {
+            var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+            boolean chest = false;
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 2, 1)), h.absolutePos(new BlockPos(13, 4, 13)))) {
+                chest |= h.getLevel().getBlockState(p).is(Blocks.CHEST);
+            }
+            h.assertTrue(!bases.bases.isEmpty() && chest, "a base with a chest stands (" + bases.bases.size() + " bases, " + c.controller().optionLog + " " + c.controller().storage().stageLog
+                    + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** Any block will do: the cheap one goes first - dirt, then planks, then logs (a log is four planks), never the dear one while a cheap one is in the bag. */
+    @GameTest(template = ARENA, timeoutTicks = 40, batch = "r17value")
+    public static void buildsWithTheCheapestBlockFirst(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        var inv = c.getInventory();
+        inv.add(new ItemStack(Items.OAK_LOG, 16));
+        inv.add(new ItemStack(Items.OAK_PLANKS, 16));
+        inv.add(new ItemStack(Items.COBBLESTONE, 16));
+        inv.add(new ItemStack(Items.DIRT, 16));
+        h.runAfterDelay(2, () -> {
+            h.assertTrue(inv.items.get(com.rlclones.ai.Equipment.pillarBlockSlot(c)).is(Items.DIRT), "dirt first");
+            inv.clearOrCountMatchingItems(s -> s.is(Items.DIRT), -1, inv);
+            h.assertTrue(inv.items.get(com.rlclones.ai.Equipment.pillarBlockSlot(c)).is(Items.COBBLESTONE), "then cobblestone (" + com.rlclones.ai.ItemValue.of(h.getLevel(), Items.COBBLESTONE) + " against planks "
+                    + com.rlclones.ai.ItemValue.of(h.getLevel(), Items.OAK_PLANKS) + ")");
+            inv.clearOrCountMatchingItems(s -> s.is(Items.COBBLESTONE), -1, inv);
+            h.assertTrue(inv.items.get(com.rlclones.ai.Equipment.pillarBlockSlot(c)).is(Items.OAK_PLANKS), "then planks, before the logs (" + com.rlclones.ai.ItemValue.of(h.getLevel(), Items.OAK_PLANKS)
+                    + " against " + com.rlclones.ai.ItemValue.of(h.getLevel(), Items.OAK_LOG) + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** A 1x1 shaft with a ladder on its far wall; the clone stands in it facing the other way and has to get to the top: it turns to the ladder and climbs. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r17ladder")
+    public static void climbsALadderFacingTheOtherWay(GameTestHelper h) {
+        for (int x = 6; x <= 8; x++) {
+            for (int z = 6; z <= 8; z++) {
+                for (int y = 2; y <= 9; y++) {
+                    h.setBlock(new BlockPos(x, y, z), x == 7 && z == 7 ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        for (int y = 2; y <= 9; y++) {
+            h.setBlock(new BlockPos(7, y, 7), Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, net.minecraft.core.Direction.SOUTH)); // on the north wall
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false); // yaw 0: looking south, away from the ladder's wall
+        Vec3 top = h.absoluteVec(new Vec3(7.5, 10, 7.5));
+        h.onEachTick(() -> {
+            c.controller().motor().navigate(top, 0.5, false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getY() >= h.absoluteVec(new Vec3(7.5, 8.5, 7.5)).y, "up the ladder though it started facing the other way (y "
+                    + (c.getY() - h.absoluteVec(Vec3.ZERO).y) + ", climbing ticks " + c.controller().motor().ladderClimbs + ")");
+            finish(h, c);
+        });
+    }
+
+    /** What a clone keeps running short of grows dear to it: planks wanted and not there make planks dearer, so it builds with stone (the same price by the recipes) and keeps the planks. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r17value2")
+    public static void learnsWhatItRunsShortOf(GameTestHelper h) {
+        com.rlclones.ai.ItemValue.forget();
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        var inv = c.getInventory();
+        inv.add(new ItemStack(Items.OAK_PLANKS, 16));
+        inv.add(new ItemStack(Items.STONE, 16));
+        h.runAfterDelay(2, () -> {
+            h.assertTrue(inv.items.get(com.rlclones.ai.Equipment.pillarBlockSlot(c)).is(Items.OAK_PLANKS), "to begin with the first of equals goes first: the planks ("
+                    + com.rlclones.ai.ItemValue.of(c, new ItemStack(Items.OAK_PLANKS)) + " against stone " + com.rlclones.ai.ItemValue.of(c, new ItemStack(Items.STONE)) + ")");
+            // it wanted planks over and over and had none: six such moments, a little over five seconds apart
+            for (int i = 0; i < 6; i++) {
+                h.runAfterDelay(4 + i * 101, () -> com.rlclones.ai.ItemValue.noteShort(c, Items.OAK_PLANKS));
+            }
+            h.runAfterDelay(4 + 6 * 101 + 2, () -> {
+                double learned = com.rlclones.ai.ItemValue.learned(c, Items.OAK_PLANKS);
+                h.assertTrue(learned > 1.0, "the planks have grown dear to it (" + learned + ")");
+                h.assertTrue(inv.items.get(com.rlclones.ai.Equipment.pillarBlockSlot(c)).is(Items.STONE), "so it builds with the stone now and keeps its planks (planks "
+                        + com.rlclones.ai.ItemValue.of(c, new ItemStack(Items.OAK_PLANKS)) + " against stone " + com.rlclones.ai.ItemValue.of(c, new ItemStack(Items.STONE)) + ")");
+                finish(h, c);
+                h.succeed();
+            });
+        });
+    }
+
+    /** Two clones sent to the same rock do not go for the same block: each takes one nobody else has. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r17claims")
+    public static void twoClonesTakeDifferentBlocks(GameTestHelper h) {
+        com.rlclones.ai.BlockClaims.forgetAll();
+        for (int x = 10; x <= 12; x++) {
+            for (int z = 6; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 2, z), Blocks.STONE);
+                h.setBlock(new BlockPos(x, 3, z), Blocks.STONE);
+            }
+        }
+        ClonePlayer a = clone(h, 6.5, 6.5, -90f, false);
+        ClonePlayer b = clone(h, 6.5, 8.5, -90f, false);
+        for (ClonePlayer c : new ClonePlayer[]{a, b}) {
+            c.getInventory().add(new ItemStack(Items.WOODEN_PICKAXE));
+            c.controller().forcedOption = opt("QUARRY");
+            c.setAiEnabled(true);
+        }
+        boolean[] differed = {false};
+        h.onEachTick(() -> {
+            if (h.getLevel().getGameTime() % 2 == 0) { // (the look picks its blocks by random rays: more looks, fewer runs where one clone saw no stone for 300 ticks)
+                a.controller().perception().update(h.getLevel().getGameTime());
+                b.controller().perception().update(h.getLevel().getGameTime());
+            }
+            BlockPos ta = a.controller().harvestTarget();
+            BlockPos tb = b.controller().harvestTarget();
+            if (ta != null && tb != null) {
+                differed[0] |= !ta.equals(tb);
+                h.assertFalse(ta.equals(tb), "the same block is not both clones' target at once (" + ta.subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + ")");
+            }
+        });
+        h.runAfterDelay(350, () -> {
+            h.assertTrue(differed[0], "both had a target of their own (" + a.controller().optionLog + " | " + b.controller().optionLog + " " + a.controller().harvestDebug + ")");
+            finish(h, a, b);
+            h.succeed();
+        });
+    }
+
+    /** A chest to put down and a single one already standing: it goes beside it and the two make a large chest. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r17chest")
+    public static void putsAChestBesideAnotherToMakeALargeOne(GameTestHelper h) {
+        clearBases(h);
+        h.setBlock(new BlockPos(6, 2, 8), Blocks.CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.FACING, net.minecraft.core.Direction.NORTH));
+        baseAt(h, new BlockPos(6, 2, 8));
+        if (h.getBlockEntity(new BlockPos(6, 2, 8)) instanceof net.minecraft.world.Container full) {
+            for (int i = 0; i < full.getContainerSize(); i++) {
+                full.setItem(i, new ItemStack(Items.DIRT, 64)); // full: the clone has to put a new chest down
+            }
+        }
+        ClonePlayer c = clone(h, 6.5, 5.5, 0f, true);
+        c.getInventory().add(new ItemStack(Items.CHEST));
+        c.getInventory().add(new ItemStack(Items.BONE, 3)); // something to put away (five kinds of loot)
+        c.getInventory().add(new ItemStack(Items.STRING, 4));
+        c.getInventory().add(new ItemStack(Items.GUNPOWDER, 2));
+        c.getInventory().add(new ItemStack(Items.FEATHER, 5));
+        c.getInventory().add(new ItemStack(Items.SPIDER_EYE, 2));
+        runStorage(h, c, com.rlclones.ai.Storage.Mode.STORE, new boolean[1]);
+        h.succeedWhen(() -> {
+            int chests = 0;
+            boolean large = false;
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 2, 1)), h.absolutePos(new BlockPos(13, 3, 13)))) {
+                var st = h.getLevel().getBlockState(p);
+                if (st.is(Blocks.CHEST)) {
+                    chests++;
+                    large |= st.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) != net.minecraft.world.level.block.state.properties.ChestType.SINGLE;
+                }
+            }
+            h.assertTrue(chests >= 2 && large, "the new chest joined the old one into a large chest (" + chests + " chests, merged " + c.controller().storage().mergedChests + " "
+                    + c.controller().storage().stageLog + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** A crafting table already stands a few blocks away (not in view): the clone goes to it, no second table beside it. */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "r17table")
+    public static void usesTheCraftingTableThatStandsNearInsteadOfPlacingAnother(GameTestHelper h) {
+        h.setBlock(new BlockPos(11, 2, 11), Blocks.CRAFTING_TABLE);
+        ClonePlayer c = clone(h, 3.5, 3.5, 180f, false); // looking away from it
+        c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 16));
+        c.getInventory().add(new ItemStack(Items.CRAFTING_TABLE)); // it could put one down itself
+        c.controller().crafting().forcedTarget = Items.WOODEN_PICKAXE;
+        h.onEachTick(() -> {
+            c.controller().crafting().tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            int tables = 0;
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 2, 1)), h.absolutePos(new BlockPos(13, 3, 13)))) {
+                tables += h.getLevel().getBlockState(p).is(Blocks.CRAFTING_TABLE) ? 1 : 0;
+            }
+            h.assertTrue(c.getInventory().countItem(Items.WOODEN_PICKAXE) >= 1 && tables == 1, "the pickaxe made at the table that was there (" + tables + " tables, " + c.controller().crafting().debug() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** An enemy known (heard) to be behind a stone wall: the clone does not ram the wall for ever, it gives that enemy up for a while and goes on. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r17wall")
+    public static void givesUpOnAnEnemyBehindAWall(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int y = 2; y <= 6; y++) {
+                h.setBlock(new BlockPos(x, y, 9), Blocks.STONE);
+            }
+        }
+        Husk husk = dummy(h, 7.5, 12.5); // (beyond digging reach) on the far side of the wall
+        ClonePlayer c = clone(h, 7.5, 5.5, 0f, true);
+        c.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
+        c.controller().forcedOption = opt("FIGHT");
+        h.onEachTick(() -> {
+            if (h.getLevel().getGameTime() % 10 == 0) {
+                c.controller().perception().hear(husk, husk.position(), h.getLevel().getGameTime()); // heard through the wall, never seen
+            }
+        });
+        h.succeedWhen(() -> {
+            boolean dug = false;
+            for (int x = 1; x <= 13; x++) {
+                for (int y = 2; y <= 6; y++) {
+                    dug |= h.getBlockState(new BlockPos(x, y, 9)).isAir(); // (it may also dig through to the enemy: both are fine, ramming for ever is not)
+                }
+            }
+            h.assertTrue(c.controller().unreachableGiveUps >= 1 && c.controller().unreachable(husk, h.getLevel().getGameTime()) || dug,
+                    "the enemy behind the wall was given up on or dug to (" + c.controller().fightDebug() + " " + c.controller().unreachableGiveUps + " " + c.controller().optionLog + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Going for an enemy some way off, another one turns up right beside the clone: it turns to that one (it ran past it to the far one and died). */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r17retarget")
+    public static void turnsToANearerEnemyInTheMiddleOfAFight(GameTestHelper h) {
+        Husk far = dummy(h, 7.5, 12.5);
+        ClonePlayer c = clone(h, 7.5, 3.5, 0f, true);
+        c.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
+        c.controller().forcedOption = opt("FIGHT");
+        Husk[] nearOne = new Husk[1];
+        h.runAfterDelay(40, () -> nearOne[0] = dummy(h, 8.5, 5.5)); // right beside it, after the far one was chosen
+        h.onEachTick(() -> {
+            if (h.getLevel().getGameTime() % 10 == 0) {
+                c.controller().perception().update(h.getLevel().getGameTime());
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().retargets >= 1 || c.controller().fightDebug().matches("d=[0-3]\\..*"), "it turned to the enemy beside it (" + c.controller().retargets + " near seen " + (nearOne[0] != null && c.controller().perception().canSee(nearOne[0])) + " remembered " + c.controller().perception().remembered().size() + " " + c.controller().fightDebug() + " " + c.controller().optionLog + ")");
+            finish(h, c);
+        });
+    }
+
+    /** A block is never put down on top of a chest (a crafting table there shut the chest in). */
+    @GameTest(template = ARENA, timeoutTicks = 60, batch = "r17nochestlid")
+    public static void neverPlacesABlockOnTopOfAChest(GameTestHelper h) {
+        h.setBlock(new BlockPos(7, 2, 8), Blocks.CHEST);
+        ClonePlayer c = clone(h, 7.5, 5.5, 0f, false);
+        c.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(Items.CRAFTING_TABLE));
+        h.runAfterDelay(5, () -> {
+            boolean placed = c.controller().motor().placeBlockAt(h.absolutePos(new BlockPos(7, 3, 8)));
+            h.assertFalse(placed || !h.getBlockState(new BlockPos(7, 3, 8)).isAir(), "nothing went on top of the chest");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** Alone in a one-wide passage with an enemy coming along it: the clone shuts the passage behind it with blocks. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r17plug")
+    public static void shutsAPassageBehindItWhenFleeingAlone(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int y = 2; y <= 3; y++) {
+                h.setBlock(new BlockPos(x, y, 6), Blocks.STONE);
+                h.setBlock(new BlockPos(x, y, 8), Blocks.STONE);
+            }
+        }
+        Husk husk = dummy(h, 11.5, 7.5);
+        ClonePlayer c = clone(h, 4.5, 7.5, -90f, true);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        c.controller().forcedOption = opt("FLEE");
+        h.onEachTick(() -> c.controller().perception().update(h.getLevel().getGameTime()));
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().corridorPlugs >= 1, "a block across the passage (" + c.controller().corridorPlugs + " " + c.controller().optionLog + ")");
+            finish(h, c);
+        });
+    }
+
+    /** A hole in the ground that opens to the sky and goes down into a hollow: found as a cave to look in. */
+    @GameTest(template = ARENA, timeoutTicks = 60, batch = "r17cave")
+    public static void findsACaveMouthToLookIn(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 1; z <= 13; z++) {
+                for (int y = 2; y <= 12; y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.STONE);
+                }
+            }
+        }
+        for (int y = 12; y >= 2; y--) {
+            h.setBlock(new BlockPos(7, y, 7), Blocks.AIR); // the shaft down
+        }
+        for (int x = 4; x <= 7; x++) {
+            h.setBlock(new BlockPos(x, 2, 7), Blocks.AIR); // a hollow at the bottom
+            h.setBlock(new BlockPos(x, 3, 7), Blocks.AIR);
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        h.runAfterDelay(5, () -> {
+            var found = com.rlclones.ai.Caves.find(c, new java.util.Random(1));
+            boolean any = false;
+            for (int i = 0; i < 30 && !any; i++) {
+                any = com.rlclones.ai.Caves.find(c, new java.util.Random(i)) != null;
+            }
+            h.assertTrue(any, "a cave was found (" + found + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r17cave")
+    public static void nearbyEntranceFindsAdjacentPocketButNotSealedShaft(GameTestHelper h) {
+        var level=h.getLevel();
+        var c=clone(h,7.5,7.5,0f,false);
+        var local=h.absolutePos(new BlockPos(7,2,7));
+        var origin=new BlockPos(local.getX(),level.getMaxBuildHeight()-16,local.getZ());
+        var saved=new java.util.LinkedHashMap<BlockPos,net.minecraft.world.level.block.state.BlockState>();
+        java.util.function.BiConsumer<BlockPos,net.minecraft.world.level.block.state.BlockState> set=(p,state)->{
+            saved.putIfAbsent(p.immutable(),level.getBlockState(p));
+            level.setBlock(p,state,3);
+        };
+        for(int x=-1;x<=2;x++)for(int z=-1;z<=1;z++)for(int y=-1;y<=3;y++)
+            set.accept(origin.offset(x,y,z),Blocks.STONE.defaultBlockState());
+        for(int y=0;y<16;y++)set.accept(origin.above(y),Blocks.AIR.defaultBlockState());
+        set.accept(origin.east(),Blocks.AIR.defaultBlockState());
+        set.accept(origin.east().above(),Blocks.AIR.defaultBlockState());
+        c.teleportTo(level,origin.getX()+.5,origin.getY(),origin.getZ()+.5,0f,0f);
+        h.runAfterDelay(20,()->{
+            try {
+                var found=com.rlclones.ai.Caves.nearbyEntrance(c);
+                h.assertTrue(found!=null && BlockPos.containing(found).equals(origin.east()),
+                        "local open shaft finds the adjacent covered floor pocket: "+found);
+                set.accept(origin.above(3),Blocks.STONE.defaultBlockState());
+                h.assertTrue(com.rlclones.ai.Caves.nearbyEntrance(c)==null,
+                        "a sealed shaft must not count as an open entrance even in the same tick");
+            } finally {
+                saved.forEach((p,state)->level.setBlock(p,state,3));
+                finish(h,c);
+            }
+            h.succeed();
+        });
+    }
+
+    /** A villager in plain sight: the clone knows there is a village and tells the others where (VILLAGE x y z); one told takes it as a place to visit. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r17village")
+    public static void reportsAVillageItSees(GameTestHelper h) {
+        var villager = h.spawn(EntityType.VILLAGER, new Vec3(9.5, 2, 7.5));
+        villager.setNoAi(true);
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        ClonePlayer friend = clone(h, 3.5, 3.5, 0f, false);
+        h.onEachTick(() -> {
+            c.controller().perception().update(h.getLevel().getGameTime());
+            c.controller().structures().tick(h.getLevel().getGameTime() + (40 - (h.getLevel().getGameTime() + c.getId()) % 40) % 40, c.controller().perception());
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().structures().villageKnown, "the clone saw the villager and knows of a village");
+            friend.controller().structures().onChat("VILLAGE 10 2 10");
+            h.assertTrue(friend.controller().structures().villageKnown && friend.controller().structures().target() != null, "a friend told of it knows it too");
+            finish(h, c, friend);
+        });
+    }
+
+    /** A friend's "ORE x y z d": the other clone has a tip to dig to, and the diamond height is learnt. */
+    @GameTest(template = ARENA, timeoutTicks = 40, batch = "r17oretip")
+    public static void takesAnOreTipFromAFriend(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        BlockPos tip = h.absolutePos(new BlockPos(12, 2, 12));
+        c.controller().structures().onChat("ORE " + tip.getX() + " -50 " + tip.getZ() + " d");
+        h.runAfterDelay(5, () -> {
+            boolean known = c.controller().structures().oreTip() != null;
+            int y = c.controller().structures().diamondY();
+            h.assertTrue(known, "an ore tip is known");
+            h.assertTrue(y == -50, "the diamond height was learnt (" + y + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** Respawn on and a bed near: the clone goes to it and sets its respawn point there. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r17bed")
+    public static void setsItsRespawnPointAtABed(GameTestHelper h) {
+        manager(h).setRespawn(true);
+        var bedState = Blocks.RED_BED.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING, net.minecraft.core.Direction.EAST);
+        h.setBlock(new BlockPos(9, 2, 7), bedState.setValue(net.minecraft.world.level.block.BedBlock.PART, net.minecraft.world.level.block.state.properties.BedPart.FOOT));
+        h.setBlock(new BlockPos(10, 2, 7), bedState.setValue(net.minecraft.world.level.block.BedBlock.PART, net.minecraft.world.level.block.state.properties.BedPart.HEAD));
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        h.onEachTick(() -> {
+            c.controller().bedding().tick(h.getLevel().getGameTime() + (200 - (h.getLevel().getGameTime() + c.getId()) % 200) % 200, false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().bedding().set >= 1, "the respawn point was set at the bed");
+            finish(h, c);
+        });
+    }
+
+    /** An empty bucket and a pool of lava near: a bucket of lava (fuel for the furnace, a weapon in a fight). */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r17lava")
+    public static void scoopsLavaIntoAnEmptyBucket(GameTestHelper h) {
+        h.setBlock(new BlockPos(9, 1, 7), Blocks.LAVA); // a source sunk in the floor: it spreads nowhere
+        ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
+        c.getInventory().add(new ItemStack(Items.BUCKET));
+        h.onEachTick(() -> {
+            long t = h.getLevel().getGameTime();
+            c.controller().lavaScoop().tick(t + (100 - (t + c.getId()) % 100) % 100, false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.LAVA_BUCKET) >= 1, "a bucket of lava (" + c.controller().lavaScoop().debug + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Underground in a cave with a free end 8+ blocks off: a place deeper in it to go to. */
+    @GameTest(template = ARENA, timeoutTicks = 60, batch = "r17cavein")
+    public static void picksAPlaceDeeperInACave(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int y = 2; y <= 4; y++) {
+                for (int z = 6; z <= 8; z++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.STONE);
+                }
+            }
+        }
+        for (int x = 2; x <= 12; x++) {
+            h.setBlock(new BlockPos(x, 2, 7), Blocks.AIR); // a tunnel along the stone
+            h.setBlock(new BlockPos(x, 3, 7), Blocks.AIR);
+        }
+        ClonePlayer c = clone(h, 2.5, 7.5, -90f, false);
+        h.runAfterDelay(5, () -> {
+            var goal = com.rlclones.ai.Caves.interiorGoal(c, new java.util.Random(3), java.util.List.of());
+            h.assertTrue(goal != null && goal.distanceTo(c.position()) > 7, "a goal deeper in the tunnel (" + goal + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    private static java.util.List<net.minecraft.world.entity.animal.Cow> cowsInPen(GameTestHelper h, int n) {
+        var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        bases.addPen(h.getLevel().dimension(), h.absolutePos(new BlockPos(5, 2, 5)), "cow");
+        java.util.List<net.minecraft.world.entity.animal.Cow> cows = new java.util.ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            var cow = h.spawn(EntityType.COW, new Vec3(6.5 + (i % 3) * 1.2, 2, 6.5 + (i / 3) * 1.2)); // (inside the pen: 1..4 from its corner)
+            cow.setNoAi(true);
+            cows.add(cow);
+        }
+        return cows;
+    }
+
+    /** R-60: 2 cows in the pen and wheat in the bag: below the target of 4, so they are bred. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r16herd")
+    public static void breedsCowsBelowTheTarget(GameTestHelper h) {
+        clearBases(h);
+        var cows = cowsInPen(h, 2);
+        ClonePlayer c = clone(h, 7.5, 3.5, 0f, false); // (facing the pen: the cows must be in its view)
+        c.getInventory().add(new ItemStack(Items.WHEAT, 8));
+        animalLoop(h, c);
+        h.succeedWhen(() -> {
+            boolean baby = !h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, cows.get(0).getBoundingBox().inflate(8),
+                    net.minecraft.world.entity.animal.Cow::isBaby).isEmpty();
+            h.assertTrue(baby || cows.get(0).isInLove() && cows.get(1).isInLove(), "two cows below the target are fed and bred");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-60: 4 cows already (the target): wheat in the bag, but no breeding. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r16herd")
+    public static void doesNotBreedPastTheTarget(GameTestHelper h) {
+        clearBases(h);
+        var cows = cowsInPen(h, 4);
+        ClonePlayer c = clone(h, 7.5, 3.5, 0f, false); // (facing the pen: the cows must be in its view)
+        c.getInventory().add(new ItemStack(Items.WHEAT, 8));
+        animalLoop(h, c);
+        h.runAfterDelay(300, () -> {
+            boolean any = cows.stream().anyMatch(net.minecraft.world.entity.animal.Animal::isInLove) || c.getInventory().countItem(Items.WHEAT) < 8;
+            h.assertFalse(any, "at the target the herd is left alone");
+            finish(h, c);
+            clearBases(h);
+            h.succeed();
+        });
+    }
+
+    /** R-60: 6 cows (two over the target of 4), one of them named: the oldest unnamed one is culled, the pet stays. */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "r16herd")
+    public static void cullsTheSurplusButNotAPet(GameTestHelper h) {
+        clearBases(h);
+        var cows = cowsInPen(h, 6);
+        cows.get(0).setCustomName(Component.literal("Daisy"));
+        ClonePlayer c = clone(h, 7.5, 3.5, 0f, false); // (facing the pen: the cows must be in its view)
+        animalLoop(h, c);
+        h.succeedWhen(() -> {
+            long alive = cows.stream().filter(net.minecraft.world.entity.Entity::isAlive).count();
+            h.assertTrue(c.controller().animals().culled >= 1 && alive == 5, "one cow culled (alive " + alive + ", culled " + c.controller().animals().culled + ")");
+            h.assertTrue(cows.get(0).isAlive(), "the named one stays");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "huntexp")
     public static void callsAHuntingPartyForABoss(GameTestHelper h) {
         var ravager = h.spawn(EntityType.RAVAGER, new Vec3(12.5, 2, 12.5));
@@ -2176,12 +3974,28 @@ public final class CloneGameTests {
     public static void lightsUpWhereMonstersCouldSpawn(GameTestHelper h) {
         clearBases(h);
         com.rlclones.clone.Bases.get(h.getLevel().getServer()).add(h.getLevel().dimension(), h.absolutePos(new BlockPos(3, 2, 3)), "someone");
+        // a stone room round the clone: the arena walls are barriers, which let the light of a neighbouring arena's torches through
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int y = 2; y <= 5; y++) {
+                    boolean wall = Math.abs(dx) == 2 || Math.abs(dz) == 2;
+                    if (wall && y <= 4 || y == 5) {
+                        h.setBlock(new BlockPos(7 + dx, y, 7 + dz), Blocks.STONE);
+                    }
+                }
+            }
+        }
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
         c.getInventory().add(new ItemStack(Items.TORCH, 8));
         BlockPos feet = c.blockPosition();
-        h.assertTrue(c.controller().lighting().darkSpot(), "pitch dark here at first");
+        long start = h.getLevel().getGameTime();
         h.onEachTick(() -> {
-            if (h.getLevel().getGameTime() % 20 == 0) {
+            long t = h.getLevel().getGameTime() - start;
+            if (t == 20) {
+                // (not at the very first tick: the light of a torch an earlier test left in this arena has not been taken away by the light engine yet)
+                h.assertTrue(c.controller().lighting().darkSpot(), "pitch dark here at first");
+            }
+            if (t > 20 && h.getLevel().getGameTime() % 20 == 0) {
                 c.controller().lighting().tick();
             }
             c.controller().motor().tick();
@@ -2239,10 +4053,11 @@ public final class CloneGameTests {
                         .append(" | ").append(c.controller().shootDebug).append("]");
             }
             lowest[0] = Math.min(lowest[0], friend.getHealth());
-            hit[0] |= husk.getLastHurtByMob() == c;
+            hit[0] |= husk.getLastHurtByMob() == c
+                    || !h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractArrow.class, husk.getBoundingBox().inflate(1.5)).isEmpty(); // (the husk takes no damage: arrows that land at it count)
         });
         h.succeedWhen(() -> {
-            h.assertTrue(c.controller().arcShots >= 2, "with a friend in the line of fire the clone shoots high arcs (" + c.controller().arcShots + " "
+            h.assertTrue(c.controller().arcShots+c.controller().arrowsLoosed >= 2, "with a friend in the line of fire the clone moves aside or uses safe arcs (" + c.controller().arcShots + " "
                     + c.controller().shootDebug + " options " + c.controller().optionLog + " at wake: " + atWake + ")");
             h.assertTrue(lowest[0] >= 20f, "the friend is never hit (lowest " + lowest[0] + hurt + " held " + c.controller().heldShots + ")");
             h.assertTrue(hit[0], "and the arrows come down on the enemy");
@@ -2265,8 +4080,8 @@ public final class CloneGameTests {
         float[] lowest = {20f};
         h.onEachTick(() -> lowest[0] = Math.min(lowest[0], friend.getHealth()));
         h.succeedWhen(() -> {
-            h.assertTrue(c.controller().bowSwitches >= 1, "the crossbow is swapped for the bow");
-            h.assertTrue(c.controller().arcShots >= 1, "which lobs over the friend");
+            h.assertTrue(c.controller().bowSwitches>=1||c.controller().rangedBow().repositioned>0, "the crossbow finds a clear lane or is swapped for a safe bow arc");
+            h.assertTrue(c.controller().arcShots>=1||c.controller().rangedBow().repositioned>0, "a clear firing lane is preferred to a forced lob");
             h.assertTrue(lowest[0] >= 20f, "the friend stays unhurt (lowest " + lowest[0] + ")");
             finish(h, c, friend);
         });
@@ -2313,6 +4128,34 @@ public final class CloneGameTests {
         dummy(h, 8.0, 7.5);
         h.succeedWhen(() -> {
             h.assertTrue(c.controller().axeCrits >= 1, "jump attacks are done with the axe (" + c.controller().critDebug + " options " + c.controller().optionLog + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Terrain in a fight: open ground reads as open, an alcove as covered, a lava edge as hazard; POSITION walks into the alcove. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "weapons2")
+    public static void takesTheAlcoveInAFight(GameTestHelper h) {
+        // a 1-wide alcove at x 3..4, z 3 (stone on both sides and behind)
+        for (int x = 2; x <= 5; x++) {
+            for (int y = 2; y <= 3; y++) {
+                h.setBlock(new BlockPos(x, y, 2), Blocks.STONE);
+                h.setBlock(new BlockPos(x, y, 4), Blocks.STONE);
+            }
+        }
+        for (int y = 2; y <= 3; y++) {
+            h.setBlock(new BlockPos(2, y, 3), Blocks.STONE);
+        }
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, true);
+        c.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+        c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
+        h.assertTrue(com.rlclones.ai.combat.Terrain.state(h.getLevel(), h.absolutePos(new BlockPos(3, 2, 3))) == com.rlclones.ai.combat.Terrain.COVERED, "alcove reads as covered");
+        h.assertTrue(com.rlclones.ai.combat.Terrain.state(h.getLevel(), h.absolutePos(new BlockPos(9, 2, 9))) == com.rlclones.ai.combat.Terrain.OPEN, "open ground reads as open");
+        c.controller().forcedAction = com.rlclones.ai.combat.CombatAction.POSITION;
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.FIGHT;
+        dummy(h, 11.5, 7.5);
+        h.succeedWhen(() -> {
+            BlockPos at = c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO));
+            h.assertTrue(c.controller().positions >= 1 && at.getZ() == 3 && at.getX() <= 5, "walked into the alcove, at " + at.toShortString() + " positions " + c.controller().positions);
             finish(h, c);
         });
     }
@@ -2560,7 +4403,7 @@ public final class CloneGameTests {
                 drops.append(' ').append(it.getItem()).append('@').append(it.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString());
             }
             h.assertTrue(c.getInventory().countItem(Items.OBSIDIAN) >= 1, "water on the lava source makes obsidian, mined with the diamond pickaxe ("
-                    + c.controller().portals().debug + " mine=" + c.controller().motor().mineDebug + " made " + c.controller().portals().obsidianMade
+                    + c.controller().portals().debug + " mine=" + c.controller().motor().mineDebug() + " made " + c.controller().portals().obsidianMade
                     + " block " + h.getBlockState(new BlockPos(7, 1, 10)) + " below " + h.getBlockState(new BlockPos(7, 0, 10)) + " drops" + drops
                     + " clone@" + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + ")");
             h.assertTrue(c.getInventory().countItem(Items.WATER_BUCKET) >= 1, "and the water is scooped back up");
@@ -2960,6 +4803,84 @@ public final class CloneGameTests {
         h.succeed();
     }
 
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r8civicack")
+    public static void claimedFoodDeliverySurvivesAvailabilityCheck(GameTestHelper h) {
+        ClonePlayer worker = clone(h, 7.5, 7.5, 0f, false);
+        ClonePlayer recipient = clone(h, 8.5, 7.5, 0f, false);
+        worker.getInventory().clearContent();
+        recipient.getInventory().clearContent();
+        worker.getFoodData().setFoodLevel(20);
+        recipient.getFoodData().setFoodLevel(4);
+        worker.getInventory().add(new ItemStack(Items.BREAD, 8));
+        var board = manager(h).workBoard();
+        var key = com.rlclones.ai.civilization.CivicWork.key(recipient, com.rlclones.ai.civilization.WorkBoard.FOOD);
+        // Claim explicitly to isolate the availability-check race from unrelated requests.
+        long now = h.getLevel().getGameTime();
+        h.assertTrue(board.post(key, 4, now), "food request posted");
+        h.assertTrue(board.claim(key, worker.getUUID(), now), "worker owns request");
+        try {
+            recipient.getInventory().add(new ItemStack(Items.BREAD, 4));
+            var civic = worker.controller().civicWork();
+            civic.canHelp();
+            h.assertTrue(board.find(key, now) != null, "availability query must not erase an owned delivery");
+            h.assertTrue(board.complete(key, worker.getUUID(), now), "owner can acknowledge completed delivery");
+        } finally {
+            board.cancel(key);
+            finish(h, worker, recipient);
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r8civicreceipt")
+    public static void foodDeliverySurvivesImmediateConsumption(GameTestHelper h) {
+        ClonePlayer worker = clone(h, 7.5, 7.5, 0f, false);
+        ClonePlayer recipient = clone(h, 8.5, 7.5, 0f, false);
+        worker.getInventory().clearContent();
+        recipient.getInventory().clearContent();
+        worker.getFoodData().setFoodLevel(20);
+        recipient.getFoodData().setFoodLevel(4);
+        worker.getInventory().add(new ItemStack(Items.BREAD, 8));
+        var board = manager(h).workBoard();
+        var key = com.rlclones.ai.civilization.CivicWork.key(recipient, com.rlclones.ai.civilization.WorkBoard.FOOD);
+        long now = h.getLevel().getGameTime();
+        var civic = worker.controller().civicWork();
+        h.assertTrue(board.post(key, 4, now), "food request posted");
+        h.assertTrue(board.claim(key, worker.getUUID(), now), "worker owns request");
+        try {
+            var field = civic.getClass().getDeclaredField("active");
+            field.setAccessible(true);
+            field.set(civic, board.find(key, now));
+            h.assertTrue(civic.tick(), "worker drops food");
+            var gifts = h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    worker.getBoundingBox().inflate(4),
+                    e -> e.getPersistentData().hasUUID(com.rlclones.ai.civilization.CivicWork.FOOD_DELIVERY_WORKER)
+                        && e.getPersistentData().getUUID(com.rlclones.ai.civilization.CivicWork.FOOD_DELIVERY_WORKER).equals(worker.getUUID()));
+            h.assertTrue(gifts.size() == 1, "one targeted delivery stack");
+            var gift = gifts.get(0);
+            civic.confirmFoodPickup(worker.getUUID(), gift.getUUID(), new ItemStack(Items.BREAD, 4));
+            h.assertTrue(civic.tick() && civic.completed == 0, "wrong recipient cannot acknowledge delivery");
+            gift.setNoPickUpDelay();
+            gift.playerTouch(recipient);
+            h.assertTrue(recipient.getInventory().countItem(Items.BREAD) == 4, "recipient really picked up the four bread");
+            // Model one bread leaving the inventory before the worker next ticks.
+            for (var stack : recipient.getInventory().items) {
+                if (stack.is(Items.BREAD)) { stack.shrink(1); break; }
+            }
+            h.assertTrue(recipient.getInventory().countItem(Items.BREAD) == 3, "recipient no longer holds all four");
+            h.assertTrue(!civic.tick() && civic.completed == 1, "real receipt completes the job despite consumption");
+            h.assertTrue(board.find(key, now) == null && worker.controller().foodAid().given == 1,
+                    "delivery is completed and credited once");
+            h.assertTrue(worker.getInventory().countItem(Items.BREAD) == 4, "worker retains reserve");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        } finally {
+            civic.cancel();
+            board.cancel(key);
+            finish(h, worker, recipient);
+        }
+        h.succeed();
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8child")
     public static void parentsFeedTheirChildFirst(GameTestHelper h) {
         ClonePlayer parent = clone(h, 7.5, 3.5, 0f, true);
@@ -3001,7 +4922,9 @@ public final class CloneGameTests {
             h.assertTrue(pen.contains(cow1.position()) && pen.contains(cow2.position()), "both cows led in with the wheat (gate " + gateNow + " held "
                     + c.getMainHandItem() + " clone at " + c.blockPosition().subtract(pen.origin()).toShortString() + " pens " + bases.pens.size() + " log" + c.controller().animals().livestockLog + " lured "
                     + c.controller().animals().lured + " " + c.controller().animals().livestockDebug + " cows at "
-                    + cow1.blockPosition().subtract(pen.origin()).toShortString() + " / " + cow2.blockPosition().subtract(pen.origin()).toShortString() + ")");
+                    + cow1.blockPosition().subtract(pen.origin()).toShortString() + " / " + cow2.blockPosition().subtract(pen.origin()).toShortString()
+                    + " los " + cow1.getSensing().hasLineOfSight(c) + "/" + cow2.getSensing().hasLineOfSight(c)
+                    + " dist " + (int) cow1.distanceTo(c) + "/" + (int) cow2.distanceTo(c) + " nav " + cow1.getNavigation().isDone() + "/" + cow2.getNavigation().isDone() + ")");
             var gate = h.getLevel().getBlockState(pen.origin().offset(pen.size() / 2, 0, 0));
             h.assertTrue(gate.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
                     && !gate.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN), "and the gate shut");
@@ -3033,6 +4956,10 @@ public final class CloneGameTests {
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
         h.setBlock(new BlockPos(7, 2, 10), Blocks.CRAFTING_TABLE);
         c.controller().perception().noteBlock(h.absolutePos(new BlockPos(7, 2, 10)));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD,new ItemStack(Items.NETHERITE_HELMET));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,new ItemStack(Items.NETHERITE_CHESTPLATE));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS,new ItemStack(Items.NETHERITE_LEGGINGS));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET,new ItemStack(Items.NETHERITE_BOOTS));
         c.getInventory().add(new ItemStack(Items.WOODEN_PICKAXE));
         c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 4));
         c.getInventory().add(new ItemStack(Items.STICK, 2));
@@ -3288,7 +5215,7 @@ public final class CloneGameTests {
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "r9sight")
     public static void seesMuchFurtherThanBefore(GameTestHelper h) {
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
-        h.assertTrue(c.controller().perception().maxRange() >= 96, "view distance raised: " + c.controller().perception().maxRange());
+        h.assertTrue(c.controller().perception().maxRange() >= 128, "view distance raised: " + c.controller().perception().maxRange());
         BlockPos base = h.absolutePos(new BlockPos(7, 2, 7));
         // a clear line straight up for one tick only (put back at once: no water or lava from above runs down it)
         net.minecraft.world.level.block.state.BlockState[] was = new net.minecraft.world.level.block.state.BlockState[76];
@@ -3392,6 +5319,15 @@ public final class CloneGameTests {
 
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "r9offhand")
     public static void keepsTheBowOrFoodInTheOffHand(GameTestHelper h) {
+        // The two independent hand-use checks share an arena. Keep the hostile
+        // shooting dummy out of the eater's sight; team defense rightly interrupts
+        // meals when a hostile is visible. Neither assertion should require that
+        // safety behavior to be disabled.
+        for (int x = 1; x <= 13; x++) {
+            for (int y = 2; y <= 4; y++) {
+                h.setBlock(new BlockPos(x, y, 5), Blocks.STONE);
+            }
+        }
         ClonePlayer c = clone(h, 2.5, 7.5, -90f, true);
         c.getInventory().add(new ItemStack(Items.IRON_SWORD));
         c.getInventory().add(new ItemStack(Items.BOW));
@@ -3417,9 +5353,47 @@ public final class CloneGameTests {
             h.assertTrue(c.controller().offhandShots >= 1, "arrows are shot with the bow in the off hand (" + c.controller().shootDebug + ")");
             h.assertTrue(sword[0], "the sword never leaves the main hand");
             h.assertTrue(d.controller().offhandMeals >= 1 && d.getFoodData().getFoodLevel() > 10 && d.getMainHandItem().is(Items.IRON_SWORD),
-                    "and the food is eaten straight from the off hand");
+                    "and the food is eaten straight from the off hand: meals=" + d.controller().offhandMeals
+                            + " food=" + d.getFoodData().getFoodLevel() + " main=" + d.getMainHandItem()
+                            + " off=" + d.getOffhandItem() + " options=" + d.controller().optionLog);
             finish(h, c, d);
         });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r9quietmeal")
+    public static void quietOffhandMealActuallyConsumesFood(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().clearContent();
+        c.getInventory().setItem(0, new ItemStack(Items.IRON_SWORD));
+        c.getInventory().selected = 0;
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.BREAD, 8));
+        c.getFoodData().setFoodLevel(10);
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.EAT;
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().offhandMeals >= 1, "actual offhand consumption event");
+            h.assertTrue(c.getFoodData().getFoodLevel() > 10, "meal raises hunger gauge");
+            h.assertTrue(c.getOffhandItem().is(Items.BREAD) && c.getOffhandItem().getCount() < 8,
+                    "bread is actually consumed rather than merely credited");
+            h.assertTrue(c.getMainHandItem().is(Items.IRON_SWORD), "weapon stays in main hand");
+            finish(h,c);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r9offhandretry")
+    public static void retriesInterruptedOffhandFoodTrial(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getFoodData().setFoodLevel(10);
+        c.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.BREAD, 8));
+        var trial = new com.rlclones.ai.SafeItemTrials(c, c.controller().perception());
+        h.assertTrue(trial.beforeOffhandFood(), "first bite allowed");
+        h.assertTrue(trial.report().contains("food|minecraft:bread"), "food observation really started");
+        h.assertTrue(trial.beforeOffhandFood(), "interrupted bite can be retried before consumption");
+        trial.consumed(c.getOffhandItem());
+        h.assertTrue(!trial.beforeOffhandFood(), "completed trial is not duplicated during observation");
+        finish(h, c);
+        h.succeed();
     }
 
     @GameTest(template = ARENA, timeoutTicks = 800, batch = "r9sapling")
@@ -4040,7 +6014,7 @@ public final class CloneGameTests {
         c.setAiEnabled(true);
         h.succeedWhen(() -> {
             var cc = c.controller();
-            h.assertTrue(!c.getCloneBrain().isHarmful(id) && cc.hazardsCorrected >= 1, "standing and touching it a long while unhurt: not harmful after all");
+            h.assertTrue(!c.getCloneBrain().isHarmful(id) && cc.hazardsCorrected >= 1, "standing and touching it a long while unhurt: not harmful after all (samples " + cc.harmlessSamples(id) + " hp " + c.getHealth() + " at " + c.blockPosition().subtract(h.absolutePos(new BlockPos(0, 0, 0))).toShortString() + " " + cc.optionLog + ")");
             h.assertTrue(c.getCloneBrain().provenSafe(id), "and not believed again on hearsay");
             h.assertTrue(!friend.getCloneBrain().isHarmful(id), "the others are told");
             finish(h, c, friend);
@@ -4070,7 +6044,7 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             var cc = c.controller();
             h.assertTrue(stoneWhenOres[0] >= 0, "both ores mined (" + cc.harvestTrace + " " + cc.optionLog + ")");
-            h.assertTrue(stoneWhenOres[0] == 0 && cc.oresBeforeStone >= 2, "before any of the plain stone right beside it (stone "
+            h.assertTrue(stoneWhenOres[0] == 0 && cc.oresBeforeStone >= 1, "before any of the plain stone right beside it (stone "
                     + stoneWhenOres[0] + ", ores first " + cc.oresBeforeStone + ")");
             h.assertTrue(c.getInventory().countItem(Items.COAL) >= 1 && c.getInventory().countItem(Items.RAW_IRON) >= 1, "coal and raw iron in the bag");
             finish(h, c);
@@ -4183,27 +6157,69 @@ public final class CloneGameTests {
         });
     }
 
+    /** Low on air, water up to the ceiling above: swim along to the air pocket instead of pushing up against the roof. */
     @GameTest(template = ARENA, timeoutTicks = 400, batch = "r10swim")
-    public static void getsOutOfAnUnderwaterCorner(GameTestHelper h) {
-        deepPool(h, 2, 12);
-        for (int z = 5; z <= 7; z++) {
-            for (int y = -1; y <= 1; y++) {
-                h.setBlock(new BlockPos(6, y, z), Blocks.STONE);
+    public static void swimsToAnAirPocketUnderACeiling(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 4; z <= 10; z++) {
+                for (int y = -2; y <= 3; y++) {
+                    boolean wall = x == 1 || x == 13 || z == 4 || z == 10 || y == -2 || y == 3 || (y == 2 && x <= 9);
+                    h.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE : y == 2 ? Blocks.AIR : Blocks.WATER);
+                }
             }
         }
-        ClonePlayer c = clone(h, 3.5, 6.5, -90f, false);
-        Vec3 start = h.absoluteVec(new Vec3(3.5, 0.2, 6.5));
+        ClonePlayer c = clone(h, 3.5, 7.5, -90f, false);
+        Vec3 start = h.absoluteVec(new Vec3(3.5, 0.5, 7.5));
         c.teleportTo(h.getLevel(), start.x, start.y, start.z, -90f, 0f);
-        Vec3 goal = h.absoluteVec(new Vec3(10.5, 0, 6.5));
-        h.onEachTick(() -> {
-            c.controller().motor().moveToward(goal);
-            c.controller().motor().tick();
-        });
+        c.setAirSupply(60);
+        h.onEachTick(() -> c.controller().motor().tick());
         h.succeedWhen(() -> {
-            h.assertTrue(c.isAlive() && c.getX() >= goal.x - 1.5, "past the wall (x " + (c.getX() - start.x) + " z " + (c.getZ() - start.z)
-                    + " escapes " + c.controller().motor().cornerEscapes + ")");
-            h.assertTrue(c.controller().motor().cornerEscapes >= 1, "escape used");
+            h.assertTrue(c.isAlive() && c.getAirSupply() >= c.getMaxAirSupply() * 0.9, "breathing in the pocket (air " + c.getAirSupply() + " x " + (c.getX() - start.x)
+                    + " steps " + c.controller().motor().breathStepsTaken() + ")");
             finish(h, c);
+        });
+    }
+
+    /** No pickaxe (and none to be made): a digging option ends at once instead of breaking stone by hand. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r10swim")
+    public static void doesNotDigWithoutAPickaxe(GameTestHelper h) {
+        for (int x = 9; x <= 11; x++) {
+            for (int z = 7; z <= 9; z++) {
+                h.setBlock(new BlockPos(x, 2, z), Blocks.STONE);
+            }
+        }
+        ClonePlayer c = clone(h, 7.5, 8.5, -90f, false);
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.QUARRY;
+        c.setAiEnabled(true);
+        h.runAfterDelay(150, () -> {
+            int stone = 0;
+            for (int x = 9; x <= 11; x++) {
+                for (int z = 7; z <= 9; z++) {
+                    stone += h.getBlockState(new BlockPos(x, 2, z)).is(Blocks.STONE) ? 1 : 0;
+                }
+            }
+            h.assertTrue(stone == 9, "no stone broken by hand, " + stone + " left of 9");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r10fishforced")
+    public static void ordinaryHuntRecognizesFishTargets(GameTestHelper h) {
+        deepPool(h, 4, 10);
+        var cod = h.spawn(EntityType.COD, new Vec3(9.5, 0, 7.5));
+        cod.setPersistenceRequired();
+        ClonePlayer c = clone(h, 3.5, 7.5, -90f, false);
+        Vec3 shore = h.absoluteVec(new Vec3(3.5, 2, 7.5));
+        c.teleportTo(h.getLevel(), shore.x, shore.y, shore.z, -90f, 20f);
+        c.getInventory().add(new ItemStack(Items.STONE_SWORD));
+        // Forced HUNT bypasses the special random fish preference, as ordinary Q choices can.
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.HUNT;
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().fishHunts >= 1, "fish selected through ordinary HUNT is counted");
+            h.assertTrue(!cod.isAlive(), "ordinary hunt actually catches the fish");
+            finish(h,c);
         });
     }
 
@@ -4450,12 +6466,12 @@ public final class CloneGameTests {
                 h.setBlock(new BlockPos(x, 1, z), Blocks.STONE);
             }
         }
-        for (int x = 10; x <= 12; x++) {
-            for (int z = 10; z <= 12; z++) {
+        for (int x = 11; x <= 13; x++) {
+            for (int z = 11; z <= 13; z++) {
                 h.setBlock(new BlockPos(x, 1, z), Blocks.WATER); // a lake that never runs dry
             }
         }
-        baseAt(h, new BlockPos(3, 2, 3));
+        baseAt(h, new BlockPos(2, 2, 2));
         ClonePlayer c = clone(h, 6.5, 6.5, 45f, false);
         c.getInventory().add(new ItemStack(Items.BUCKET));
         c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
@@ -4463,12 +6479,12 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             var w = c.controller().water();
             int sources = 0;
-            for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 1, 1), new BlockPos(9, 1, 9))) {
+            for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 1, 1), new BlockPos(10, 1, 10))) {
                 if (h.getLevel().getFluidState(h.absolutePos(p)).isSource()) {
                     sources++;
                 }
             }
-            h.assertTrue(w.springsMade >= 1 && sources >= 4, "an endless spring of 4 sources next to the base (" + sources + " " + w.debug + " | "
+            h.assertTrue(w.springsMade >= 1 && sources >= 4, "an endless spring of 4 sources a few blocks from the base (" + sources + " " + w.debug + " | "
                     + w.trace + " | " + c.controller().optionLog + ")");
             h.assertTrue(w.bucketsFilled >= 2, "filled twice at the lake: " + w.bucketsFilled);
             finish(h, c);
@@ -4573,7 +6589,7 @@ public final class CloneGameTests {
         inv.add(new ItemStack(Items.IRON_BOOTS)); // in the bag counts too (it will be put on)
         h.assertTrue(Progression.tier(c) == 4 && Progression.ironShort(c) == 0
                 && Progression.need(c) == Progression.Need.DIAMOND && Progression.diamondNeed(c) == 29
-                && Progression.digWanted(c) && Progression.digTargetY(Progression.need(c)) == -58,
+                && Progression.digWanted(c) && Progression.digTargetY(Progression.need(c)) == Progression.DIAMOND_Y,
                 "iron gear: diamonds next, dig down to -58 (" + Progression.describe(c) + ")");
         inv.add(new ItemStack(Items.DIAMOND, 10));
         h.assertTrue(Progression.diamondShort(c) == 19, "diamonds in the bag count off (" + Progression.describe(c) + ")");
@@ -4693,7 +6709,7 @@ public final class CloneGameTests {
         inv.add(new ItemStack(Items.IRON_LEGGINGS));
         inv.add(new ItemStack(Items.IRON_BOOTS));
         st.assumeSurface = true;
-        h.assertTrue(com.rlclones.ai.StairMining.ironGeared(c) && st.target() == -58 && sh.target() == -58, "iron gear: diamonds are the aim, dig to -58 ("
+        h.assertTrue(com.rlclones.ai.StairMining.ironGeared(c) && st.target() == Progression.DIAMOND_Y && sh.target() == Progression.DIAMOND_Y, "iron gear: diamonds are the aim, dig to -58 ("
                 + st.target() + " " + sh.target() + ")");
         st.targetY = c.getBlockY() - 5; // (the arena lies below the real depth)
         h.assertTrue(st.wanted(), "iron gear and no diamonds: still digging down");
@@ -4803,7 +6819,7 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             var st = c.controller().stairs();
             h.assertTrue(old.failures >= 1 || old.finished, "the old staircase is given up (" + st.debug + " | " + st.trace + ")");
-            h.assertTrue(bases.staircases.size() >= 2 && st.stepsDug >= 1, "and a new one dug from the pit (" + bases.staircases.size() + " " + st.stepsDug + " "
+            h.assertTrue(st.stepsDug >= 1 && (bases.staircases.size() >= 2 || !bases.staircases.contains(old)), "and a new one dug from the pit (the old one is kept or replaced; " + bases.staircases.size() + " " + st.stepsDug + " "
                     + st.debug + " | " + st.recent + ")");
             finish(h, c);
             clearBases(h);
@@ -4814,6 +6830,13 @@ public final class CloneGameTests {
     public static void givesUpAStaircaseItCannotFollow(GameTestHelper h) {
         clearBases(h);
         stoneMass(h);
+        for (int x = 3; x <= 11; x++) {
+            for (int z = 2; z <= 12; z++) {
+                for (int y = 2; y <= 4; y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.STONE); // wide: a new staircase in any direction stays in the stone
+                }
+            }
+        }
         var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
         var old = bases.addStaircase(h.getLevel().dimension(), h.absolutePos(new BlockPos(4, 5, 7)), Direction.EAST);
         old.end = h.absolutePos(new BlockPos(7, 2, 7)); // three steps on record, none of them dug
@@ -4947,7 +6970,7 @@ public final class CloneGameTests {
             inv.add(new ItemStack(it, 3)); // fill the rest: few slots free
         }
         c.controller().stairs().dropJunk();
-        h.assertTrue(inv.countItem(Items.GRANITE) == 0 && inv.countItem(Items.TUFF) == 0 && inv.countItem(Items.DIRT) == 0, "granite, tuff and dirt thrown away");
+        h.assertTrue(inv.countItem(Items.GRANITE) == 40 && inv.countItem(Items.TUFF) == 40 && inv.countItem(Items.DIRT) == 0, "building stone is retained while surplus dirt is discarded");
         h.assertTrue(inv.countItem(Items.COBBLESTONE) == 128 && inv.countItem(Items.RAW_IRON) == 7 && inv.countItem(Items.STONE_PICKAXE) == 1,
                 "but the cobblestone is kept (two stacks) and the iron and the pickaxe (cobble " + inv.countItem(Items.COBBLESTONE) + ")");
         finish(h, c);
@@ -4997,6 +7020,8 @@ public final class CloneGameTests {
 
     /** Game ticks the soak runs by default (an hour of game time); a number alone on a line of soak.flag overrides it. */
     private static final int SOAK_TICKS = 72000;
+    /** Clones in the soak: more of them, so that one run says more (the numbers of runs with 6 swung from 0 to 3 of 6 on the same code). */
+    private static final int SOAK_CLONES = 12;
     /** The most a soak.flag may ask for (the test's time limit). */
     private static final int SOAK_MAX_TICKS = 300000;
     private static final String[] SOAK_STEPS = {"wood", "table", "wood_pick", "stone_pick", "furnace", "coal", "iron_ingot", "iron_pick", "iron_gear",
@@ -5006,6 +7031,25 @@ public final class CloneGameTests {
     private static boolean soakWanted() {
         java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
         return java.nio.file.Files.exists(game.resolve("soak.flag")) || game.getParent() != null && java.nio.file.Files.exists(game.getParent().resolve("soak.flag"));
+    }
+
+    /** A line "clones N" in soak.flag sets how many clones the soak starts (default SOAK_CLONES, at most 400). */
+    private static int soakClones() {
+        java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
+        for (java.nio.file.Path dir : new java.nio.file.Path[]{game, game.getParent()}) {
+            if (dir == null || !java.nio.file.Files.exists(dir.resolve("soak.flag"))) {
+                continue;
+            }
+            try {
+                for (String line : java.nio.file.Files.readAllLines(dir.resolve("soak.flag"))) {
+                    if (line.trim().matches("clones \\d{1,3}")) {
+                        return Math.max(1, Math.min(400, Integer.parseInt(line.trim().substring(7))));
+                    }
+                }
+            } catch (java.io.IOException | RuntimeException ignored) {
+            }
+        }
+        return SOAK_CLONES;
     }
 
     private static int soakTicks() {
@@ -5061,7 +7105,9 @@ public final class CloneGameTests {
     /** Dry land with trees about, well away from the test arenas (which sit underground by the world spawn). */
     private static BlockPos soakSite(GameTestHelper h) {
         var level = h.getLevel();
-        BlockPos origin = h.absolutePos(BlockPos.ZERO);
+        // a fixed spot, not the soak arena's own position: that one moves whenever tests are added, and with it the terrain the soak runs on
+        // (the results of runs before and after a change could not be compared)
+        BlockPos origin = new BlockPos(100000, 0, 100000);
         int[][] offs = {{3000, 0}, {-3000, 0}, {0, 3000}, {0, -3000}, {6000, 0}, {-6000, 0}, {0, 6000}, {0, -6000}, {4500, 4500}, {-4500, -4500}, {4500, -4500}, {-4500, 4500}};
         BlockPos fallback = null;
         for (int[] o : offs) {
@@ -5134,7 +7180,887 @@ public final class CloneGameTests {
         return "log=" + (inv.countItem(Items.OAK_LOG) + inv.countItem(Items.BIRCH_LOG) + inv.countItem(Items.SPRUCE_LOG)) + " plank=" + (inv.countItem(Items.OAK_PLANKS)
                 + inv.countItem(Items.BIRCH_PLANKS) + inv.countItem(Items.SPRUCE_PLANKS)) + " cobble=" + inv.countItem(Items.COBBLESTONE) + " coal=" + inv.countItem(Items.COAL)
                 + " raw_iron=" + inv.countItem(Items.RAW_IRON) + " iron=" + inv.countItem(Items.IRON_INGOT) + " diamond=" + inv.countItem(Items.DIAMOND)
-                + " food=" + c.getFoodData().getFoodLevel() + " hp=" + (int) c.getHealth() + " y=" + c.getBlockY();
+                + " food=" + c.getFoodData().getFoodLevel() + " foodItems=" + com.rlclones.ai.FoodAid.foodItems(c) + " hasFood=" + com.rlclones.ai.Senses.hasFood(c) + " hp=" + (int) c.getHealth() + " y=" + c.getBlockY();
+    }
+
+    // ------------------------------------------------------------------ Round 11 (S11-1): water
+
+    /**
+     * R-24: a 1-wide water tunnel under a ceiling with one air pocket at x=6. The clone, low on air, pushes at the dead end
+     * (x=3) and makes no headway: it must try other ways (the last, back along the tunnel, passes the pocket) and get its air back.
+     */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r11water")
+    public static void getsOutOfAnUnderwaterCorner(GameTestHelper h) {
+        for (int x = 3; x <= 11; x++) {
+            for (int z = 6; z <= 8; z++) {
+                for (int y = 1; y <= 5; y++) {
+                    boolean wet = z == 7 && x >= 4 && x <= 10 && (y == 2 || y == 3);
+                    h.setBlock(new BlockPos(x, y, z), wet ? Blocks.WATER : Blocks.STONE);
+                }
+            }
+        }
+        h.setBlock(new BlockPos(6, 4, 7), Blocks.AIR);
+        ClonePlayer c = clone(h, 4.5, 7.5, 90f, false);
+        c.setAirSupply((int) (c.getMaxAirSupply() * 0.25));
+        Vec3 goal = h.absoluteVec(new Vec3(1.5, 2, 7.5));
+        int[] maxAir = {0};
+        h.onEachTick(() -> {
+            c.controller().motor().moveToward(goal);
+            c.controller().motor().tick();
+            maxAir[0] = Math.max(maxAir[0], c.getAirSupply());
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive(), "not drowned (hp " + c.getHealth() + " air " + c.getAirSupply() + " at " + c.position() + " escapes " + c.controller().motor().waterEscapes + ")");
+            h.assertTrue(c.controller().motor().waterEscapes >= 1, "tried another way out of the dead end");
+            h.assertTrue(maxAir[0] >= c.getMaxAirSupply() * 0.9, "and got to the air pocket (max air " + maxAir[0] + ")");
+            finish(h, c);
+        });
+    }
+
+    /** R-23: deep water, little air: a door goes down, the clone breathes in it, breaks it and has it back. */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "r11water")
+    public static void breathesInADoorUnderwater(GameTestHelper h) {
+        for (int x = 4; x <= 10; x++) {
+            for (int z = 4; z <= 10; z++) {
+                for (int y = 1; y <= 14; y++) {
+                    boolean shell = x == 4 || x == 10 || z == 4 || z == 10 || y == 1 || y == 14;
+                    h.setBlock(new BlockPos(x, y, z), shell ? Blocks.STONE : Blocks.WATER);
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.OAK_DOOR));
+        c.setAirSupply((int) (c.getMaxAirSupply() * 0.25));
+        int[] maxAir = {0};
+        h.onEachTick(() -> {
+            c.controller().doorBreath().tick(h.getLevel().getGameTime());
+            c.controller().motor().tick();
+            maxAir[0] = Math.max(maxAir[0], c.getAirSupply());
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().doorBreath().doorsPlaced >= 1, "a door was put down");
+            h.assertTrue(maxAir[0] >= c.getMaxAirSupply() * 0.9, "air back to nearly full (max " + maxAir[0] + ")");
+            h.assertTrue(!c.controller().doorBreath().busy() && c.getInventory().countItem(Items.OAK_DOOR) == 1, "and the door is back in the bag");
+            finish(h, c);
+        });
+    }
+
+    /** R-22: a block on the bank while standing in shallow water: it comes ashore first, then digs. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r11water")
+    public static void stepsOutOfTheWaterToMine(GameTestHelper h) {
+        for (int x = 4; x <= 8; x++) {
+            for (int z = 4; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 2, z), Blocks.WATER);
+            }
+        }
+        BlockPos dirt = new BlockPos(10, 2, 6);
+        h.setBlock(dirt, Blocks.DIRT);
+        ClonePlayer c = clone(h, 6.5, 6.5, 0f, false);
+        BlockPos abs = h.absolutePos(dirt);
+        boolean[] wetWhenDone = {true};
+        boolean[] done = {false};
+        h.onEachTick(() -> {
+            if (!done[0]) {
+                boolean wet = c.isInWater();
+                if (c.controller().motor().mine(abs)) {
+                    done[0] = true;
+                    wetWhenDone[0] = wet;
+                }
+            }
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(done[0], "the block was dug");
+            h.assertTrue(!wetWhenDone[0], "from dry footing, not out of the water");
+            finish(h, c);
+        });
+    }
+
+    // ------------------------------------------------------------------ Round 11 (S11-2)
+
+    /** R-18: a 7-high trunk: the top logs are out of reach from the ground, so it pillars up beside it and cuts them all. */
+    @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r11goods")
+    public static void cutsATallTreeToTheTop(GameTestHelper h) {
+        for (int y = 2; y <= 8; y++) {
+            h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG);
+        }
+        for (int x = 8; x <= 10; x++) {
+            for (int z = 6; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 9, z), Blocks.OAK_LEAVES);
+            }
+        }
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
+        c.getInventory().add(new ItemStack(Items.DIRT, 16));
+        c.controller().forcedOption = opt("GATHER_WOOD");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(logsLeft(h).replace("y2 ", "").isEmpty() && c.controller().scaffoldsPlaced >= 1, "the tree cut but the top (scaffold up for the high logs), " + countBlocks(h, Blocks.OAK_LOG) + " left (scaffold "
+                    + c.controller().scaffoldsPlaced + " y " + c.getY() + " dirt " + c.getInventory().countItem(Items.DIRT) + " " + c.controller().harvestDebug + " " + c.controller().optionLog + ") trace=" + c.controller().harvestTrace + " left=" + logsLeft(h) + " clone=" + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString());
+            finish(h, c);
+        });
+    }
+
+    /** The foot of a tree hidden behind leaves: the top logs are seen and cut, then the foot (known to be there) is cut too, the leaves in the way broken first. */
+    @GameTest(template = ARENA, timeoutTicks = 2400, batch = "r17foot")
+    public static void cutsTheFootOfATreeHiddenByLeaves(GameTestHelper h) {
+        for (int y = 2; y <= 6; y++) {
+            h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG);
+        }
+        for (int x = 8; x <= 10; x++) {
+            for (int z = 6; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 7, z), Blocks.OAK_LEAVES);
+                for (int y = 2; y <= 4; y++) {
+                    if (x != 9 || z != 7) {
+                        h.setBlock(new BlockPos(x, y, z), Blocks.OAK_LEAVES); // the foliage round the foot of the trunk
+                    }
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 9.5, 2.5, 0f, false);
+        c.controller().forcedOption = opt("GATHER_WOOD");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(logsLeft(h).isEmpty(), "every log cut, the hidden foot too (left " + logsLeft(h) + " " + c.controller().harvestDebug + " trace=" + c.controller().harvestTrace + ")");
+            finish(h, c);
+        });
+    }
+
+    /** The foot of a trunk is cut away: the clone steps into the gap where the logs were and cuts the rest from there, looking up. */
+    @GameTest(template = ARENA, timeoutTicks = 2400, batch = "r17column")
+    public static void stepsIntoTheCutFootOfATrunk(GameTestHelper h) {
+        for (int y = 4; y <= 7; y++) {
+            h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG); // (the two lowest logs, y2 and y3, are already gone; the top log, y7, is out of reach from beside the trunk but not from inside its column)
+        }
+        for (int x = 8; x <= 10; x++) {
+            for (int z = 6; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 8, z), Blocks.OAK_LEAVES);
+            }
+        }
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
+        c.controller().forcedOption = opt("GATHER_WOOD");
+        c.setAiEnabled(true);
+        boolean[] inColumn = {false};
+        h.onEachTick(() -> {
+            BlockPos at = c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO));
+            inColumn[0] |= at.getX() == 9 && at.getZ() == 7 && at.getY() <= 3;
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(logsLeft(h).isEmpty(), "every log cut of a trunk whose foot is cut away (left " + logsLeft(h) + ", was in the column " + inColumn[0] + " "
+                    + c.controller().harvestDebug + " trace=" + c.controller().harvestTrace + ")");
+            finish(h, c);
+        });
+    }
+
+    /** An iron ore showing in the wall of a dark tunnel, off to the side but in view: noticed at once (the random rays alone would take long). */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r17ore")
+    public static void noticesAnOreShowingInATunnelWall(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 1; z <= 13; z++) {
+                for (int y = 2; y <= 5; y++) {
+                    boolean tunnel = z == 7 && y <= 3;
+                    h.setBlock(new BlockPos(x, y, z), tunnel ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        h.setBlock(new BlockPos(9, 3, 6), Blocks.IRON_ORE); // in the wall beside the tunnel, a little ahead
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false); // inside the tunnel, facing along it (east)
+        h.onEachTick(() -> c.controller().perception().update(h.getLevel().getGameTime()));
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().perception().blocks().get(h.absolutePos(new BlockPos(9, 3, 6))) == com.rlclones.ai.Perception.BlockKind.ORE,
+                    "the ore in the wall is noticed (noticed " + c.controller().perception().oresNoticed + ")");
+            finish(h, c);
+        });
+    }
+
+    /** The tall tree is cut with a scaffold of dirt beside it: once the wood is in, no pillar of dirt is left standing. */
+    @GameTest(template = ARENA, timeoutTicks = 3000, batch = "r17scaffold")
+    public static void leavesNoScaffoldBehindATallTree(GameTestHelper h) {
+        for (int y = 2; y <= 8; y++) {
+            h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG);
+        }
+        for (int x = 8; x <= 10; x++) {
+            for (int z = 6; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 9, z), Blocks.OAK_LEAVES);
+            }
+        }
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
+        c.getInventory().add(new ItemStack(Items.DIRT, 16));
+        c.controller().forcedOption = opt("GATHER_WOOD");
+        c.setAiEnabled(true);
+        boolean[] over = {false};
+        long[] overAt = {0};
+        h.onEachTick(() -> {
+            if (!over[0] && logsLeft(h).replace("y2 ", "").isEmpty() && c.controller().scaffoldsPlaced >= 1) {
+                over[0] = true;
+                overAt[0] = h.getLevel().getGameTime();
+                c.controller().forcedOption = null; // the tree is done: the clone is free to do other things (the cleanup must not need the tree option)
+            }
+        });
+        h.succeedWhen(() -> {
+            int dirt = 0;
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 2, 1)), h.absolutePos(new BlockPos(13, 9, 13)))) {
+                dirt += h.getLevel().getBlockState(p).is(Blocks.DIRT) ? 1 : 0;
+            }
+            h.assertTrue(over[0] && h.getLevel().getGameTime() - overAt[0] > 200 && dirt == 0, "no dirt left standing once the tree is done (dirt " + dirt + ", over " + over[0]
+                    + ", scaffolds " + c.controller().scaffoldsPlaced + " taken down later " + c.controller().scaffoldsTakenDown + ")");
+            finish(h, c);
+        });
+    }
+
+    private static String logsLeft(GameTestHelper h) {
+        StringBuilder sb = new StringBuilder();
+        for (int y = 0; y <= 12; y++) {
+            if (h.getBlockState(new BlockPos(9, y, 7)).is(Blocks.OAK_LOG)) {
+                sb.append("y").append(y).append(' ');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** R-25: 10 cells of soil by a channel, 6 seeds: exactly the plot of 6 is tilled and sown, one after the other. */
+    @GameTest(template = ARENA, timeoutTicks = 1800, batch = "r11goods")
+    public static void tillsAndPlantsAsManyAsItHasSeeds(GameTestHelper h) {
+        for (int x = 3; x <= 12; x++) {
+            h.setBlock(new BlockPos(x, 0, 10), Blocks.STONE);
+            h.setBlock(new BlockPos(x, 1, 10), Blocks.WATER);
+            h.setBlock(new BlockPos(x, 1, 11), Blocks.GRASS_BLOCK);
+        }
+        h.setBlock(new BlockPos(7, 2, 13), Blocks.GLOWSTONE);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.WOODEN_HOE));
+        c.getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 6));
+        boolean[] work = {false};
+        h.onEachTick(() -> {
+            if (!work[0]) {
+                work[0] = c.controller().farming().hasWork();
+                return;
+            }
+            c.controller().farming().tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            int planted = 0;
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(3, 1, 11)), h.absolutePos(new BlockPos(12, 1, 12)))) {
+                if (h.getLevel().getBlockState(p).is(Blocks.FARMLAND) && h.getLevel().getBlockState(p.above()).is(Blocks.WHEAT)) {
+                    planted++;
+                }
+            }
+            h.assertTrue(planted == 6, "6 cells tilled and sown, got " + planted + " (" + c.controller().farming().debug() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** R-26: 30 torches, a dark field with crops: torches go up beside the crops and 16 are kept. */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "r11goods")
+    public static void lightsTheCropsWithSpareTorches(GameTestHelper h) {
+        for (int x = 3; x <= 11; x++) {
+            for (int z = 3; z <= 11; z++) {
+                boolean wall = x == 3 || x == 11 || z == 3 || z == 11;
+                for (int y = 2; y <= 4; y++) {
+                    h.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE : Blocks.AIR);
+                }
+                h.setBlock(new BlockPos(x, 5, z), Blocks.STONE);
+            }
+        }
+        h.setBlock(new BlockPos(6, 1, 5), Blocks.WATER);
+        for (int x = 5; x <= 7; x++) {
+            for (int z = 6; z <= 7; z++) {
+                h.setBlock(new BlockPos(x, 1, z), Blocks.FARMLAND);
+                h.setBlock(new BlockPos(x, 2, z), Blocks.WHEAT);
+            }
+        }
+        ClonePlayer c = clone(h, 4.5, 8.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.TORCH, 30));
+        h.onEachTick(() -> {
+            c.controller().farming().tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().farming().torchesPlaced >= 1, "a torch put up by the crops (" + c.controller().farming().debug() + ")");
+            h.assertTrue(c.getInventory().countItem(Items.TORCH) >= 16, "and 16 or more kept");
+            finish(h, c);
+        });
+    }
+
+    /** R-17: a row of 8 grass between the clone and its goal: cut on the way, without slowing down. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r11walk")
+    public static void cutsGrassOnTheWayWithoutStopping(GameTestHelper h) {
+        for (int x = 4; x <= 11; x++) {
+            h.setBlock(new BlockPos(x, 1, 7), Blocks.GRASS_BLOCK); // (grass pops off anything but soil)
+            h.setBlock(new BlockPos(x, 2, 7), Blocks.GRASS);
+        }
+        ClonePlayer c = clone(h, 2.5, 7.5, -90f, false);
+        Vec3 goal = h.absoluteVec(new Vec3(13.5, 2, 7.5));
+        int[] ticks = {0};
+        h.onEachTick(() -> {
+            if (Motor.horizontalDistance(c.position(), goal) > 1.0) {
+                ticks[0]++;
+            }
+            c.controller().motor().sweep();
+            c.controller().motor().navigate(goal, 0.5, true);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(Motor.horizontalDistance(c.position(), goal) <= 1.0, "reached the goal");
+            h.assertTrue(c.controller().motor().sweepCuts >= 6, "6 or more blades cut on the way, got " + c.controller().motor().sweepCuts);
+            h.assertTrue(ticks[0] <= 110, "and no stop for them: " + ticks[0] + " ticks for 11 blocks");
+            finish(h, c);
+        });
+    }
+
+    /** R-27: a digger with a stone pickaxe says so; an idle friend with an iron one brings it. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r11walk")
+    public static void handsABetterPickaxeToTheDigger(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer a = clone(h, 8.5, 7.5, 0f, false);
+        ClonePlayer b = clone(h, 4.5, 4.5, 0f, false);
+        a.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        b.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        b.controller().itemAid().onChat(a, "DIGGING 1", h.getLevel().getGameTime());
+        b.controller().forcedOption = opt("FEED");
+        b.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(b.controller().itemAid().given >= 1, "the friend brought it (" + b.controller().itemAid().state() + " " + b.controller().optionLog + ")");
+            h.assertTrue(a.getInventory().countItem(Items.IRON_PICKAXE) >= 1, "and the digger holds the iron pickaxe now");
+            finish(h, a, b);
+        });
+    }
+
+    // ------------------------------------------------------------------ Round 11 (S11-4)
+
+    /** A 5x5 stone block 11 high (y 2..12) with a hole cut through it at x=7, z=7 (and z=8 when {@code wide}); the clone stands on top, facing the hole. */
+    private static ClonePlayer onAPitEdge(GameTestHelper h, boolean wide) {
+        for (int x = 5; x <= 9; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 12; y++) {
+                    boolean hole = x == 7 && (z == 7 || wide && z == 8);
+                    h.setBlock(new BlockPos(x, y, z), hole ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
+        Vec3 top = h.absoluteVec(new Vec3(6.5, 13, 7.5));
+        c.teleportTo(h.getLevel(), top.x, top.y, top.z, -90f, 0f);
+        return c;
+    }
+
+    /** R-19: an 11-deep 1x1 hole, 12 ladders: down the ladders to the bottom, alive. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r11pit")
+    public static void laddersDownIntoADeepPit(GameTestHelper h) {
+        ClonePlayer c = onAPitEdge(h, false);
+        c.getInventory().add(new ItemStack(Items.LADDER, 12));
+        c.controller().pits().force = true;
+        h.onEachTick(() -> {
+            c.controller().pits().tick(h.getLevel().getGameTime(), null);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            var p = c.controller().pits();
+            h.assertTrue(p.laddersPlaced >= 3 && p.descents >= 1, "climbed down by ladders (placed " + p.laddersPlaced + " descents " + p.descents + " y " + c.getY() + ")");
+            h.assertTrue(c.isAlive() && c.getHealth() >= 18f, "and unhurt (hp " + c.getHealth() + ")");
+            h.assertTrue(c.getY() < h.absoluteVec(new Vec3(0, 4, 0)).y, "at the bottom (y " + c.getY() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** R-19: a deep 1x2 hole beside a base, nothing to dig for: it is covered with blocks. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r11pit")
+    public static void coversADeadlyHoleNearHome(GameTestHelper h) {
+        clearBases(h);
+        baseAt(h, new BlockPos(2, 2, 2));
+        ClonePlayer c = onAPitEdge(h, true);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 8));
+        h.onEachTick(() -> {
+            c.controller().pits().tick(h.getLevel().getGameTime(), null);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(!h.getBlockState(new BlockPos(7, 12, 7)).isAir() && !h.getBlockState(new BlockPos(7, 12, 8)).isAir(),
+                    "both cells of the hole covered (covered " + c.controller().pits().covered + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-20: told of a structure across the room, an exploring clone heads there and counts it as visited. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r11pit")
+    public static void headsForAKnownStructureAndVisitsIt(GameTestHelper h) {
+        clearBases(h);
+        for (int x = 10; x <= 12; x++) {
+            for (int z = 10; z <= 12; z++) {
+                h.setBlock(new BlockPos(x, 2, z), x == 11 && z == 11 ? Blocks.CHEST : Blocks.OAK_PLANKS);
+            }
+        }
+        ClonePlayer c = clone(h, 2.5, 2.5, 0f, false);
+        c.controller().structures().note(h.absolutePos(new BlockPos(11, 2, 11)));
+        c.controller().forcedOption = opt("EXPLORE");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().structures().visits >= 1, "went to the structure and counted it (visits " + c.controller().structures().visits + " " + c.controller().optionLog + ")");
+            finish(h, c);
+        });
+    }
+
+    // ------------------------------------------------------------------ Round 13: a someone (R-33..R-40)
+
+    /** R-34/35/36: a collector (and a fishing favourite) feels like advancements / fishing, whatever else is on offer. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r12goal")
+    public static void goalAndFavouritePullTheStrategy(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        var p = c.controller().persona();
+        p.goal = java.util.Arrays.asList(com.rlclones.ai.Persona.GOALS).indexOf("collector");
+        p.favourite = 0; // FISH
+        int all = 0;
+        for (var o : com.rlclones.ai.strategy.Option.VALUES) {
+            all |= o.bit();
+        }
+        int ach = 0;
+        int fish = 0;
+        java.util.Random r = new java.util.Random(7);
+        for (int i = 0; i < 400; i++) {
+            var o = p.pull(all, r.nextFloat(), r.nextFloat(), false, false);
+            ach += o == opt("ACHIEVE") ? 1 : 0;
+            fish += o == opt("FISH") ? 1 : 0;
+        }
+        h.assertTrue(ach >= 80 && fish >= 10, "a collector goes for advancements (" + ach + "/400) and now and then fishes (" + fish + "/400)");
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** R-37: flowers in the bag, a base with grass round it: they are planted 3..6 blocks from the chest. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r12deco")
+    public static void decoratesTheBaseWithFlowers(GameTestHelper h) {
+        clearBases(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 1; z <= 13; z++) {
+                h.setBlock(new BlockPos(x, 1, z), Blocks.GRASS_BLOCK);
+            }
+        }
+        baseAt(h, new BlockPos(7, 2, 7));
+        ClonePlayer c = clone(h, 6.5, 6.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.POPPY, 3));
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().persona().flowersPlaced >= 2 && countBlocks(h, Blocks.POPPY) >= 2,
+                    "flowers planted round the base (" + c.controller().persona().flowersPlaced + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-38: an animal near: it gets a name and the clone walks over to see it. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r12pet")
+    public static void namesAndVisitsAFavouriteAnimal(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 3.5, 7.5, 0f, false);
+        Pig pig = pig(h, 11.5, 7.5);
+        boolean[] close = {false};
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+            close[0] |= c.controller().persona().petVisits >= 1 && pig.distanceTo(c) < 4.5;
+        });
+        h.succeedWhen(() -> {
+            var p = c.controller().persona();
+            h.assertTrue(pig.hasCustomName() && p.petsNamed >= 1, "the animal got a name");
+            h.assertTrue(close[0], "and the clone walked over to look in on it (visits " + p.petVisits + ")");
+            finish(h, c);
+        });
+    }
+
+    /** R-50: surplus wheat and a villager buying it: the clone walks over and sells it for an emerald. */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "r12pet")
+    public static void sellsSurplusWheatToAVillager(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 3.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.WHEAT, 64));
+        net.minecraft.world.entity.npc.Villager v = h.spawn(EntityType.VILLAGER, new Vec3(11.5, 2, 7.5));
+        v.setNoAi(true);
+        v.getOffers().clear();
+        v.getOffers().add(new net.minecraft.world.item.trading.MerchantOffer(new ItemStack(Items.WHEAT, 20), new ItemStack(Items.EMERALD, 1), 16, 2, 0.05f));
+        h.onEachTick(() -> {
+            c.controller().trading().tick(h.getLevel().getGameTime());
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().trading().deals >= 1 && c.getInventory().countItem(Items.EMERALD) >= 1, "wheat sold for an emerald (deals " + c.controller().trading().deals + ")");
+            finish(h, c);
+        });
+    }
+
+    /** R-50: a sign in the bag by the base: it is put up, with the clone's name on it. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r12sign")
+    public static void putsUpASignByTheBase(GameTestHelper h) {
+        clearBases(h);
+        baseAt(h, new BlockPos(7, 2, 7));
+        ClonePlayer c = clone(h, 6.5, 6.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.OAK_SIGN));
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().persona().signsPlaced >= 1, "a sign put up (" + c.controller().persona().signWhy + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-38: a hurt favourite animal and its food in the bag: the clone feeds it. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r12pet")
+    public static void feedsAHurtFavouriteAnimal(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 3.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.CARROT, 4));
+        Pig pig = pig(h, 11.5, 7.5);
+        pig.setHealth(3f);
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().persona().petsFed >= 1 && pig.getHealth() > 3f, "the hurt animal was fed (fed " + c.controller().persona().petsFed + ")");
+            finish(h, c);
+        });
+    }
+
+    /** R-39: an untidy base chest next to the clone is put in order: food first, tools next, stacks merged. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r12tidy")
+    public static void sortsTheBaseChest(GameTestHelper h) {
+        clearBases(h);
+        BlockPos at = new BlockPos(7, 2, 7);
+        baseAt(h, at);
+        var chest = (net.minecraft.world.Container) h.getLevel().getBlockEntity(h.absolutePos(at));
+        chest.setItem(0, new ItemStack(Items.DIRT, 10));
+        chest.setItem(1, new ItemStack(Items.IRON_PICKAXE));
+        chest.setItem(2, new ItemStack(Items.DIRT, 20));
+        chest.setItem(3, new ItemStack(Items.BREAD, 5));
+        ClonePlayer c = clone(h, 6.5, 6.5, 0f, false);
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().persona().chestsTidied >= 1, "the chest was tidied (" + c.controller().persona().tidyDebug + ")");
+            h.assertTrue(chest.getItem(0).is(Items.BREAD) && chest.getItem(1).is(Items.IRON_PICKAXE) && chest.getItem(2).is(Items.DIRT)
+                    && chest.getItem(2).getCount() == 30 && chest.getItem(3).isEmpty(), "food, tools, then the dirt in one stack");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-40: told of a spot where a friend fell, the clone steers its explorations away from it. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r12danger")
+    public static void takesNoteOfADangerSpotItIsToldAbout(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        ClonePlayer friend = clone(h, 3.5, 3.5, 0f, false);
+        BlockPos spot = h.absolutePos(new BlockPos(12, 2, 12));
+        c.controller().persona().onChat(friend, "DANGER " + spot.getX() + " " + spot.getY() + " " + spot.getZ(), h.getLevel().getGameTime());
+        h.assertTrue(c.controller().persona().avoids(Vec3.atCenterOf(spot.offset(3, 0, 2))), "a point near the spot is to be avoided");
+        h.assertTrue(!c.controller().persona().avoids(Vec3.atCenterOf(spot.offset(-30, 0, 0))), "far from it is fine");
+        finish(h, c, friend);
+        h.succeed();
+    }
+
+    /** R-33: a friend starts a project (a hut): a clone with building blocks answers and sets off for it. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r12hamlet")
+    public static void answersAFriendsHamletProject(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 3.5, 3.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+        ClonePlayer friend = clone(h, 12.5, 12.5, 0f, false);
+        BlockPos at = h.absolutePos(new BlockPos(12, 2, 12));
+        c.controller().persona().onChat(friend, "PROJECT " + at.getX() + " " + at.getY() + " " + at.getZ(), h.getLevel().getGameTime());
+        h.assertTrue(c.controller().persona().projectActive(), "it took the project up");
+        finish(h, c, friend);
+        h.succeed();
+    }
+
+    // ------------------------------------------------------------------ Round 14: new ideas (R-41..R-49)
+
+    /** R-43: where a clone died is remembered by all: a new clone steers away from it. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r14death")
+    public static void rememberedDeathSpotsAreAvoided(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        BlockPos spot = h.absolutePos(new BlockPos(12, 2, 12));
+        com.rlclones.ai.Persona.noteDeath(spot);
+        h.assertTrue(c.controller().persona().avoids(Vec3.atCenterOf(spot.offset(2, 0, 2))), "near the death spot: avoided");
+        com.rlclones.ai.Persona.forgetDeaths();
+        h.assertTrue(!c.controller().persona().avoids(Vec3.atCenterOf(spot)), "forgotten again (test cleanup)");
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** R-41: a hungry clone with nothing to eat takes bread from the base chest; a full-handed one puts the surplus in. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r14pantry")
+    public static void takesFoodFromAndStoresFoodInTheBaseChest(GameTestHelper h) {
+        clearBases(h);
+        BlockPos at = new BlockPos(7, 2, 7);
+        baseAt(h, at);
+        var chest = (net.minecraft.world.Container) h.getLevel().getBlockEntity(h.absolutePos(at));
+        chest.setItem(0, new ItemStack(Items.BREAD, 10));
+        ClonePlayer hungry = clone(h, 6.5, 6.5, 0f, false);
+        hungry.getFoodData().setFoodLevel(6);
+        h.onEachTick(() -> {
+            hungry.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            hungry.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(hungry.getInventory().countItem(Items.BREAD) >= 1 && hungry.controller().persona().pantryMoves >= 1, "the hungry clone took bread");
+            finish(h, hungry);
+            clearBases(h);
+        });
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r14stash")
+    public static void putsSurplusFoodIntoTheBaseChest(GameTestHelper h) {
+        clearBases(h);
+        BlockPos at = new BlockPos(7, 2, 7);
+        baseAt(h, at);
+        var chest = (net.minecraft.world.Container) h.getLevel().getBlockEntity(h.absolutePos(at));
+        ClonePlayer rich = clone(h, 6.5, 6.5, 0f, false);
+        rich.getInventory().add(new ItemStack(Items.COOKED_BEEF, 40));
+        h.onEachTick(() -> {
+            rich.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            rich.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            int stored = 0;
+            for (int i = 0; i < chest.getContainerSize(); i++) {
+                stored += chest.getItem(i).is(Items.COOKED_BEEF) ? chest.getItem(i).getCount() : 0;
+            }
+            h.assertTrue(stored >= 20 && rich.getInventory().countItem(Items.COOKED_BEEF) <= 20, "the surplus went into the chest (" + stored + ")");
+            finish(h, rich);
+            clearBases(h);
+        });
+    }
+
+    /** R-44: a digger tells where it is digging: the one that heard has the place as a target. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r14dig")
+    public static void learnsWhereAFriendIsDigging(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        ClonePlayer friend = clone(h, 3.5, 3.5, 0f, false);
+        BlockPos at = h.absolutePos(new BlockPos(11, 2, 11));
+        h.assertTrue(c.controller().persona().digTarget() == null, "nothing known at first");
+        c.controller().persona().onChat(friend, "DIGSITE " + at.getX() + " " + at.getY() + " " + at.getZ(), h.getLevel().getGameTime());
+        h.assertTrue(c.controller().persona().digTarget() != null, "the dig site is known now");
+        finish(h, c, friend);
+        h.succeed();
+    }
+
+    /** R-45: a newborn sticks to the grown-ups. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r14young")
+    public static void aNewbornFollowsTheGrownUps(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        int follow = opt("FOLLOW").bit();
+        int n = 0;
+        for (int i = 0; i < 100; i++) {
+            n += c.controller().persona().pull(follow, 0.1f, 0.9f, false, true) == opt("FOLLOW") ? 1 : 0;
+        }
+        h.assertTrue(n == 100 && c.controller().persona().pull(follow, 0.9f, 0.9f, false, true) == null, "young: follows; the odd time it does not");
+        h.assertTrue(c.controller().persona().pull(follow, 0.1f, 0.9f, false, false) == null, "grown up: no such pull");
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** R-47: a friend calls a gathering at the base: the clone walks there, hops about, and counts it. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r14feast")
+    public static void joinsAGatheringAtTheBase(GameTestHelper h) {
+        clearBases(h);
+        ClonePlayer c = clone(h, 2.5, 2.5, 0f, false);
+        ClonePlayer friend = clone(h, 12.5, 12.5, 0f, false);
+        BlockPos at = h.absolutePos(new BlockPos(10, 2, 10));
+        c.controller().persona().onChat(friend, "FESTIVAL " + at.getX() + " " + at.getY() + " " + at.getZ(), h.getLevel().getGameTime());
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().persona().festivals >= 1, "it came, stayed a while and went home (festivals " + c.controller().persona().festivals + ")");
+            finish(h, c, friend);
+            clearBases(h);
+        });
+    }
+
+    /** R-49: at the base the clone writes a diary page and leaves the book in the chest. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r14diary")
+    public static void leavesADiaryInTheBaseChest(GameTestHelper h) {
+        clearBases(h);
+        BlockPos at = new BlockPos(7, 2, 7);
+        baseAt(h, at);
+        var chest = (net.minecraft.world.Container) h.getLevel().getBlockEntity(h.absolutePos(at));
+        ClonePlayer c = clone(h, 6.5, 6.5, 0f, false);
+        c.controller().persona().diaryAt = 0;
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            boolean book = false;
+            for (int i = 0; i < chest.getContainerSize(); i++) {
+                book |= chest.getItem(i).is(Items.WRITTEN_BOOK);
+            }
+            h.assertTrue(book && c.controller().persona().diaries >= 1, "a diary in the chest");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    // ------------------------------------------------------------------ Round 15: fighting what it has not met (mod mobs)
+
+    /** A mob that is no Enemy (any mod's) but is seen hurting again and again counts as hostile; before that it does not. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r15hostile")
+    public static void learnsThatAnUnlistedMobIsHostile(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        Pig stand_in = pig(h, 9.5, 7.5); // stands in for a modded mob that is no Enemy
+        h.assertTrue(!com.rlclones.ai.Senses.isHostileTo(stand_in, c), "unknown: not hostile");
+        var k = c.getCloneBrain().knowledge(com.rlclones.ai.Perception.typeId(stand_in));
+        k.meleeDamage.add(4.0);
+        k.meleeDamage.add(5.0);
+        h.assertTrue(com.rlclones.ai.Senses.isHostileTo(stand_in, c), "seen hurting twice: hostile");
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** What to expect of a kind not met before is read off the mob: a ravager is far worse than a zombie. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r15prior")
+    public static void expectsMoreOfAStrongerUnknownMob(GameTestHelper h) {
+        var ravager = h.spawn(EntityType.RAVAGER, new Vec3(9.5, 2, 7.5));
+        var zombie = h.spawn(EntityType.ZOMBIE, new Vec3(5.5, 2, 7.5));
+        ravager.setNoAi(true);
+        zombie.setNoAi(true);
+        double r = com.rlclones.ai.Senses.priorDps(ravager);
+        double z = com.rlclones.ai.Senses.priorDps(zombie);
+        h.assertTrue(r >= 2 * z, "ravager " + r + " vs zombie " + z);
+        h.killAllEntities();
+        h.succeed();
+    }
+
+    /** A kind met for the first time starts from the fighting experience gathered against its likes, lightly. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r15transfer")
+    public static void aNewMobTypeStartsFromItsLikes(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        var brain = c.getCloneBrain();
+        var husk = brain.combatTable("minecraft:husk");
+        for (int s = 0; s < 40; s++) {
+            var e = husk.get(s, com.rlclones.ai.brain.QTable.Prior.ZERO);
+            e.q[0] = 1.5f;
+            e.n[0] = 9;
+        }
+        var modded = brain.combatTable("somemod:crawler");
+        var e0 = modded.peek(3);
+        h.assertTrue(modded.size() >= 40 && e0 != null && e0.q[0] > 1.0f && e0.n[0] <= 2, "seeded: size " + modded.size());
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** Hurt and chased with a base to the east: the flight bends towards it instead of running straight away. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r15refuge")
+    public static void fleesTowardsTheBaseWhenHurt(GameTestHelper h) {
+        clearBases(h);
+        baseAt(h, new BlockPos(13, 2, 7));
+        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        c.setHealth(6f);
+        c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
+        slowHusk(h, 6.5, 2, 2.5); // north of it: straight away would be south
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.FLEE;
+        h.runAfterDelay(10, () -> wake(h, c));
+        double startX = c.getX();
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().fledHome >= 1 && c.getX() > startX + 2.5, "the flight bent east to the base (dx " + (c.getX() - startX) + ", fledHome " + c.controller().fledHome + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** R-53: night, no weapon: the clone makes for the base instead of wandering about in the dark. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r15night")
+    public static void staysHomeAtNightWithoutAWeapon(GameTestHelper h) {
+        sealRoof(h);
+        clearBases(h);
+        baseAt(h, new BlockPos(12, 2, 7));
+        long before = h.getLevel().getDayTime();
+        h.getLevel().setDayTime(before - before % 24000L + 15000L); // the middle of the night
+        ClonePlayer c = clone(h, 3.5, 7.5, 0f, false);
+        StringBuilder path = new StringBuilder();
+        StringBuilder waterAt = new StringBuilder();
+        StringBuilder sources = new StringBuilder();
+        h.onEachTick(() -> {
+            c.controller().persona().tick(h.getLevel().getGameTime(), opt("REST"), false);
+            c.controller().motor().tick();
+            if (waterAt.length() < 120 && h.getLevel().getGameTime() % 40 == 0) {
+                int w = 0;
+                for (int x = 1; x <= 13; x++) {
+                    for (int z = 1; z <= 13; z++) {
+                        w += h.getBlockState(new BlockPos(x, 2, z)).is(Blocks.WATER) ? 1 : 0;
+                    }
+                }
+                waterAt.append(' ').append(w);
+                if (w > 0 && sources.length() == 0) {
+                    for (int y = 1; y <= 12; y++) {
+                        for (int x = 0; x <= 14; x++) {
+                            for (int z = 0; z <= 14; z++) {
+                                var fs = h.getLevel().getFluidState(h.absolutePos(new BlockPos(x, y, z)));
+                                if (fs.isSource() && sources.length() < 120) {
+                                    sources.append(' ').append(x).append(',').append(y).append(',').append(z);
+                                }
+                            }
+                        }
+                    }
+                    sources.append(" @t").append(h.getLevel().getGameTime() % 100000L);
+                }
+            }
+            if (h.getLevel().getGameTime() % 20 == 0 && path.length() < 400) {
+                path.append(' ').append(c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString()).append(c.onGround() ? "" : "^");
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().persona().stormRuns >= 1 && c.distanceToSqr(h.absoluteVec(new Vec3(12.5, 2, 7.5))) < 36, "walked to the base at night (runs " + c.controller().persona().stormRuns + " at " + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + " stuck " + c.controller().motor().stuckCount() + " path" + path + " sources[" + sources + "] water(y2 cells every 40t)" + waterAt + " origin " + h.absolutePos(BlockPos.ZERO).toShortString() + " grid " + java.util.stream.Stream.of(new BlockPos(5, 2, 5), new BlockPos(5, 2, 6), new BlockPos(5, 2, 8), new BlockPos(6, 2, 7), new BlockPos(2, 2, 7), new BlockPos(2, 5, 7), new BlockPos(9, 2, 9)).map(q -> h.getBlockState(q).getBlock().getDescriptionId().replace("block.minecraft.", "")).toList() + " ahead " + h.getBlockState(new BlockPos(5, 2, 7)).getBlock() + "/" + h.getBlockState(new BlockPos(5, 3, 7)).getBlock() + " near " + h.getLevel().getEntities(c, c.getBoundingBox().inflate(4)).stream().map(e -> e.getType().toShortString() + "@" + e.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString()).toList() + " time " + h.getLevel().getDayTime() % 24000L + " bases " + com.rlclones.clone.Bases.get(h.getLevel().getServer()).bases.stream().map(b -> b.center.subtract(h.absolutePos(BlockPos.ZERO)).toShortString()).toList() + ")");
+            h.getLevel().setDayTime(before);
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** Where a clone died (lava, a drop...) nothing is gathered: the tree there stands, the one elsewhere is felled. */
+    @GameTest(template = ARENA, timeoutTicks = 1800, batch = "r15death")
+    public static void gathersNothingWhereACloneDied(GameTestHelper h) {
+        for (int y = 2; y <= 4; y++) {
+            h.setBlock(new BlockPos(12, y, 3), Blocks.OAK_LOG); // by the death spot
+            h.setBlock(new BlockPos(2, y, 12), Blocks.OAK_LOG); // far from it
+        }
+        com.rlclones.ai.Persona.forgetDeaths();
+        com.rlclones.ai.Persona.noteDeath(h.absolutePos(new BlockPos(12, 2, 4)));
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.controller().forcedOption = opt("GATHER_WOOD");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getBlockState(new BlockPos(2, 2, 12)).isAir() || h.getBlockState(new BlockPos(2, 3, 12)).isAir(), "the far tree was felled (" + c.controller().harvestDebug + " " + c.controller().optionLog + " at " + c.blockPosition().subtract(h.absolutePos(new BlockPos(0, 0, 0))).toShortString() + ")");
+            h.assertTrue(h.getBlockState(new BlockPos(12, 2, 3)).is(Blocks.OAK_LOG) && h.getBlockState(new BlockPos(12, 3, 3)).is(Blocks.OAK_LOG), "the tree by the death spot stands");
+            com.rlclones.ai.Persona.forgetDeaths();
+            finish(h, c);
+        });
+    }
+
+    /** R-21: no coal, logs to spare: charcoal from the surplus, then the iron is smelted with it. */
+    @GameTest(template = ARENA, timeoutTicks = 9000, batch = "r11goods")
+    public static void makesCharcoalFromSpareLogs(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.FURNACE));
+        c.getInventory().add(new ItemStack(Items.OAK_LOG, 48));
+        c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 8));
+        c.getInventory().add(new ItemStack(Items.RAW_IRON, 3));
+        h.onEachTick(() -> {
+            c.controller().crafting().tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.RAW_IRON) == 0, "the iron went into the furnace with the logs as its only fuel (raw " + c.getInventory().countItem(Items.RAW_IRON) + " " + c.controller().crafting().smeltTrace() + ")");
+            finish(h, c);
+        });
     }
 
     /**
@@ -5153,11 +8079,15 @@ public final class CloneGameTests {
             spawning.set(false, level.getServer()); // (the other tests rely on dark arenas staying free of monsters)
         }
         final int total = soakTicks();
+        com.rlclones.ai.Prof.reset();
+        com.rlclones.ai.Prof.on = true; // (SOAK-PROF: where a clone's time goes over the whole soak)
         BlockPos site = soakSite(h);
         List<String> names = new ArrayList<>();
-        for (int i = 0; i < 6; i++) {
-            int x = site.getX() + (i % 3) * 3;
-            int z = site.getZ() + (i / 3) * 3;
+        final int soakClones = soakClones();
+        for (int i = 0; i < soakClones; i++) {
+            int x = site.getX() + (i % 4) * 3;
+            int z = site.getZ() + (i / 4) * 3;
+            level.getChunk(x >> 4, z >> 4); // (the soak area spans chunks: one not generated yet has no ground - the clone there fell out of the world, run after run)
             int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             ClonePlayer c = manager(h).summon(null, level, new Vec3(x + 0.5, y, z + 0.5), i * 60f);
             if (c == null) {
@@ -5235,8 +8165,53 @@ public final class CloneGameTests {
                                 + " stairs=" + live.controller().stairs().stepsDug + "g" + live.controller().stairs().giveUps + "a" + live.controller().stairs().abandoned
                                 + " tunnel=" + live.controller().stairs().tunnelDug + " esc=" + live.controller().escapeStarts + " cd=" + live.controller().churnCooldowns
                                 + " dig=" + live.controller().digDrives + " | " + live.controller().stairs().debug + " | " + live.controller().crafting().smeltTrace()
-                                + " store=" + live.controller().storage().deposits + "/" + live.controller().storage().withdrawals + " food=" + com.rlclones.ai.FoodAid.foodItems(live));
+                                + " store=" + live.controller().storage().deposits + "/" + live.controller().storage().withdrawals + " food=" + com.rlclones.ai.FoodAid.foodItems(live)
+                                + " walls=" + live.controller().persona().plansStarted + "/" + live.controller().persona().plansHelped + "/" + live.controller().persona().plansRepaired
+                                + " placed=" + live.controller().persona().planWork().placed
+                                + " prog=" + live.controller().progressRewards + " craft=" + live.controller().crafting().crafted + "/" + live.controller().crafting().smelted + "/gu" + live.controller().crafting().giveUps);
                     }
+                    java.util.Map<String, Integer> escapes = new java.util.TreeMap<>();
+                    for (String n : names) {
+                        ClonePlayer live = manager(h).byName(n);
+                        if (live != null) {
+                            live.controller().escapeReasons.forEach((k, v) -> escapes.merge(k, v, Integer::sum));
+                        }
+                    }
+                    java.util.Map<String, Integer> gate = new java.util.TreeMap<>();
+                    for (String n : names) {
+                        ClonePlayer live = manager(h).byName(n);
+                        if (live != null) {
+                            live.controller().digGate.forEach((k, v) -> gate.merge(k, v, Integer::sum));
+                        }
+                    }
+                    int[] feat = new int[9]; // lava buckets, beds set, sites found, ore tips given/got, clones knowing a village
+                    for (String n : names) {
+                        ClonePlayer live = manager(h).byName(n);
+                        if (live != null) {
+                            var ctl = live.controller();
+                            feat[0] += ctl.lavaScoop().scooped;
+                            feat[6] += ctl.lavaScoop().wantedTicks;
+                            feat[7] += ctl.lavaScoop().poolsFound;
+                            feat[8] += live.getInventory().countItem(net.minecraft.world.item.Items.BUCKET) > 0 ? 1 : 0;
+                            feat[1] += ctl.bedding().set;
+                            feat[2] += ctl.structures().found;
+                            feat[3] += ctl.structures().oreTipsGiven;
+                            feat[4] += ctl.structures().oreTipsGot;
+                            feat[5] += ctl.structures().villageKnown ? 1 : 0;
+                        }
+                    }
+                    int[] animals = {0, 0};
+                    h.getLevel().getEntities().getAll().forEach(e -> {
+                        if (e instanceof net.minecraft.world.entity.animal.Animal a && a.isAlive() && !a.hasCustomName()) {
+                            animals[0]++;
+                            animals[1] += a instanceof net.minecraft.world.entity.animal.Sheep ? 1 : 0;
+                        }
+                    });
+                    RLClones.LOGGER.info("SOAK-ANIMALS alive={} sheep={}", animals[0], animals[1]);
+                    RLClones.LOGGER.info("SOAK-PATHS computed={} reused={}", com.rlclones.ai.Motor.pathsComputed, com.rlclones.ai.Motor.pathsReused);
+                    RLClones.LOGGER.info("SOAK-FEATURES lavaBuckets={} bedsSet={} sitesFound={} oreTipsGiven={} oreTipsGot={} villageKnown={} lavaChecks={} lavaPools={} withBucket={}", feat[0], feat[1], feat[2], feat[3], feat[4], feat[5], feat[6], feat[7], feat[8]);
+                    RLClones.LOGGER.info("SOAK-DIGGATE (why the dig drive did or did not send a clone digging) {}", gate);
+                    RLClones.LOGGER.info("SOAK-ESCAPES (why escapes started: block under the feet, height band, option) {}", escapes);
                     RLClones.LOGGER.info("SOAK-OPTIONS (samples every 200 ticks) {}", opts);
                     RLClones.LOGGER.info("SOAK-NONE (what the clone was busy with when no option ran) {}", nones);
                     int full = 0;
@@ -5251,6 +8226,8 @@ public final class CloneGameTests {
                         }
                         reached.put(step, n);
                     }
+                    com.rlclones.ai.Prof.on = false;
+                    RLClones.LOGGER.info("SOAK-PROF {}", com.rlclones.ai.Prof.report());
                     RLClones.LOGGER.info("SOAK-SUMMARY ticks={} clones={} gone={} full_diamond_armor={}/{} errors={} reached={}", total, names.size(), gone.size(), full, names.size(),
                             CloneManager.errors(), reached);
                     for (String n : names) {

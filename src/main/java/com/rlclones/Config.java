@@ -4,6 +4,7 @@ import net.minecraftforge.common.ForgeConfigSpec;
 
 public final class Config {
     public static final ForgeConfigSpec SPEC;
+    public static final ForgeConfigSpec.BooleanValue PARALLEL_BRAIN_SAVE;
 
     public static final ForgeConfigSpec.IntValue MAX_CLONES;
     public static final ForgeConfigSpec.BooleanValue OPS_ONLY;
@@ -22,6 +23,8 @@ public final class Config {
     public static final ForgeConfigSpec.IntValue REPLAY_UPDATES;
 
     public static final ForgeConfigSpec.BooleanValue ALLOW_BLOCK_BREAKING;
+    public static final ForgeConfigSpec.BooleanValue WILDLIFE_TOPUP;
+    public static final ForgeConfigSpec.DoubleValue ANIMAL_CAP_PER_CLONE;
     public static final ForgeConfigSpec.BooleanValue ALLOW_BLOCK_PLACING;
     public static final ForgeConfigSpec.BooleanValue CLONES_BLOCK_NIGHT_SKIP;
 
@@ -37,7 +40,7 @@ public final class Config {
         b.pop();
 
         b.push("vision");
-        VIEW_DISTANCE = b.comment("Maximum distance (blocks) a clone can see an entity in full daylight.").defineInRange("viewDistance", 96.0, 4.0, 256.0);
+        VIEW_DISTANCE = b.comment("Maximum distance (blocks) a clone can see an entity in full daylight.").defineInRange("viewDistance", 128.0, 4.0, 256.0);
         FOV_HORIZONTAL = b.comment("Horizontal field of view in degrees (a 16:9 screen at FOV 70 is about 102).").defineInRange("fovHorizontal", 102.0, 30.0, 180.0);
         FOV_VERTICAL = b.comment("Vertical field of view in degrees (the vanilla FOV setting).").defineInRange("fovVertical", 70.0, 30.0, 110.0);
         DARKNESS_LIMITS_VISION = b.comment("Dark targets are harder to see (like for a player without night vision).").define("darknessLimitsVision", true);
@@ -53,9 +56,14 @@ public final class Config {
 
         b.push("actions");
         ALLOW_BLOCK_BREAKING = b.comment("Clones may break blocks (chop trees, mine ores).").define("allowBlockBreaking", true);
+        ANIMAL_CAP_PER_CLONE = b.comment("The world-wide animal cap (vanilla 10, times the loaded chunks / 289) is raised by this much for every clone: cap = 10 + 4 x clones x this (0 = leave it alone).").defineInRange("animalCapPerClone", 1.0, 0.0, 10.0);
+        WILDLIFE_TOPUP = b.comment("Where clones go hungry: now and then a cow / pig / sheep / chicken grazes in near a clone that has fewer than 8 animals about (only while mob spawning is on).").define("wildlifeTopUp", true);
         ALLOW_BLOCK_PLACING = b.comment("Clones may place blocks (pillar up to escape).").define("allowBlockPlacing", true);
         b.pop();
 
+        b.push("performance");
+        PARALLEL_BRAIN_SAVE = b.comment("Compress detached brain snapshots on up to four workers. World and learning updates stay on the server thread.").define("parallelBrainSave", true);
+        b.pop();
         SPEC = b.build();
     }
 

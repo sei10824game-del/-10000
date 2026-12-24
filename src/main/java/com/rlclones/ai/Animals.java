@@ -37,7 +37,7 @@ import java.util.function.Predicate;
 public final class Animals {
     public enum Status {WORKING, DONE, FAILED}
 
-    private enum Job {TAME, BREED, PEN, EGGS, RIDE, STAND, LIVESTOCK}
+    private enum Job {TAME, BREED, PEN, EGGS, RIDE, STAND, LIVESTOCK, CULL}
 
     public static final int PEN_FENCES = 15;
     /** Bigger animals get a bigger pen: 7x7 (5x5 inside) - room for two of them and the clone leading them in. */
@@ -141,13 +141,68 @@ public final class Animals {
         return Bases.get(self.getServer()).penAt(self.level().dimension(), a.position()) != null;
     }
 
+    /** R-60: how many of one kind we keep (within 16 blocks); breeding stops there, and two more than that are culled. */
+    public static int targetFor(net.minecraft.world.entity.EntityType<?> type) {
+        if (type == net.minecraft.world.entity.EntityType.CHICKEN) {
+            return 6;
+        }
+        return type == net.minecraft.world.entity.EntityType.PIG ? 3 : 4;
+    }
+
+    private int tally(net.minecraft.world.entity.EntityType<?> type) {
+        int n = 0;
+        for (Perception.Seen s : perception.remembered()) {
+            if (s.entity instanceof Animal a && a.isAlive() && a.getType() == type && a.distanceTo(self) < 16 && ours(a)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** The oldest unnamed adult of a kind that is two over its target (named pets and tamed animals are never culled). */
+    @Nullable
+    private Animal cullCandidate() {
+        Animal best = null;
+        for (Perception.Seen s : perception.remembered()) {
+            if (s.entity instanceof Animal a && a.isAlive() && !a.hasCustomName() && !(a instanceof TamableAnimal) && a.getAge() >= 0 && a.distanceTo(self) < 16
+                    && ours(a) && (best == null || a.tickCount > best.tickCount) && tally(a.getType()) >= targetFor(a.getType()) + 2) {
+                best = a;
+            }
+        }
+        return best;
+    }
+
+    /** Animals culled (tests). */
+    public int culled;
+
+    private Status cullTick() {
+        if (target == null || !target.isAlive()) {
+            if (target != null) {
+                culled++;
+            }
+            cooldown = 100;
+            return Status.DONE;
+        }
+        if (target.distanceTo(self) > 2.5) {
+            motor.navigate(target.position(), 1.5, false);
+            return Status.WORKING;
+        }
+        motor.stop();
+        motor.lookAt(target.getEyePosition());
+        if (ticks % 12 == 0) {
+            self.attack(target);
+            self.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+        }
+        return Status.WORKING;
+    }
+
     /** Two of our own animals of one kind that can breed now, and food for both. */
     @Nullable
     private Animal[] breedPair() {
         List<Animal> ready = new ArrayList<>();
         for (Perception.Seen s : perception.remembered()) {
             if (s.entity instanceof Animal a && a.isAlive() && a.distanceTo(self) < 16 && a.getAge() == 0 && a.canFallInLove()
-                    && !a.isInLove() && ours(a)) {
+                    && !a.isInLove() && (ours(a) || wildBreedOk(a))) {
                 ready.add(a);
             }
         }
@@ -155,12 +210,24 @@ public final class Animals {
             for (int j = i + 1; j < ready.size(); j++) {
                 Animal a = ready.get(i);
                 Animal b = ready.get(j);
-                if (a.getType() == b.getType() && count(a::isFood) >= 2) {
+                if (a.getType() == b.getType() && count(a::isFood) >= 2 && (ours(a) ? tally(a.getType()) < targetFor(a.getType()) : wildBreedOk(a))) {
                     return new Animal[]{a, b};
                 }
             }
         }
         return null;
+    }
+
+    /** Short of food: two wild animals of a kind are bred (no pen) while fewer than 8 of the kind are about - meat that grows back. */
+    private boolean wildBreedOk(Animal a) {
+        if (a instanceof TamableAnimal || a instanceof net.minecraft.world.entity.animal.horse.AbstractHorse || FoodAid.foodItems(self) >= 8 || self.getFoodData().getFoodLevel() >= 14) {
+            return false;
+        }
+        int n = 0;
+        for (Perception.Seen s : perception.remembered()) {
+            n += s.entity instanceof Animal o && o.isAlive() && o.getType() == a.getType() && o.distanceTo(self) < 16 ? 1 : 0;
+        }
+        return n < 8;
     }
 
     private int woodPlanks() {
@@ -178,7 +245,8 @@ public final class Animals {
         }
         boolean chickens = count(s -> s.is(Items.EGG)) > 0;
         boolean materials = count(s -> s.is(ItemTags.WOODEN_FENCES)) >= PEN_FENCES && count(s -> s.is(ItemTags.FENCE_GATES)) >= 1;
-        return chickens && (materials || woodPlanks() >= 40);
+        boolean fencesMade = count(s -> s.is(ItemTags.WOODEN_FENCES)) >= PEN_FENCES; // (making them used the planks up: the gate is still to come, the pen is still wanted)
+        return chickens && (materials || fencesMade || woodPlanks() >= 40);
     }
 
     /** Crafting asks this: fences / a gate still to be made for the pen. */
@@ -213,7 +281,7 @@ public final class Animals {
             return false;
         }
         return tameCandidate() != null || breedPair() != null || canBuildPen() || eggsForPen() || rideCandidate() != null
-                || sittingPet() != null || livestockReady();
+                || sittingPet() != null || livestockReady() || cullCandidate() != null;
     }
 
     /** A horse / donkey / mule to ride: a wild one (we carry a saddle) or our own saddled one standing about. */
@@ -340,6 +408,7 @@ public final class Animals {
         var steed = rideCandidate();
         TamableAnimal sitting = sittingPet();
         Livestock stock = livestockWanted();
+        Animal cull = cullCandidate();
         if (sitting != null) {
             job = Job.STAND;
             target = sitting;
@@ -353,6 +422,9 @@ public final class Animals {
             job = Job.BREED;
             target = pair[0];
             mate = pair[1];
+        } else if (cull != null) {
+            job = Job.CULL;
+            target = cull;
         } else if (canBuildPen()) {
             job = Job.PEN;
         } else if (stock != null && count(s -> s.is(ItemTags.WOODEN_FENCES)) >= LIVESTOCK_FENCES && count(s -> s.is(ItemTags.FENCE_GATES)) >= 1
@@ -379,6 +451,7 @@ public final class Animals {
             case RIDE -> rideTick();
             case STAND -> standTick();
             case LIVESTOCK -> livestockTick();
+            case CULL -> cullTick();
         };
     }
 
@@ -711,6 +784,8 @@ public final class Animals {
     @Nullable
     private Livestock livestock;
     private int frontWait;
+    private int frontStall;
+    private double bestFront = Double.MAX_VALUE;
     private long hideUntil;
     private int loggedStage = -1;
     /** Stage changes of the livestock job, with where the clone stood relative to the pen (diagnostics). */
@@ -852,6 +927,8 @@ public final class Animals {
                     return Status.WORKING;
                 }
                 stage = 5;
+                bestFront = Double.MAX_VALUE;
+                frontStall = 0;
             }
             case 5 -> {
                 // lead them into the pen (walk in slowly, crop held high)
@@ -873,11 +950,20 @@ public final class Animals {
                             Vec3 to = a.position().subtract(self.position());
                             blocked |= a.isAlive() && to.horizontalDistance() < 2.5 && way.dot(Consumables.horizontal(to)) > 0.4;
                         }
-                        if (blocked || level.getGameTime() < hideUntil) {
+                        if (blocked && level.getGameTime() >= hideUntil + 160) {
+                            hideUntil = level.getGameTime() + 40; // at most 40 of every 200 ticks: hidden for good, they stand in the way
+                        }
+                        double toFront = Motor.horizontalDistance(self.position(), front);
+                        if (toFront < bestFront - 1.0) {
+                            bestFront = toFront;
+                            frontStall = 0;
+                        } else if (++frontStall > 120) { // hemmed in by cows that hang on the crop: put it away for good 5 s so they wander off, then on
+                            hideUntil = level.getGameTime() + 100;
+                            frontStall = 0;
+                            bestFront = toFront;
+                        }
+                        if (level.getGameTime() < hideUntil) {
                             emptyHand(); // one stands in the way: crop away so it stops crowding us, and past it
-                            if (blocked) {
-                                hideUntil = level.getGameTime() + 40;
-                            }
                         }
                         motor.navigate(front, 0.5, false);
                         frontWait = 0;
@@ -890,7 +976,7 @@ public final class Animals {
                             straggler = a;
                         }
                     }
-                    if (straggler != null && !inGateway) {
+                    if (straggler != null) { // also at the front and in the gateway (the front is inside the inGateway box)
                         motor.stop();
                         motor.lookAt(straggler);
                         if (++frontWait > 160) {

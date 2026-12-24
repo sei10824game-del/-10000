@@ -1,8 +1,11 @@
 package com.rlclones.ai;
 
 import com.rlclones.Config;
+import com.rlclones.ai.util.NearestCandidates;
+import com.rlclones.ai.util.EntityGeometry;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
@@ -36,7 +39,7 @@ import java.util.Map;
  * Seen things are remembered for a while so the clone has object permanence.
  */
 public final class Perception {
-    public enum BlockKind {LOG, ORE, TABLE, FURNACE, CHEST, HARMFUL, STONE, BREWING, UNKNOWN, WOOD}
+    public enum BlockKind {LOG, ORE, TABLE, FURNACE, CHEST, HARMFUL, STONE, BREWING, UNKNOWN, WOOD, FOOD}
 
     public static final class Seen {
         public final Entity entity;
@@ -83,17 +86,47 @@ public final class Perception {
     }
 
     private static final int MAX_BLOCKS = 128;
+    private static final int MAX_VISION_CHECKS = 64;
+    private final NearestCandidates<Entity> candidates = new NearestCandidates<>(MAX_VISION_CHECKS);
     private static final int MEMORY_TICKS = 200;
 
     private final ServerPlayer self;
     private final Int2ObjectOpenHashMap<Seen> memory = new Int2ObjectOpenHashMap<>();
     private final List<Seen> visible = new ArrayList<>();
-    private final Map<BlockPos, BlockKind> blocks = new LinkedHashMap<>(64, 0.75f, false) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<BlockPos, BlockKind> eldest) {
-            return size() > MAX_BLOCKS;
+    private long indexedVersion = -1;
+    private final java.util.EnumMap<BlockKind, List<BlockPos>> blockIndex = new java.util.EnumMap<>(BlockKind.class);
+    private final BlockMemory blocks = new BlockMemory();
+
+    /** The same bounded insertion-ordered memory, with exact counts updated on mutation. */
+    static final class BlockMemory extends LinkedHashMap<BlockPos, BlockKind> {
+        private final int[] counts = new int[BlockKind.values().length];
+        long version;
+        BlockMemory() { super(64, 0.75f, false); }
+        @Override public BlockKind put(BlockPos p, BlockKind k) {
+            BlockKind old = super.put(p, k);
+            if (old != k) {
+                if (old != null) counts[old.ordinal()]--;
+                counts[k.ordinal()]++;
+                version++;
+            }
+            return old;
         }
-    };
+        @Override public BlockKind remove(Object p) {
+            BlockKind old = super.remove(p);
+            if (old != null) {
+                counts[old.ordinal()]--;
+                version++;
+            }
+            return old;
+        }
+        @Override protected boolean removeEldestEntry(Map.Entry<BlockPos, BlockKind> eldest) {
+            if (size() <= MAX_BLOCKS) return false;
+            counts[eldest.getValue().ordinal()]--;
+            version++;
+            return true;
+        }
+        int count(BlockKind k) { return counts[k.ordinal()]; }
+    }
     private long lastUpdate = Long.MIN_VALUE;
     /** Block ids this clone has learned hurt (magma, infection blocks...). */
     private java.util.function.Predicate<String> harmful = id -> false;
@@ -126,32 +159,43 @@ public final class Perception {
         visible.clear();
         double range = maxRange();
         Level level = self.level();
-        AABB box = self.getBoundingBox().inflate(range);
         Vec3 eye = self.getEyePosition();
         double range2 = range * range;
         // (nothing further than the view range can pass canSee: those are left out before sorting)
-        List<Entity> candidates = level.getEntities(self, box, e -> e.isAlive() && !e.isSpectator()
+        long pe = Prof.t();
+        // within NEAR blocks every tick; the whole view range only every FAR_EVERY looks (a look is every 4 ticks): the big box is what costs
+        // (what lies further out is a few ticks late in turning up; the entities themselves are read live)
+        boolean full = range <= NEAR || updates++ % FAR_EVERY == 0;
+        double reach = full ? range : NEAR;
+        java.util.function.Predicate<Entity> wanted = e -> e.isAlive() && !e.isSpectator()
                 && (e instanceof LivingEntity || e instanceof ItemEntity || e instanceof PrimedTnt || e instanceof net.minecraft.world.entity.AreaEffectCloud
-                || isRetrievable(e)) && e.getBoundingBox().getCenter().distanceToSqr(eye) <= range2);
-        if (candidates.size() > 1) {
-            double[] keys = new double[candidates.size()];
-            Integer[] order = new Integer[keys.length];
-            for (int i = 0; i < keys.length; i++) {
-                keys[i] = candidates.get(i).distanceToSqr(eye);
-                order[i] = i;
+                || isRetrievable(e));
+        candidates.clear();
+        if (full) farSeen.clear();
+        for (Entity e : level.getEntities(self, self.getBoundingBox().inflate(reach), wanted)) {
+            var geometry = EntityGeometry.sample(e);
+            double centerDistance = geometry.center().distanceToSqr(eye);
+            if (centerDistance <= reach * reach) {
+                offerInView(e, eye, geometry);
+                if (full && centerDistance > NEAR * NEAR) {
+                    farSeen.add(e);
+                }
             }
-            java.util.Arrays.sort(order, (a, b) -> Double.compare(keys[a], keys[b]));
-            List<Entity> sorted = new java.util.ArrayList<>(keys.length);
-            for (Integer i : order) {
-                sorted.add(candidates.get(i));
-            }
-            candidates = sorted;
         }
-        int checked = 0;
-        for (Entity e : candidates) {
-            if (checked++ >= 64) {
-                break;
+        if (!full) {
+            for (Entity e : farSeen) {
+                var geometry = EntityGeometry.sample(e);
+                double distance2 = geometry.center().distanceToSqr(eye);
+                if (e.isAlive() && e.level() == level && distance2 > NEAR * NEAR && distance2 <= range2) {
+                    offerInView(e, eye, geometry);
+                }
             }
+        }
+        candidates.sort();
+        Prof.add(Prof.P_ENTITIES, pe);
+        long pv = Prof.t();
+        for (int i = 0; i < candidates.size(); i++) {
+            Entity e = candidates.get(i);
             if (!canSee(e, range)) {
                 continue;
             }
@@ -172,16 +216,57 @@ public final class Perception {
             s.visible = true;
             visible.add(s);
         }
+        candidates.clear();
         for (Seen s : memory.values()) {
             if (s.lastSeen != now) {
                 s.visible = false;
             }
         }
         memory.values().removeIf(s -> now - s.lastSeen > MEMORY_TICKS || (s.entity.isRemoved() && now - s.lastSeen > 20));
-        if (((now / 4) & 1) == 0) {
+        if (now % 40 == 0) {
+            lines.values().removeIf(l -> now - l.at > LINE_TTL);
+        }
+        Prof.add(Prof.P_VISION, pv);
+        long pb = Prof.t();
+        // both every 8 ticks, by the time since the last one (not by the tick number: a look comes when (now + id) is a multiple of 4, so
+        // "now & 7 == id & 7" never came true for a clone with an odd id, and it never looked for the ores next to it)
+        if (((now / 4) & 1) == 0 || now - lastBlockScan >= 8) { // (every other look of four ticks as before; the time rule is for a clone that looks every eight)
+            lastBlockScan = now;
             scanBlocks();
         }
+        if (now - lastOreScan >= 8) {
+            lastOreScan = now;
+            scanNearOres();
+        }
+        Prof.add(Prof.P_BLOCKS, pb);
     }
+
+    private static final double[] LIGHT_FACTORS = new double[16];
+    static {for(int i=0;i<LIGHT_FACTORS.length;i++)LIGHT_FACTORS[i]=0.35+0.65*Math.pow(i/15.0,0.7);}
+
+    /** Reject off-screen candidates before the bounded LOS budget; keep farSeen unfiltered
+     * so turning the head still finds distant entities between full queries. */
+    private void offerInView(Entity e, Vec3 eye, EntityGeometry.Sample geometry) {
+        Vec3 center = geometry.center();
+        double radius = geometry.radius();
+        if (inFov(eye, center, radius, eye.distanceTo(center))) {
+            candidates.offer(e, e.distanceToSqr(eye));
+        }
+    }
+
+    private static final double NEAR = 24.0;
+    private static final int FAR_EVERY = 2;
+    private int updates;
+    private long lastBlockScan = Long.MIN_VALUE / 2, lastOreScan = Long.MIN_VALUE / 2;
+    /** What the last full-range look found beyond NEAR blocks. */
+    private final List<Entity> farSeen = new java.util.ArrayList<>();
+
+    /** An answer to "is there a clear line?", good while neither the clone's eye nor the entity has moved (items on the ground, sleepers, a clone mining). */
+    private record Line(Vec3 eye, Vec3 pos, long at, boolean clear) {
+    }
+
+    private static final int LINE_TTL = 4;
+    private final Int2ObjectOpenHashMap<Line> lines = new Int2ObjectOpenHashMap<>();
 
     // ------------------------------------------------------------------ vision checks
 
@@ -192,7 +277,7 @@ public final class Perception {
         if (self.hasEffect(MobEffects.DARKNESS)) {
             return 10.0;
         }
-        return Config.get(Config.VIEW_DISTANCE, 96.0);
+        return Config.get(Config.VIEW_DISTANCE, 128.0);
     }
 
     /** Instant check: can this clone see the entity right now? */
@@ -205,8 +290,9 @@ public final class Perception {
             return false;
         }
         Vec3 eye = self.getEyePosition();
-        AABB bb = e.getBoundingBox();
-        Vec3 center = bb.getCenter();
+        var geometry = EntityGeometry.sample(e);
+        AABB bb = geometry.box();
+        Vec3 center = geometry.center();
         double dist = eye.distanceTo(center);
         if (dist > range * lightFactor(e)) {
             return false;
@@ -214,14 +300,21 @@ public final class Perception {
         if (e.isInvisibleTo(self) && !(e instanceof LivingEntity le && wearsSomething(le))) {
             return false;
         }
-        double radius = Math.max(bb.getXsize(), bb.getYsize()) * 0.5;
+        double radius = geometry.radius();
         if (!inFov(eye, center, radius, dist)) {
             return false;
         }
         if (bb.contains(eye)) {
             return true;
         }
-        return clearLine(eye, e.getEyePosition()) || clearLine(eye, center) || clearLine(eye, new Vec3(center.x, bb.minY + 0.1, center.z));
+        long gt = self.level().getGameTime();
+        Line l = lines.get(e.getId());
+        if (l != null && gt - l.at() < LINE_TTL && l.eye().equals(eye) && l.pos().equals(e.position())) {
+            return l.clear();
+        }
+        boolean clear = clearLine(eye, e.getEyePosition()) || clearLine(eye, center) || clearLine(eye, new Vec3(center.x, bb.minY + 0.1, center.z));
+        lines.put(e.getId(), new Line(eye, e.position(), gt, clear));
+        return clear;
     }
 
     /** Human-readable breakdown of the vision check (for debugging and test diagnostics). */
@@ -255,7 +348,7 @@ public final class Perception {
             return 1.0;
         }
         int light = self.level().getMaxLocalRawBrightness(e.blockPosition());
-        return 0.35 + 0.65 * Math.pow(light / 15.0, 0.7);
+        return light>=0&&light<LIGHT_FACTORS.length?LIGHT_FACTORS[light]:0.35+0.65*Math.pow(light/15.0,0.7);
     }
 
     public boolean inFov(Vec3 eye, Vec3 point, double radius, double dist) {
@@ -280,6 +373,45 @@ public final class Perception {
 
     // ------------------------------------------------------------------ blocks
 
+    /**
+     * Underground, an ore showing in the wall of the cave or tunnel is plain to see for anyone looking that way: ten random rays a few times a
+     * second miss most of them. Ores within 6 blocks, in front of us (the field of view), with an open face and a clear line, are noticed.
+     */
+    private void scanNearOres() {
+        Level level = self.level();
+        BlockPos c = self.blockPosition();
+        if (level.getBrightness(net.minecraft.world.level.LightLayer.SKY, c) >= 8) {
+            return; // out in the open: the rays do well enough
+        }
+
+        Vec3 eye = self.getEyePosition();
+        Vec3 look = self.getViewVector(1.0F);
+        for (BlockPos p : com.rlclones.ai.util.TerrainSections.positions(level, c.offset(-6, -4, -6), c.offset(6, 4, 6), com.rlclones.ai.util.TerrainSections.Target.ORE)) {
+            if (blocks.containsKey(p) || !level.getBlockState(p).is(Tags.Blocks.ORES)) {
+                continue;
+            }
+            Vec3 to = Vec3.atCenterOf(p).subtract(eye);
+            if (to.lengthSqr() > 1.0e-4 && to.normalize().dot(look) < 0.5) {
+                continue; // behind or beside us
+            }
+            boolean open = false;
+            for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+                open |= !level.getBlockState(p.relative(d)).canOcclude();
+            }
+            if (!open) {
+                continue;
+            }
+            BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(p), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+            if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(p)) {
+                noteBlock(p);
+                oresNoticed++;
+            }
+        }
+    }
+
+    /** Ores noticed by the close-range look (diagnostics, tests). */
+    public int oresNoticed;
+
     private void scanBlocks() {
         Level level = self.level();
         Vec3 eye = self.getEyePosition();
@@ -298,7 +430,7 @@ public final class Perception {
             if (kind == BlockKind.STONE && !blocks.containsKey(pos) && !diggable.test(pos)) {
                 continue;
             }
-            if (kind != null && !blocks.containsKey(pos) && (kind == BlockKind.STONE || kind == BlockKind.UNKNOWN || kind == BlockKind.WOOD)
+            if (kind != null && !blocks.containsKey(pos) && (kind == BlockKind.STONE || kind == BlockKind.UNKNOWN || kind == BlockKind.WOOD || kind == BlockKind.FOOD)
                     && count(kind) >= (kind == BlockKind.UNKNOWN ? 12 : 8)) {
                 continue; // plenty of those remembered already
             }
@@ -308,19 +440,74 @@ public final class Perception {
                 }
             }
         }
+        peripheralOres(level);
+    }
+
+    /**
+     * What is beside us is seen too, not only what is in front: every few ticks the ores within three blocks that show a face to the air are noted, whatever
+     * way the clone looks (down a tunnel the walls beside it are out of the frame of the random looks). ponytail: 7x7x4 blocks every 8 ticks.
+     */
+    private void peripheralOres(Level level) {
+        if (((level.getGameTime() + self.getId()) & 7) != 0 || !self.onGround()) {
+            return;
+        }
+        BlockPos c = self.blockPosition();
+        for (BlockPos p : com.rlclones.ai.util.TerrainSections.positions(level, c.offset(-3, -1, -3), c.offset(3, 2, 3), com.rlclones.ai.util.TerrainSections.Target.ORE)) {
+            BlockState st = level.getBlockState(p);
+            if (!st.is(Tags.Blocks.ORES) || blocks.containsKey(p)) {
+                continue;
+            }
+            for (Direction d : Direction.values()) {
+                if (level.getBlockState(p.relative(d)).isAir()) {
+                    if (blocks.put(p.immutable(), BlockKind.ORE) == null) {
+                        discoveries++;
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     /** Like {@link #classify(BlockState)}, but logs only count when they belong to a natural tree (not a house wall). */
     public static BlockKind classify(Level level, BlockPos pos) {
         BlockKind kind = classify(level.getBlockState(pos));
-        if (kind == BlockKind.LOG && !isTreeLog(level, pos)) {
+        if (kind == BlockKind.LOG && !isTreeLogOnce(level, pos)) {
             return BlockKind.WOOD; // a log that is part of something built
         }
         return kind;
     }
 
+    private static long treeTick = Long.MIN_VALUE,treeGeneration=Long.MIN_VALUE;
+    private static Level treeLevel;
+    private static final it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap TREE_LOGS = new it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap();
+
+    /** The same log is looked at by every clone in a grove, every time: worked out once a tick (it depends on the world only, not on who asks). */
+    private static boolean isTreeLogOnce(Level level, BlockPos pos) {
+        long gt = level.getGameTime();
+        if (gt != treeTick || level != treeLevel||treeGeneration!=CLASSIFICATION_GENERATION.get()) {
+            treeGeneration=CLASSIFICATION_GENERATION.get();
+            TREE_LOGS.clear();
+            treeTick = gt;
+            treeLevel = level;
+        }
+        long key = pos.asLong();
+        if (TREE_LOGS.containsKey(key)) {
+            return TREE_LOGS.get(key);
+        }
+        boolean r = isTreeLog(level, pos);
+        TREE_LOGS.put(key, r);
+        return r;
+    }
+
     private static boolean isTreeLog(Level level, BlockPos pos) {
-        for (BlockPos p : BlockPos.betweenClosed(pos.offset(-2, 0, -2), pos.offset(2, 5, 2))) {
+        BlockPos top = pos; // the crown sits on top of the trunk: a low log of a tall trunk is a tree log too
+        while (top.getY() - pos.getY() < 32 && level.getBlockState(top.above()).is(BlockTags.LOGS)) {
+            top = top.above();
+        }
+        BlockPos min=pos.offset(-2,0,-2),max=top.offset(2,5,2);
+        Boolean indexed=com.rlclones.ai.util.TerrainSections.naturalLeavesInLoadedBox(level,min,max);
+        if(indexed!=null)return indexed;
+        for (BlockPos p : BlockPos.betweenClosed(min,max)) {
             BlockState s = level.getBlockState(p);
             if (s.getBlock() instanceof LeavesBlock && s.hasProperty(LeavesBlock.PERSISTENT) && !s.getValue(LeavesBlock.PERSISTENT)) {
                 return true;
@@ -329,7 +516,27 @@ public final class Perception {
         return false;
     }
 
-    public static BlockKind classify(BlockState state) {
+    /** Food growing or stored in the open: a ripe crop, a ripe sweet berry bush, a melon, a hay bale (villages, wild patches). */
+    public static boolean isWildFood(BlockState st) {
+        var b = st.getBlock();
+        return b instanceof net.minecraft.world.level.block.CropBlock c && c.isMaxAge(st)
+                || b == net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH && st.getValue(net.minecraft.world.level.block.SweetBerryBushBlock.AGE) >= 2
+                || b == net.minecraft.world.level.block.Blocks.MELON || b == net.minecraft.world.level.block.Blocks.HAY_BLOCK;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong CLASSIFICATION_GENERATION=new java.util.concurrent.atomic.AtomicLong();
+    private static final class KindCache {long generation=-1,hits,misses;final java.util.IdentityHashMap<BlockState,java.util.Optional<BlockKind>> values=new java.util.IdentityHashMap<>();}
+    private static final ThreadLocal<KindCache> KINDS=ThreadLocal.withInitial(KindCache::new);
+    public static void invalidateClassifications(){CLASSIFICATION_GENERATION.incrementAndGet();com.rlclones.ai.util.TerrainSections.invalidate();}
+    public static long classificationHits(){return KINDS.get().hits;}
+    public static long classificationMisses(){return KINDS.get().misses;}
+    /** Reuse immutable state classifications; position-dependent trees, hazards and discoveries remain live. */
+    public static BlockKind classify(BlockState state){
+        KindCache cache=KINDS.get();long generation=CLASSIFICATION_GENERATION.get();if(cache.generation!=generation){cache.values.clear();cache.generation=generation;}
+        var known=cache.values.get(state);if(known!=null){cache.hits++;return known.orElse(null);}
+        BlockKind result=classifyUncached(state);if(cache.values.size()>=512)cache.values.clear();cache.values.put(state,java.util.Optional.ofNullable(result));cache.misses++;return result;
+    }
+    public static BlockKind classifyUncached(BlockState state) {
         if (state.is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE)) {
             return BlockKind.TABLE;
         }
@@ -351,6 +558,9 @@ public final class Perception {
         }
         if (state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(Tags.Blocks.COBBLESTONE)) {
             return BlockKind.STONE;
+        }
+        if (isWildFood(state) && !state.is(net.minecraft.world.level.block.Blocks.HAY_BLOCK)) { // (a hay bale stays an unknown block: Discovery mines and learns it)
+            return BlockKind.FOOD;
         }
         if (state.is(BlockTags.PLANKS)) {
             return BlockKind.WOOD;
@@ -403,13 +613,7 @@ public final class Perception {
     }
 
     private int count(BlockKind kind) {
-        int n = 0;
-        for (BlockKind k : blocks.values()) {
-            if (k == kind) {
-                n++;
-            }
-        }
-        return n;
+        return blocks.count(kind);
     }
 
     /** What this clone makes of the block at {@code pos} (its own harmful / unknown knowledge included). */
@@ -450,6 +654,29 @@ public final class Perception {
         threatCache.put(radius, list);
     }
 
+    /** Ores joined to {@code from} (corners count), within 5 blocks of it, at most 16: remembered whether they were seen or not. */
+    public void noteVein(BlockPos from) {
+        java.util.ArrayDeque<BlockPos> todo = new java.util.ArrayDeque<>();
+        java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+        todo.add(from.immutable());
+        seen.add(from.immutable());
+        int found = 0;
+        while (!todo.isEmpty() && found < 16) {
+            BlockPos c = todo.poll();
+            for (BlockPos n : BlockPos.betweenClosed(c.offset(-1, -1, -1), c.offset(1, 1, 1))) {
+                if (Math.abs(n.getX() - from.getX()) > 5 || Math.abs(n.getY() - from.getY()) > 5 || Math.abs(n.getZ() - from.getZ()) > 5) {
+                    continue;
+                }
+                BlockPos k = n.immutable();
+                if (seen.add(k) && classify(self.level().getBlockState(k)) == BlockKind.ORE) {
+                    blocks.put(k, BlockKind.ORE);
+                    todo.add(k);
+                    found++;
+                }
+            }
+        }
+    }
+
     public void noteBlock(BlockPos pos) {
         BlockKind kind = kindOf(pos);
         if (kind != null) {
@@ -482,6 +709,17 @@ public final class Perception {
 
     public void forgetBlock(BlockPos pos) {
         blocks.remove(pos);
+    }
+
+    /** Reuse known search results; never share personal discoveries with other clones. */
+    public List<BlockPos> knownBlocks(BlockKind kind) {
+        if (indexedVersion != blocks.version) {
+            blockIndex.clear();
+            blocks.forEach((pos, k) -> blockIndex.computeIfAbsent(k, ignored -> new ArrayList<>()).add(pos));
+            blockIndex.replaceAll((k, positions) -> List.copyOf(positions));
+            indexedVersion = blocks.version;
+        }
+        return blockIndex.getOrDefault(kind, List.of());
     }
 
     public Map<BlockPos, BlockKind> blocks() {

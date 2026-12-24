@@ -63,6 +63,9 @@ public final class Storage {
     private final Crafting crafting;
     private final Builder builder;
 
+    private Predicate<ItemStack> supplyWanted;
+    private int supplyRemaining;
+    private final Set<BlockPos> supplyVisited = new HashSet<>();
     private Mode mode;
     private int stage;
     private int ticks;
@@ -74,8 +77,16 @@ public final class Storage {
     private final Set<BlockPos> looted = new HashSet<>();
     private final Map<BlockPos, Boolean> strayCache = new HashMap<>();
     private final Set<BlockPos> fullChests = new HashSet<>();
+    /** Stacks thrown away instead of stored (diagnostics). */
+    public int discarded;
+    /** A chest was wanted (all full) and there was no wood to make one: wood is fetched first. */
+    private boolean chestWoodShort;
+
+    public boolean chestWoodShort() {
+        return chestWoodShort && count(Items.CHEST) == 0 && !hasChestOrMaterial();
+    }
     /** Chests that could not be reached / opened; not tried again for a while. */
-    private final Map<BlockPos, Long> unreachable = new HashMap<>();
+    private final com.rlclones.ai.util.UnreachableMemory unreachable = new com.rlclones.ai.util.UnreachableMemory();
 
     public int deposits;
     public int withdrawals;
@@ -119,6 +130,26 @@ public final class Storage {
         return -1;
     }
 
+    /**
+     * Surplus that is not worth a chest slot (it was filling the chests: dozens of wooden swords, hoes, spare stone tools): a cheap tool or sword
+     * (wood, gold, stone) that is not the best one the clone has, and junk blocks. Thrown away instead of stored. Returns how many stacks.
+     */
+    public static int discardWorthless(Player p) {
+        Inventory inv = p.getInventory();
+        int n = 0;
+        for (int i : unneededSlots(p)) {
+            ItemStack s = inv.items.get(i);
+            Item it = s.getItem();
+            boolean cheapTool = it instanceof TieredItem t && t.getTier().getLevel() <= 1 && !s.isEnchanted();
+            boolean junkBlock = StairMining.isJunk(it);
+            if (cheapTool || junkBlock) {
+                inv.items.set(i, ItemStack.EMPTY);
+                n++;
+            }
+        }
+        return n;
+    }
+
     /** Inventory slots holding things this clone cannot use right now (seeds surplus, duplicate weapons / gear, junk). */
     public static List<Integer> unneededSlots(Player p) {
         Inventory inv = p.getInventory();
@@ -139,7 +170,7 @@ public final class Storage {
         for (int i = 0; i < inv.items.size(); i++) {
             if (inv.items.get(i).getItem() instanceof ArmorItem a) {
                 Integer cur = bestArmor.get(a.getEquipmentSlot());
-                if (cur == null || a.getDefense() > ((ArmorItem) inv.items.get(cur).getItem()).getDefense()) {
+                if (cur == null || Equipment.armorScore(inv.items.get(i)) > Equipment.armorScore(inv.items.get(cur))) {
                     bestArmor.put(a.getEquipmentSlot(), i);
                 }
             }
@@ -163,8 +194,8 @@ public final class Storage {
                 }
             } else if (it instanceof ArmorItem a) {
                 ItemStack worn = p.getItemBySlot(a.getEquipmentSlot());
-                double wornDef = worn.getItem() instanceof ArmorItem w ? w.getDefense() : -1;
-                if (bestArmor.get(a.getEquipmentSlot()) != i || a.getDefense() <= wornDef) {
+                double wornDef = Equipment.armorScore(worn);
+                if (bestArmor.get(a.getEquipmentSlot()) != i || Equipment.armorScore(s) <= wornDef) {
                     out.add(i);
                 }
             } else if (it instanceof ShieldItem) {
@@ -201,6 +232,10 @@ public final class Storage {
                 if (!launcher) {
                     out.add(i);
                 }
+            } else if (Crafting.modGearMaterial(p, s) && p.getInventory().countItem(it) <= 64) {
+                // Materials for any craftable armor/tool upgrade are useful, regardless of namespace.
+            } else if ((s.is(Items.IRON_INGOT) || s.is(Items.DIAMOND)) && Progression.need(p) == Progression.Need.NONE) {
+                out.add(i);
             } else if (!KEEP.contains(it)) {
                 out.add(i);
             }
@@ -216,6 +251,11 @@ public final class Storage {
             }
         }
         return n;
+    }
+
+    /** At most one free slot and three or more slots of things not needed. */
+    public static boolean bagFull(Player p) {
+        return freeSlots(p) <= 1 && unneededSlots(p).size() >= 3;
     }
 
     public static boolean needsStore(Player p) {
@@ -244,16 +284,18 @@ public final class Storage {
         boolean needPick = !hasPick;
         boolean needFood = !hasFood && p.getFoodData().getFoodLevel() <= 16;
         boolean needBlocks = blocks < 8;
+        Progression.Need need = Progression.need(p);
         boolean hasShield = p.getOffhandItem().getItem() instanceof ShieldItem;
         return s -> {
             if (s.isEmpty()) {
                 return false;
             }
             Item it = s.getItem();
+            if (Crafting.modGearMaterial(p, s)) {
+                return p.getInventory().countItem(it) < 32; // the ingots for the gear a mod adds: fetched from the chest
+            }
             if (it instanceof ArmorItem a) {
-                ItemStack worn = p.getItemBySlot(a.getEquipmentSlot());
-                double wornDef = worn.getItem() instanceof ArmorItem x ? x.getDefense() : 0;
-                return a.getDefense() > wornDef;
+                return Crafting.armorImproves(p, s);
             }
             if (Equipment.attackDamage(s) > bestWeapon + 0.5 && !(it instanceof PickaxeItem) && !(it instanceof ShovelItem) && !(it instanceof HoeItem)) {
                 return true;
@@ -267,6 +309,9 @@ public final class Storage {
             if (needFood && Equipment.foodScore(p, s) > 0) {
                 return true;
             }
+            if (s.is(Items.IRON_INGOT) && need == Progression.Need.IRON || s.is(Items.DIAMOND) && need == Progression.Need.DIAMOND) {
+                return true; // what the base chest holds of the gear's material
+            }
             return needBlocks && Equipment.isPillarBlock(s);
         };
     }
@@ -275,8 +320,16 @@ public final class Storage {
 
     @Nullable
     private BlockPos fetchableChest() {
+        return fetchableChest(supplyWanted != null ? supplyWanted : wants(self));
+    }
+
+    public boolean armorSuppliesAvailable() {
+        return fetchableChest(stack -> Crafting.armorImproves(self, stack)
+                || self.getInventory().countItem(stack.getItem()) < 32 && Crafting.armorMaterial(self, stack)) != null;
+    }
+
+    private BlockPos fetchableChest(Predicate<ItemStack> want) {
         Bases bases = Bases.get(self.getServer());
-        Predicate<ItemStack> want = wants(self);
         BlockPos best = null;
         double bestD = 128;
         for (Bases.Base b : bases.bases) {
@@ -285,12 +338,13 @@ public final class Storage {
             }
             for (BlockPos c : b.chests) {
                 double d = Vec3.atCenterOf(c).distanceTo(self.position());
-                if (d >= bestD || blocked(c)) {
+                if (d >= bestD || supplyWanted != null && supplyVisited.contains(c) || blocked(c) || !WorkReservations.available(self.serverLevel(), c, self.getUUID(), self.level().getGameTime())) {
                     continue;
                 }
-                for (var e : bases.contents(b.dimension, c).entrySet()) {
-                    Item item = ForgeRegistries.ITEMS.getValue(new ResourceLocation(e.getKey()));
-                    if (item != null && want.test(new ItemStack(item))) {
+                for (var e : bases.itemContents(b.dimension, c).entrySet()) {
+                    Item item = e.getKey();
+                    if (item != null && want.test(new ItemStack(item))
+                            && (supplyWanted == null || !FoodAid.goodFood(new ItemStack(item)) || e.getValue() > FoodAid.RESERVE)) {
                         bestD = d;
                         best = c;
                         break;
@@ -306,6 +360,15 @@ public final class Storage {
     }
 
     /** A stray chest: generated loot (loot table still attached) or inside a structure, and not one of our bases. */
+    private static boolean spawnerNear(ServerLevel level, BlockPos p) {
+        for (BlockPos q : BlockPos.betweenClosed(p.offset(-10, -4, -10), p.offset(10, 4, 10))) {
+            if (level.getBlockState(q).is(net.minecraft.world.level.block.Blocks.SPAWNER)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean isStray(BlockPos pos) {
         ServerLevel level = self.serverLevel();
         if (Bases.get(self.getServer()).isBaseChest(level.dimension(), pos)) {
@@ -320,7 +383,8 @@ public final class Storage {
             if (tag.contains("LootTable")) {
                 return true;
             }
-            return !level.structureManager().getAllStructuresAt(p).isEmpty();
+            // (a chest opened once has lost its loot table: one in a dungeon, by a spawner, is still nobody's)
+            return !level.structureManager().getAllStructuresAt(p).isEmpty() || spawnerNear(level, p);
         });
     }
 
@@ -329,7 +393,7 @@ public final class Storage {
         BlockPos best = null;
         double bestD = 32 * 32;
         for (Map.Entry<BlockPos, Perception.BlockKind> e : perception.blocks().entrySet()) {
-            if (e.getValue() != Perception.BlockKind.CHEST || looted.contains(e.getKey()) || blocked(e.getKey())) {
+            if (e.getValue() != Perception.BlockKind.CHEST || looted.contains(e.getKey()) || blocked(e.getKey()) || !WorkReservations.available(self.serverLevel(), e.getKey(), self.getUUID(), self.level().getGameTime())) {
                 continue;
             }
             double d = e.getKey().distToCenterSqr(self.position());
@@ -345,7 +409,19 @@ public final class Storage {
         return freeSlots(self) >= 2 && strayChest() != null;
     }
 
+    /**
+     * No base within reach and plenty to build one from: a house is wanted even if there is nothing to put away yet (the soak gave clones endless
+     * wood and nobody built anything: storing is what starts a base, and nothing needed storing).
+     */
+    public boolean homeWanted() {
+        return Config.get(Config.ALLOW_BLOCK_PLACING, true) && !self.isCreative() && Builder.buildingBlocks(self) >= Builder.BLOCKS
+                && Bases.get(self.getServer()).nearest(self.level().dimension(), self.position(), 96) == null;
+    }
+
     public boolean canStore() {
+        if (homeWanted()) {
+            return true;
+        }
         if (!needsStore(self)) {
             return false;
         }
@@ -377,14 +453,17 @@ public final class Storage {
     // ================================================================== execution
 
     private boolean blocked(BlockPos pos) {
-        Long since = unreachable.get(pos);
-        return since != null && self.level().getGameTime() - since < 6000;
+        return unreachable.blocked(self.level(), self.blockPosition(), pos, self.level().getGameTime());
     }
 
     public void begin(Mode mode) {
+        WorkReservations.release(self.serverLevel(), self.getUUID());
         if (self.containerMenu != self.inventoryMenu) {
             self.closeContainer();
         }
+        supplyWanted = null;
+        supplyRemaining = 0;
+        supplyVisited.clear();
         this.mode = mode;
         stage = 0;
         ticks = 0;
@@ -395,13 +474,31 @@ public final class Storage {
         crafting.forcedTarget = null;
     }
 
+    /** Use known shared chests and the ordinary visit/open path for a delivery. */
+    public boolean canSupply(Predicate<ItemStack> wanted) {
+        Predicate<ItemStack> previous = supplyWanted;
+        supplyWanted = wanted;
+        try { return fetchableChest() != null; }
+        finally { supplyWanted = previous; }
+    }
+
+    public void beginSupply(Predicate<ItemStack> wanted, int count) {
+        begin(Mode.FETCH);
+        supplyWanted = wanted;
+        supplyRemaining = Math.max(1, Math.min(64, count));
+    }
+
     public void reset() {
+        WorkReservations.release(self.serverLevel(), self.getUUID());
         if (self.containerMenu != self.inventoryMenu) {
             self.closeContainer();
         }
         crafting.forcedTarget = null;
         crafting.reset();
         mode = null;
+        supplyWanted = null;
+        supplyRemaining = 0;
+        supplyVisited.clear();
     }
 
     public Status tick() {
@@ -418,7 +515,7 @@ public final class Storage {
             case FETCH -> fetchTick();
         };
         if (s == Status.FAILED && chest != null) {
-            unreachable.put(chest.immutable(), self.level().getGameTime());
+            unreachable.remember(self.level(), self.blockPosition(), chest, self.level().getGameTime(), 240);
         }
         if (s != Status.WORKING) {
             reset();
@@ -448,6 +545,20 @@ public final class Storage {
         return s;
     }
 
+    private int roomFor(ItemStack incoming) {
+        int room=0,limit=Math.min(incoming.getMaxStackSize(),self.getInventory().getMaxStackSize());
+        for(var stack:self.getInventory().items) {
+            if(stack.isEmpty())room+=limit;
+            else if(ItemStack.isSameItemSameTags(stack,incoming))room+=Math.max(0,limit-stack.getCount());
+        }
+        return room;
+    }
+    private boolean supplyRoom() {
+        if(freeSlots(self)>0)return true;
+        for(var stack:self.getInventory().items)if(supplyWanted.test(stack)&&stack.getCount()<stack.getMaxStackSize())return true;
+        return false;
+    }
+
     private Status fetchTick() {
         if (chest == null) {
             chest = fetchableChest();
@@ -456,9 +567,23 @@ public final class Storage {
             }
         }
         BlockPos target = chest;
-        return visit(target, menu -> {
+        Status status = visit(target, menu -> {
             Map<Item, Integer> before = snapshot();
             for (Slot slot : containerSlots(menu)) {
+                if (supplyWanted != null) {
+                    if (supplyRemaining <= 0 || !supplyWanted.test(slot.getItem())) continue;
+                    int reserve = FoodAid.goodFood(slot.getItem()) ? FoodAid.RESERVE : 0;
+                    int amount = Math.min(roomFor(slot.getItem()), Math.min(supplyRemaining, Math.max(0, slot.getItem().getCount() - reserve)));
+                    if (amount == 0) continue;
+                    ItemStack taken = slot.safeTake(amount, amount, self);
+                    int extracted = taken.getCount();
+                    self.getInventory().add(taken);
+                    int remainder = taken.getCount();
+                    if (!taken.isEmpty()) slot.safeInsert(taken);
+                    supplyRemaining -= extracted - remainder;
+                    menu.broadcastChanges();
+                    continue;
+                }
                 if (!slot.getItem().isEmpty() && wants(self).test(slot.getItem()) && freeSlots(self) > 0) {
                     menu.clicked(slot.index, 0, ClickType.QUICK_MOVE, self);
                     Equipment.manage(self, true);
@@ -467,6 +592,12 @@ public final class Storage {
             withdrawals++;
             report("WITHDRAW", "rlclones.chat.withdraw", target, diff(snapshot(), before));
         });
+        if(status==Status.DONE && supplyWanted!=null && supplyRemaining>0) {
+            supplyVisited.add(target.immutable());
+            chest=fetchableChest();
+            if(chest!=null && supplyRoom())return Status.WORKING;
+        }
+        return status;
     }
 
     /** Stage changes while storing (diagnostics). */
@@ -519,7 +650,7 @@ public final class Storage {
             case 1 -> {
                 Builder.Status b = builder.tick();
                 if (b == Builder.Status.DONE || (b == Builder.Status.FAILED && builder.placed >= 30)) {
-                    base = bases.add(self.level().dimension(), builder.center(), self.getGameProfile().getName());
+                    base = bases.addOwned(self.level().dimension(), builder.center(), self);
                     report("BASE", "rlclones.chat.base", builder.center(), Map.of());
                     stage = 2;
                     openTries = 0;
@@ -560,7 +691,7 @@ public final class Storage {
                 }
                 Equipment.select(self, slotOf(Items.CHEST));
                 if (motor.placeBlockAt(spot)) {
-                    base = bases.add(self.level().dimension(), home, self.getGameProfile().getName());
+                    base = bases.addOwned(self.level().dimension(), home, self);
                     report("BASE", "rlclones.chat.base", home, Map.of());
                     bases.addChest(base, spot);
                     perception.noteBlock(spot);
@@ -607,10 +738,25 @@ public final class Storage {
                     motor.navigate(Vec3.atBottomCenterOf(base.center), 0.5, false);
                     return motor.stuckCount() > 6 ? Status.FAILED : Status.WORKING;
                 }
+                // beside a single chest, facing the way it faces: the two become one large chest (the soak left chests strewn about in heaps)
+                BlockPos merge = mergeSpot();
+                if (merge != null) {
+                    spot = merge;
+                    Vec3 stand = Vec3.atBottomCenterOf(merge.relative(mergeFacing, 2)); // in front of where it goes, looking at it: it takes the same facing
+                    if (Motor.horizontalDistance(self.position(), stand) > 0.9 && ++mergeTries < 200) {
+                        motor.navigate(stand, 0.6, false);
+                        return Status.WORKING;
+                    }
+                }
                 Equipment.select(self, slotOf(Items.CHEST));
                 if (motor.placeBlockAt(spot)) {
+                    if (merge != null) {
+                        mergedChests++;
+                    }
+                    mergeTries = 0;
+                    joinChests(spot);
                     if (stage == 10) {
-                        base = bases.add(self.level().dimension(), spot, self.getGameProfile().getName());
+                        base = bases.addOwned(self.level().dimension(), spot, self);
                         report("BASE", "rlclones.chat.base", spot, Map.of());
                     }
                     bases.addChest(base, spot);
@@ -626,16 +772,21 @@ public final class Storage {
                 if (base == null) {
                     return Status.FAILED;
                 }
+                discarded += discardWorthless(self);
                 if (unneededSlots(self).isEmpty()) {
                     return Status.DONE;
                 }
                 if (chest == null) {
+                    boolean busy = false;
                     for (BlockPos c : base.chests) {
                         if (!fullChests.contains(c) && self.level().getBlockState(c).getBlock() instanceof net.minecraft.world.level.block.ChestBlock) {
+                            if (!WorkReservations.available(self.serverLevel(), c, self.getUUID(), self.level().getGameTime())) { busy = true; continue; }
                             chest = c;
                             break;
                         }
                     }
+                    if (chest == null && busy) return Status.DONE; // another job, rather than an unnecessary chest
+
                     if (chest == null) {
                         // every chest full (or none yet): add one to the base
                         stage = 2;
@@ -679,12 +830,73 @@ public final class Storage {
         if (crafting.tick() == Crafting.Status.DONE && count(Items.CHEST) == 0) {
             if (++openTries > 3) {
                 crafting.forcedTarget = null;
+                chestWoodShort = !hasChestOrMaterial(); // no wood for a chest: fetch some (the base has too few chests)
             }
         }
         return false;
     }
 
     @Nullable
+    private int mergeTries;
+    private net.minecraft.core.Direction mergeFacing = net.minecraft.core.Direction.NORTH;
+    /** Chests that went down beside another to make a large one (tests). */
+    public int mergedChests;
+
+    /** A free cell beside a single chest within 10 blocks, on the side where a chest with the same facing joins it into a large chest. */
+    @javax.annotation.Nullable
+    private BlockPos mergeSpot() {
+        ServerLevel level = self.serverLevel();
+        BlockPos c = self.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(c.offset(-10, -2, -10), c.offset(10, 2, 10))) {
+            var st = level.getBlockState(p);
+            if (!st.is(net.minecraft.world.level.block.Blocks.CHEST) || st.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
+                continue;
+            }
+            net.minecraft.core.Direction f = st.getValue(net.minecraft.world.level.block.ChestBlock.FACING);
+            for (net.minecraft.core.Direction side : new net.minecraft.core.Direction[]{f.getClockWise(), f.getCounterClockWise()}) {
+                BlockPos cell = p.relative(side);
+                BlockPos front = cell.relative(f, 2);
+                if (level.getBlockState(cell).canBeReplaced() && level.getBlockState(cell.above()).canBeReplaced()
+                        && level.getBlockState(cell.below()).isFaceSturdy(level, cell.below(), net.minecraft.core.Direction.UP)
+                        && level.getBlockState(cell.relative(side)).getBlock() != net.minecraft.world.level.block.Blocks.CHEST
+                        && level.getBlockState(front).getCollisionShape(level, front).isEmpty()) {
+                    mergeFacing = f;
+                    return cell.immutable();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A chest just put down beside a single chest that faces another way does not join it (only chests facing the same way do): turn it to face the
+     * neighbour's way and make the two one large chest (the chests in the base stood side by side, every one facing differently).
+     */
+    private void joinChests(BlockPos spot) {
+        ServerLevel level = self.serverLevel();
+        var st = level.getBlockState(spot);
+        if (!st.is(net.minecraft.world.level.block.Blocks.CHEST) || st.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
+            return;
+        }
+        for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos np = spot.relative(d);
+            var ns = level.getBlockState(np);
+            if (!ns.is(net.minecraft.world.level.block.Blocks.CHEST) || ns.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
+                continue;
+            }
+            net.minecraft.core.Direction f = ns.getValue(net.minecraft.world.level.block.ChestBlock.FACING);
+            if (d.getAxis() == f.getAxis()) {
+                continue; // in front of / behind it: not a side by side pair
+            }
+            boolean mine = d == f.getClockWise(); // the neighbour is on my clockwise side: I am the left half
+            var type = mine ? net.minecraft.world.level.block.state.properties.ChestType.LEFT : net.minecraft.world.level.block.state.properties.ChestType.RIGHT;
+            level.setBlock(spot, st.setValue(net.minecraft.world.level.block.ChestBlock.FACING, f).setValue(net.minecraft.world.level.block.ChestBlock.TYPE, type), 3);
+            level.setBlock(np, ns.setValue(net.minecraft.world.level.block.ChestBlock.TYPE, type.getOpposite()), 3);
+            mergedChests++;
+            return;
+        }
+    }
+
     private BlockPos freeChestSpot(Bases.Base b) {
         BlockPos origin = b.center.offset(-2, 0, -2);
         for (BlockPos p : Builder.chestSpots(origin)) {
@@ -817,6 +1029,7 @@ public final class Storage {
     /** Walk to a chest, open it like a player (right click), run {@code work} on the open screen, close it. */
     private Status visit(BlockPos pos, java.util.function.Consumer<AbstractContainerMenu> work) {
         ServerLevel level = self.serverLevel();
+        if (!WorkReservations.claim(level, pos, self.getUUID(), level.getGameTime())) return Status.DONE;
         if (level.getBlockEntity(pos) == null) {
             perception.forgetBlock(pos);
             return Status.FAILED;
@@ -829,6 +1042,7 @@ public final class Storage {
                 Bases.get(self.getServer()).record(level.dimension(), pos, container);
             }
             self.closeContainer();
+            WorkReservations.release(level, self.getUUID());
             return Status.DONE;
         }
         Vec3 center = Vec3.atCenterOf(pos);

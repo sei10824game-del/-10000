@@ -4,6 +4,7 @@ import com.rlclones.Config;
 import com.rlclones.clone.Bases;
 import com.rlclones.clone.ClonePlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -131,7 +132,14 @@ public final class StairMining {
 
     /** How deep to dig now. */
     public int target() {
-        return targetY != Integer.MIN_VALUE ? targetY : Progression.digTargetY(Progression.need(self));
+        if (targetY != Integer.MIN_VALUE) {
+            return targetY;
+        }
+        Progression.Need need = Progression.need(self);
+        if (need == Progression.Need.DIAMOND && self.controller() != null && self.controller().structures().diamondY() != Integer.MIN_VALUE) {
+            return self.controller().structures().diamondY(); // where a diamond ore was seen (by us or a friend)
+        }
+        return Progression.digTargetY(need);
     }
 
     /** On the surface (sky overhead), carrying a pickaxe, still missing iron or diamond gear, not deep enough yet. */
@@ -165,9 +173,237 @@ public final class StairMining {
     }
 
     private boolean usable(Bases.Staircase s) {
+        if (s.flooded) {
+            return false;
+        }
         Long t = avoid.get(s.top);
         return t == null || self.level().getGameTime() >= t;
     }
+
+    /** Break {@code p} unless another clone is already at it (then wait: the crowd rules branch us off a new staircase if it takes long). */
+    private void mineClaimed(BlockPos p) {
+        if (!BlockClaims.claim(self.level(), p, self.getUUID(), self.level().getGameTime())) {
+            debug = "waits: " + p.toShortString() + " is being broken by another";
+            return;
+        }
+        if (motor.mine(p)) {
+            BlockClaims.release(self.level(), p, self.getUUID());
+        }
+    }
+
+    /** Other clones about (a lone clone has no one to pass): the staircase is dug two wide. */
+    private boolean wide() {
+        for (net.minecraft.world.entity.player.Player p : self.level().players()) {
+            if (p != self && p instanceof com.rlclones.clone.ClonePlayer && p.isAlive()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Side-lane blocks dug for room in this staircase's jams (a limit per run, so a jam does not eat the hillside). */
+    private int widenedHere;
+
+    /** Wider or taller than a player: it does not fit the one-wide, two-high hole of a stair. */
+    private boolean bigBody() {
+        return self.getBbWidth() > 0.8f || self.getBbHeight() > 2.0f;
+    }
+
+    /**
+     * Every cell the body occupies when it stands on the step at {@code next} (its own width and height, and one block more for the head room of the
+     * step down), highest first: a player's is the three cells it always was; a mutant zombie's is as many as it takes.
+     */
+    public java.util.List<BlockPos> bodyCells(BlockPos next) {
+        double w = Math.max(0.6, self.getBbWidth());
+        double h = Math.max(1.8, self.getBbHeight()) + 1.0;
+        double cx = next.getX() + 0.5;
+        double cz = next.getZ() + 0.5;
+        java.util.List<BlockPos> out = new java.util.ArrayList<>();
+        for (BlockPos p : BlockPos.betweenClosed(BlockPos.containing(cx - w / 2 + 0.01, next.getY() + 0.01, cz - w / 2 + 0.01),
+                BlockPos.containing(cx + w / 2 - 0.01, next.getY() + h - 0.01, cz + w / 2 - 0.01))) {
+            out.add(p.immutable());
+        }
+        out.sort((a, b) -> b.getY() - a.getY());
+        return out;
+    }
+
+    /** Side-lane blocks a big body took out because it could not get on (a per-staircase limit, 40). */
+    private int bodyDug;
+
+    /** A big body stuck on the way: the blocks its box would touch a little way ahead (not the floor) are dug out, one at a time. True while at it. */
+    private boolean clearAhead() {
+        if (bodyDug >= 40 || !self.horizontalCollision || motor.stuckCount() < 6) { // only when really pressed against a block (not when standing still to dig or wait)
+            return false;
+        }
+        Vec3 g = motor.recentGoal();
+        Vec3 d = g == null ? Vec3.ZERO : new Vec3(g.x - self.getX(), 0, g.z - self.getZ());
+        if (d.lengthSqr() < 1e-4 && stairs != null) {
+            d = new Vec3(stairs.dir.getStepX(), 0, stairs.dir.getStepZ());
+        }
+        if (d.lengthSqr() < 1e-4) {
+            return false;
+        }
+        net.minecraft.world.phys.AABB box = self.getBoundingBox().move(d.normalize().scale(0.8)).inflate(0.05, -0.05, 0.05);
+        ServerLevel level = self.serverLevel();
+        BlockPos feet = self.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(BlockPos.containing(box.minX, box.minY, box.minZ), BlockPos.containing(box.maxX, box.maxY, box.maxZ))) {
+            if (p.getY() < feet.getY() || !solid(p) || !diggable(p)) {
+                continue;
+            }
+            var shape = level.getBlockState(p).getCollisionShape(level, p);
+            if (shape.isEmpty() || !shape.bounds().move(p).intersects(box)) {
+                continue;
+            }
+            motor.stop();
+            Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(p)));
+            bodyDug++;
+            mineClaimed(p);
+            return true;
+        }
+        return false;
+    }
+    /** How many lanes wide to dig: 1 for a lone clone, 2 with company, 3 (two side lanes) with four or more within 16 blocks. */
+    /** How many lanes wide to dig: 1 for a lone clone, 2 with company, 3 with five others about, 4 with ten (a crowd going up and down at once). */
+    private int lanes() {
+        int others = 0;
+        for (net.minecraft.world.entity.player.Player p : self.level().players()) {
+            if (p != self && p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && p.isAlive() && p.distanceTo(self) < 16
+                    && (c.controller().option() == com.rlclones.ai.strategy.Option.STAIRS || c.controller().option() == com.rlclones.ai.strategy.Option.SHAFT
+                    || p.distanceTo(self) < 6 && self.level().players().size() < 30)) {
+                others++; // (the ones digging here; in a crowd of thirty or more a crowd passing by does not widen the hole)
+            }
+        }
+        return others == 0 ? 1 : 2; // a tidy staircase is one or two wide, whatever the crowd: the crowd is spread over more staircases (SHAFT_CAPACITY), not over a wider hole
+    }
+
+    /** Side-lane offsets (in blocks clockwise of the step; negative = the other side) for this many lanes. */
+    private static final int[][] LANE_OFFSETS = {{}, {}, {1}, {1, -1}, {1, -1, 2}};
+
+    /** Make room beside {@code at}: dig the first block of a side lane (feet, head, over the head); true = a block was taken. */
+    private boolean digLane(BlockPos at, net.minecraft.core.Direction dir, int lanes) {
+        for (int o : LANE_OFFSETS[lanes]) {
+            BlockPos side = o > 0 ? at.relative(dir.getClockWise(), o) : at.relative(dir.getCounterClockWise(), -o);
+            for (BlockPos p : new BlockPos[]{side.above(2), side.above(), side}) {
+                if (solid(p) && diggable(p)) {
+                    motor.stop();
+                    Equipment.select(self, Equipment.bestToolSlot(self, self.level().getBlockState(p)));
+                    mineClaimed(p);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Most clones that may be in or at one staircase at a time (its zone: within 6 blocks of the line, from the top down to 3 below the end). */
+    private static final int SHAFT_CAPACITY = 5;
+
+    /** How many other clones are in the zone of staircase {@code s} just now, whatever they are doing there (a jam is made of all of them). */
+    private int occupancy(Bases.Staircase s) {
+        int n = 0;
+        Vec3 a = Vec3.atBottomCenterOf(s.top);
+        Vec3 b = Vec3.atBottomCenterOf(s.end);
+        double abx = b.x - a.x;
+        double abz = b.z - a.z;
+        double len2 = Math.max(1.0E-6, abx * abx + abz * abz);
+        for (net.minecraft.world.entity.player.Player p : self.level().players()) {
+            if (p == self || !(p instanceof com.rlclones.clone.ClonePlayer) || !p.isAlive() || p.getY() > s.top.getY() + 3 || p.getY() < s.end.getY() - 3) {
+                continue;
+            }
+            double t = Mth.clamp(((p.getX() - a.x) * abx + (p.getZ() - a.z) * abz) / len2, 0.0, 1.0);
+            double dx = p.getX() - (a.x + abx * t);
+            double dz = p.getZ() - (a.z + abz * t);
+            if (dx * dx + dz * dz < 36.0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** A recorded staircase within 12 blocks of {@code feet} (the top or the end): a new one dug here would be its neighbour. */
+    private boolean staircaseNear(BlockPos feet) {
+        for (Bases.Staircase s : bases().staircases) {
+            if (s.dimension == self.level().dimension() && (s.top.distSqr(feet) < 144 || s.end.distSqr(feet) < 144)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Where to start a staircase of our own: 14 to 28 blocks from every recorded top, out in the open on the surface; null when none was found. */
+    @javax.annotation.Nullable
+    private BlockPos freshSite() {
+        ServerLevel level = self.serverLevel();
+        BlockPos from = self.blockPosition();
+        for (int i = 0; i < 16; i++) {
+            double a = self.getRandom().nextDouble() * Math.PI * 2;
+            double r = 14 + self.getRandom().nextDouble() * 14;
+            int x = from.getX() + (int) Math.round(Math.cos(a) * r);
+            int z = from.getZ() + (int) Math.round(Math.sin(a) * r);
+            if (!level.hasChunk(x >> 4, z >> 4)) {
+                continue;
+            }
+            int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            BlockPos p = new BlockPos(x, y, z);
+            if (!level.getFluidState(p.below()).isEmpty() || !level.getFluidState(p).isEmpty() || Math.abs(y - from.getY()) > 12) {
+                continue;
+            }
+            boolean clear = true;
+            for (Bases.Staircase st : bases().staircases) {
+                if (st.dimension == level.dimension() && (st.top.distSqr(p) < 196 || st.end.distSqr(p) < 196)) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (clear) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /** Where this clone walks to before it starts a staircase of its own (stage 4). */
+    private BlockPos siteGoal;
+
+    /** Other clones within 16 blocks that are digging stairs or a shaft just now. */
+    private int diggersAround() {
+        int n = 0;
+        for (net.minecraft.world.entity.player.Player p : self.level().players()) {
+            if (p != self && p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && p.isAlive() && p.distanceTo(self) < 16
+                    && (c.controller().option() == com.rlclones.ai.strategy.Option.STAIRS || c.controller().option() == com.rlclones.ai.strategy.Option.SHAFT)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Another clone right beside us (we share a 1-wide hole and have not moved for a while): neither can pass the other. */
+    private boolean crowdedHere() {
+        for (net.minecraft.world.entity.player.Player p : self.level().players()) {
+            if (p != self && p instanceof com.rlclones.clone.ClonePlayer && p.isAlive() && p.distanceTo(self) < (bigBody() ? self.getBbWidth() + 1.2 + p.getBbWidth() * 0.5 : 1.6)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Two or more other clones close about the top of the staircase we are making for, and we are not on it yet: a queue. */
+    private boolean queueAtTop() {
+        Bases.Staircase s = stairs;
+        if (s == null || self.blockPosition().distManhattan(s.top) <= 1) {
+            return false;
+        }
+        int others = 0;
+        for (net.minecraft.world.entity.player.Player p : self.level().players()) {
+            if (p != self && p instanceof com.rlclones.clone.ClonePlayer && p.isAlive() && p.blockPosition().distManhattan(s.top) <= 5 && p.blockPosition().distManhattan(self.blockPosition()) <= 6) {
+                others++;
+            }
+        }
+        return others >= 2;
+    }
+
+    /** Staircases branched off because the hole was crowded (tests, soak). */
+    public int branches;
 
     /** Staircases with their top or bottom within {@code radius} of {@code pos} are left alone until {@code until} (a pit we keep falling into). */
     public void avoidNear(BlockPos pos, int radius, long until) {
@@ -208,6 +444,10 @@ public final class StairMining {
                 bases().setDirty();
             }
         }
+        if (ascending && !digUp && beginDigUp()) {
+            debug = why + ": digging up instead"; // the way up is cut / blocked: through the rock to the open
+            return Status.WORKING;
+        }
         return Status.FAILED;
     }
 
@@ -232,7 +472,20 @@ public final class StairMining {
     public void begin() {
         trace("begin@" + self.blockPosition().toShortString());
         stairs = bases().nearestStaircase(self.level().dimension(), self.position(), 64, this::usable);
-        int first = stairs == null ? 2 : 0; // 0: walk to the top of a known staircase, 1: down it, 2: dig
+        siteGoal = null;
+        if (stairs != null && !onStairs(self.blockPosition()) && occupancy(stairs) >= SHAFT_CAPACITY) {
+            // this shaft is full (a crowd packed head to toe in one hole: nobody digs, they cram): another one with room, else a staircase of our own
+            Bases.Staircase roomy = bases().nearestStaircase(self.level().dimension(), self.position(), 64, x -> usable(x) && occupancy(x) < SHAFT_CAPACITY);
+            if (roomy != null) {
+                stairs = roomy;
+            } else {
+                stairs = null;
+            }
+        }
+        if (stairs == null && self.level().players().size() >= 8 && self.level().canSeeSky(self.blockPosition().above()) && staircaseNear(self.blockPosition())) {
+            siteGoal = freshSite(); // not beside the others (the pits and caverns of a crowd digging side by side): out to open ground first
+        }
+        int first = stairs == null ? (siteGoal != null ? 4 : 2) : 0; // 0: walk to the top of a known staircase, 1: down it, 2: dig, 4: out to a site of our own first
         if (stairs != null) {
             resumed++;
             BlockPos feet = self.blockPosition();
@@ -248,10 +501,106 @@ public final class StairMining {
         }
         ticks = 0;
         ascending = false;
+        digUp = false;
         toStage(first);
         stuck = 0;
         lastFeet = self.blockPosition();
         motor.resetStuck();
+    }
+
+    /** Water at our feet / head, or in the next steps down the staircase. */
+    private boolean waterOnTheWay(BlockPos feet, Bases.Staircase s) {
+        ServerLevel level = self.serverLevel();
+        for (int i = 0; i <= 3; i++) {
+            BlockPos step = i == 0 ? feet : feet.relative(s.dir, i).below(i);
+            for (BlockPos p : new BlockPos[]{step, step.above()}) {
+                if (level.getFluidState(p).is(net.minecraft.tags.FluidTags.WATER)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Underground and hungry with nothing to eat: walk up the nearest known staircase to its top (false = none known). */
+    public boolean beginAscent() {
+        Bases.Staircase s = bases().exitStaircase(self.serverLevel(), self.position(), 160, this::usable); // (the one whose top is nearest the open sky, not a branch inside the shaft; not one that has just failed: dig up instead)
+        if (s == null) {
+            return false;
+        }
+        stairs = s;
+        ticks = 0;
+        ascending = true;
+        toStage(0);
+        stuck = 0;
+        lastFeet = self.blockPosition();
+        motor.resetStuck();
+        debug = "hungry down here: up to " + s.top.toShortString();
+        return true;
+    }
+
+    /** No staircase to go up (a fall into a cave...): a way is dug up through the rock, one step up and one forward at a time. */
+    private boolean digUp;
+    private Direction upDir = Direction.NORTH;
+    private int upStuck;
+
+    /** Underground with no staircase known: dig up and out (needs a pickaxe; false = cannot). */
+    public boolean beginDigUp() {
+        if (pickTier() < 0 || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            return false;
+        }
+        stairs = null;
+        digUp = true;
+        ascending = true;
+        upDir = self.getDirection();
+        upStuck = 0;
+        ticks = 0;
+        stuck = 0;
+        lastFeet = self.blockPosition();
+        motor.resetStuck();
+        debug = "no staircase known: digging up";
+        return true;
+    }
+
+    private Status digUpTick() {
+        ServerLevel level = self.serverLevel();
+        BlockPos feet = self.blockPosition();
+        if (level.canSeeSky(feet.above()) && level.getBlockState(feet.above(2)).isAir() || ticks > 2400) {
+            digUp = false;
+            ascending = false;
+            debug = "dug up to the open";
+            return Status.DONE; // out in the open again: food, rest
+        }
+        if (feet.equals(lastFeet)) {
+            upStuck++;
+        } else {
+            upStuck = 0;
+            lastFeet = feet;
+        }
+        if (upStuck > 120) { // not getting anywhere this way (water, hard rock): another side
+            upDir = upDir.getClockWise();
+            upStuck = 0;
+            motor.resetStuck();
+        }
+        BlockPos fwd = feet.relative(upDir);
+        for (BlockPos p : new BlockPos[]{feet.above(2), fwd.above(), fwd.above(2)}) {
+            if (solid(p)) {
+                if (!diggable(p)) {
+                    upDir = upDir.getClockWise();
+                    return Status.WORKING;
+                }
+                motor.stop();
+                Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(p)));
+                mineClaimed(p);
+                return Status.WORKING;
+            }
+        }
+        if (!solid(fwd)) { // (a gap in front: nothing to step up on: the floor is put right or the way turns)
+            upDir = upDir.getClockWise();
+            return Status.WORKING;
+        }
+        motor.moveToward(Vec3.atBottomCenterOf(fwd.above()));
+        return Status.WORKING;
     }
 
     /** Which step of the staircase we stand on (0 = the top), -1 if none. */
@@ -284,6 +633,86 @@ public final class StairMining {
         return false;
     }
 
+    /** The cell we are putting a block into to make a two-high step climbable, and how long we have been at it. */
+    private BlockPos stepFix;
+    private int stepFixTicks;
+    /** Two-high steps mended (tests). */
+    public int stepsFixed;
+
+    /**
+     * Going up and a wall two blocks high is in the way (the floor beyond it is two higher than ours): nobody can jump that. The cell we stand in gets a
+     * block - we step back, lay it there - and the wall is one block high from its top. True while at it.
+     */
+    private boolean fixHighStep(BlockPos feet, Bases.Staircase s) {
+        net.minecraft.core.Direction toTop = net.minecraft.core.Direction.getNearest(s.top.getX() - feet.getX(), 0, s.top.getZ() - feet.getZ());
+        if (stepFix == null) {
+            BlockPos ahead = feet.relative(toTop);
+            if (!solid(ahead) || !solid(ahead.above()) || solid(ahead.above(2)) || solid(feet.above(2)) || Equipment.pillarBlockSlot(self) < 0
+                    || !Config.get(Config.ALLOW_BLOCK_PLACING, true)) {
+                return false; // not a two-high step (or nothing to build it with)
+            }
+            stepFix = feet.immutable();
+            stepFixTicks = 0;
+        }
+        if (++stepFixTicks > 120) {
+            stepFix = null;
+            return false;
+        }
+        BlockPos back = stepFix.relative(toTop.getOpposite());
+        if (self.blockPosition().equals(stepFix) || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(stepFix)) < 0.9) {
+            if (solid(back) || !solid(back.below())) {
+                stepFix = null;
+                return false; // nowhere to step back to
+            }
+            motor.moveToward(Vec3.atBottomCenterOf(back)); // one step back, out of the cell
+            return true;
+        }
+        Equipment.select(self, Equipment.pillarBlockSlot(self));
+        if (motor.placeBlockAt(stepFix)) {
+            stepsFixed++;
+            stepFix = null;
+            motor.resetStuck();
+        }
+        return true;
+    }
+
+    /** Steps mended: blocks that fell / were put into the way of a staircase and were dug out again (tests, soak). */
+    public int stepsMended;
+    private BlockPos mending;
+
+    /**
+     * Gravel / dirt / a placed block sits in the way of the stairs (the roof came down, somebody built there): the first solid one of the cells the next
+     * step needs is dug out. {@code down}: the step below; else the one above (the way up to the top). True while at it.
+     */
+    private boolean mendWay(BlockPos feet, Bases.Staircase s, boolean down) {
+        Direction fwd = down ? s.dir : s.dir.getOpposite();
+        BlockPos next = feet.relative(fwd);
+        BlockPos[] cells = down
+                ? new BlockPos[]{next, next.above(), next.below(), next.below().above()}
+                : new BlockPos[]{feet.above(2), next.above(), next.above(2)};
+        if (mending == null || !solid(mending)) {
+            mending = null;
+            for (BlockPos c : cells) {
+                if ((down || !bases().isStairTread(self.level().dimension(),c)) && solid(c) && diggable(c) && (!self.serverLevel().getBlockState(c).requiresCorrectToolForDrops() || Equipment.bestToolSlot(self, self.serverLevel().getBlockState(c)) >= 0)) {
+                    mending = c.immutable();
+                    break;
+                }
+            }
+            if (mending == null) {
+                return false;
+            }
+        }
+        Equipment.select(self, Equipment.bestToolSlot(self, self.serverLevel().getBlockState(mending)));
+        motor.stop();
+        if (motor.mine(mending)) {
+            stepsMended++;
+            mending = null;
+            motor.resetStuck();
+            stuck = 0;
+        }
+        return true;
+    }
+
     private boolean solid(BlockPos p) {
         ServerLevel level = self.serverLevel();
         return level.getFluidState(p).isEmpty() && !level.getBlockState(p).getCollisionShape(level, p).isEmpty();
@@ -292,6 +721,9 @@ public final class StairMining {
     /** Safe to dig out: breakable, no liquid next to it, nobody's base. */
     private boolean diggable(BlockPos p) {
         ServerLevel level = self.serverLevel();
+        if (Motor.leftAlone(p, level.getGameTime())) {
+            return false; // a block a player put down (a step): not for the stair work to take out
+        }
         BlockState st = level.getBlockState(p);
         if (!st.getFluidState().isEmpty()) {
             return false;
@@ -319,15 +751,89 @@ public final class StairMining {
     }
 
     public Status tick() {
+        motor.stairWork = true; // (the stair work itself may dig where an old staircase lies: it is the others that must leave the treads alone)
+        try {
+            return tickInner();
+        } finally {
+            motor.stairWork = false;
+        }
+    }
+
+    private Status tickInner() {
+        if (digUp) {
+            ticks++;
+            return digUpTick();
+        }
         if (++ticks > 3000) {
             return stage < 2 && stairs != null ? failStairs("timed out in stage " + stage) : Status.DONE;
         }
         BlockPos feet = self.blockPosition();
+        if(stairs!=null&&!ascending) {
+            String reason=MiningSafety.returnReason(self,stairs.top.getY()-feet.getY());
+            if(!reason.isEmpty()){self.controller().prepareMiningReturn(reason);ascending=true;toStage(0);debug="return supplies: "+reason;}
+        }
+        if(stairs!=null) {
+            if(ticks%20==0 || motor.stuckCount()>0 && ticks%10==0)self.controller().scanTreads();
+            if(!motor.repairs.isEmpty()&&self.controller().repairTreads(self.level().getGameTime()))return Status.WORKING;
+        }
         if (feet.equals(lastFeet)) {
             stuck++;
         } else {
             stuck = 0;
             lastFeet = feet;
+        }
+        if (stuck > 12 && bigBody() && !digUp && clearAhead()) {
+            debug = "big body stuck at " + feet.toShortString() + ": digging room"; // its own size, not a player's
+            return Status.WORKING;
+        }
+        if (stairs != null && !stairs.flooded && ticks % 5 == 0 && waterOnTheWay(feet, stairs)) {
+            stairs.flooded = true; // water in the stairs: nobody goes down them (and the crowd in them comes up)
+            bases().setDirty();
+            debug = "water in the staircase at " + feet.toShortString() + ": up and out";
+            if (!ascending) {
+                ascending = true;
+                toStage(0);
+                motor.resetStuck();
+                stuck = 0;
+            }
+        }
+        if (stuck > 20 && ticks % 4 == 0) {
+            // an empty boat / minecart left in the hole is in the way (it neither lets us pass nor takes a block laid in its cell): break it up
+            for (net.minecraft.world.entity.Entity e : self.level().getEntities(self, self.getBoundingBox().inflate(2.5, 1.5, 2.5),
+                    x -> (x instanceof net.minecraft.world.entity.vehicle.Boat || x instanceof net.minecraft.world.entity.vehicle.AbstractMinecart) && x.isAlive() && x.getPassengers().isEmpty())) {
+                motor.stop();
+                motor.lookAt(e.getBoundingBox().getCenter());
+                motor.attack(e);
+                debug = "breaking a " + e.getType().getDescriptionId() + " in the way";
+                return Status.WORKING;
+            }
+        }
+        if (stuck > 40 && stairs != null && stage == 0 && queueAtTop()) {
+            // a queue at the top of one staircase (the shared dig site draws everybody to it): a new staircase here, beside the others, instead of waiting in line
+            debug = "queue at the top: a new staircase from " + feet.toShortString();
+            trace("queue-branch@" + feet.toShortString());
+            stairs = null;
+            branches++;
+            toStage(2);
+            stuck = 0;
+            motor.resetStuck();
+            return Status.WORKING;
+        }
+        if (stuck > 15 && stairs != null && crowdedHere() && widenedHere < 4 && digLane(feet, stairs.dir, 2)) {
+            widenedHere++; // jammed with another clone in the hole: make room beside us rather than wait (the staircase is widened where it is narrow)
+            debug = "crowded at " + feet.toShortString() + ": widening";
+            return Status.WORKING;
+        }
+        if (stuck > 60 && stairs != null && crowdedHere()) {
+            // pushed against another digger in the hole and not getting anywhere: a new staircase from right here (the old one stays for the others)
+            debug = "crowded at " + feet.toShortString() + ": a new staircase from here";
+            trace("branch@" + feet.toShortString());
+            stairs = null;
+            branches++;
+            toStage(2);
+            stuck = 0;
+            motor.resetStuck();
+            return Status.WORKING;
         }
         if (ticks % 100 == 1) {
             trace("s" + stage + "@" + feet.toShortString() + (stage == 0 ? " " + motor.mineDebug.length() + "/" + motor.stuckCount() : ""));
@@ -348,10 +854,20 @@ public final class StairMining {
                     if (ascending) {
                         ascending = false;
                         debug = "back at the top " + s.top.toShortString();
+                        if (!self.level().canSeeSky(feet.above()) && self.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.getX(), feet.getZ()) - feet.getY() > 8) {
+                            avoid.put(s.top, self.level().getGameTime() + 1200); // the top of a branch inside the shaft: still deep down; on to the next way up
+                            if (beginAscent()) {
+                                return Status.WORKING;
+                            }
+                        }
                         return Status.DONE; // up in the open again: food, rest
                     }
                     toStage(1);
                     motor.resetStuck();
+                } else if (motor.stuckCount() > 2 && mendWay(feet, s, false)) {
+                    return Status.WORKING; // fallen gravel / a block in the way up: dug out
+                } else if (motor.stuckCount() > 3 && fixHighStep(feet, s)) {
+                    return Status.WORKING; // a step two high on the way up: a block is put down to make it two steps of one
                 } else if (motor.stuckCount() > 8) {
                     return failStairs("cannot reach the top " + s.top.toShortString() + " from " + feet.toShortString());
                 }
@@ -390,12 +906,30 @@ public final class StairMining {
                 if (self.onGround()) {
                     motor.moveToward(Vec3.atBottomCenterOf(s.top.relative(s.dir, i + 1).below(i + 1)));
                 }
+                if (stuck > 8 && mendWay(feet, s, true)) {
+                    return Status.WORKING; // something in the way of the next step: dug out
+                }
                 if (stuck > 80) {
                     return failStairs("stuck on step " + i + " of " + s.steps() + " at " + feet.toShortString());
                 }
             }
             case 3 -> {
                 return tunnelTick(feet);
+            }
+            case 4 -> {
+                if (siteGoal == null || ticks > 900 || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(siteGoal)) < 3.0) {
+                    siteGoal = null;
+                    toStage(2);
+                    motor.resetStuck();
+                    return Status.WORKING;
+                }
+                motor.navigate(Vec3.atBottomCenterOf(siteGoal), 1.5, false);
+                debug = "out to a site of our own " + siteGoal.toShortString();
+                if (motor.stuckCount() > 10) {
+                    siteGoal = null;
+                    toStage(2);
+                }
+                return Status.WORKING;
             }
             default -> {
                 return digTick(feet);
@@ -407,6 +941,9 @@ public final class StairMining {
     private Status digTick(BlockPos feet) {
         if (stairs == null) {
             Direction d = pickDirection(feet);
+            if (d != null && bases().shaftNear(self.level().dimension(), feet, 4)) {
+                d = null; // a shaft goes down right here: a staircase beside it would cut into it
+            }
             if (d == null) {
                 noWayAt = feet;
                 noWayUntil = self.level().getGameTime() + 6000;
@@ -453,7 +990,7 @@ public final class StairMining {
         }
         // the next step: one ahead, one down from the end; head room for walking down into it
         BlockPos next = s.end.relative(s.dir).below();
-        BlockPos[] clear = {next.above(2), next.above(), next};
+        java.util.List<BlockPos> clear = bodyCells(next); // (the cells the whole body needs at that step, not a player's three)
         for (BlockPos p : clear) {
             if (solid(p)) {
                 if (!diggable(p)) {
@@ -464,7 +1001,7 @@ public final class StairMining {
                 }
                 motor.stop();
                 Equipment.select(self, Equipment.bestToolSlot(self, self.level().getBlockState(p)));
-                motor.mine(p);
+                mineClaimed(p);
                 return Status.WORKING;
             }
         }
@@ -481,12 +1018,20 @@ public final class StairMining {
             motor.placeBlockAt(floor);
             return Status.WORKING;
         }
+        // a second lane beside the step (feet, head, and the head room of the step down): the clones go up and down past one another instead of jamming in a one-wide hole
+        if (wide() && digLane(next, s.dir, lanes())) { // (more lanes the more clones are about: a crowd of ten gets four)
+            return Status.WORKING;
+        }
         // step down
         motor.moveToward(Vec3.atBottomCenterOf(next));
         if (stuck > 60) {
             return failStairs("cannot step down to " + next.toShortString() + " from " + feet.toShortString());
         }
         return Status.WORKING;
+    }
+
+    public static boolean isJunk(net.minecraft.world.item.Item it) {
+        return JUNK.contains(it)&&!Masonry.material(it);
     }
 
     private static final java.util.Set<net.minecraft.world.item.Item> JUNK = java.util.Set.of(Items.GRANITE, Items.DIORITE, Items.ANDESITE, Items.TUFF,
@@ -513,7 +1058,7 @@ public final class StairMining {
             if (s.isEmpty()) {
                 continue;
             }
-            if (JUNK.contains(s.getItem())) {
+            if (JUNK.contains(s.getItem())&&!Masonry.material(s.getItem())) {
                 inv.setItem(i, ItemStack.EMPTY);
             } else if (s.is(Items.COBBLESTONE)) {
                 if (cobble >= 96) {
@@ -627,7 +1172,7 @@ public final class StairMining {
                 }
                 motor.stop();
                 Equipment.select(self, Equipment.bestToolSlot(self, self.level().getBlockState(p)));
-                motor.mine(p);
+                mineClaimed(p);
                 return Status.WORKING;
             }
             if (!dry(p)) {
@@ -667,6 +1212,11 @@ public final class StairMining {
         debug = "no way down at " + feet.toShortString() + why;
         trace("nodir@" + feet.toShortString());
         return null;
+    }
+
+    /** Walking back up an existing staircase (no digging needed, so no pickaxe needed). */
+    public boolean isAscending() {
+        return ascending;
     }
 
     public boolean busy() {

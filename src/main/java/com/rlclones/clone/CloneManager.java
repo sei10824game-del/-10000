@@ -53,6 +53,9 @@ public final class CloneManager {
     private static CloneManager instance;
     private static int errorCount;
 
+    private final com.rlclones.ai.civilization.WorkBoard workBoard = new com.rlclones.ai.civilization.WorkBoard();
+    public com.rlclones.ai.civilization.WorkBoard workBoard() { return workBoard; }
+
     private final MinecraftServer server;
     private final Map<UUID, ClonePlayer> clones = new LinkedHashMap<>();
     private final Map<UUID, Long> deadSince = new HashMap<>();
@@ -96,6 +99,29 @@ public final class CloneManager {
 
     /** Clones born so far (diagnostics, tests). */
     public int births;
+    /** Game time each parent (and newborn) last bred or was born: no breeding again before {@link com.rlclones.ai.Breeding#COOLDOWN} passes. */
+    private final java.util.Map<UUID, Long> bredAt = new java.util.HashMap<>();
+
+    private long famineAt = Long.MIN_VALUE;
+    private boolean famine;
+
+    /** A quarter of the clones (at least 5) are hungry with nothing to eat: no breeding, and the hungry spread out to find food. Checked every 100 ticks. */
+    public boolean famine(long now) {
+        if (now - famineAt >= 100) {
+            famineAt = now;
+            int hungry = 0;
+            for (ClonePlayer c : clones()) {
+                hungry += !c.isCreative() && c.getFoodData().getFoodLevel() < 8 && com.rlclones.ai.FoodAid.foodItems(c) == 0 ? 1 : 0;
+            }
+            famine = hungry >= 5 && hungry * 4 >= clones().size();
+        }
+        return famine;
+    }
+
+    public boolean coolingDown(net.minecraft.world.entity.player.Player p) {
+        Long t = bredAt.get(p.getUUID());
+        return t != null && p.level().getGameTime() - t < com.rlclones.ai.Breeding.COOLDOWN;
+    }
 
     /**
      * Two parents - clones, or a player and a clone - with full stomachs and food to spare give most of their food
@@ -125,6 +151,17 @@ public final class CloneManager {
         if (child == null) {
             return null;
         }
+        net.minecraft.world.entity.Mob parentBody = CloneMobs.bodyOf(a);
+        if (parentBody != null) {
+            if (!CloneMobs.compatible(a, b)) { // (a clone mob with a plain clone: no; undo the soul)
+                remove(child, true, Component.literal("no such pair"));
+                return null;
+            }
+            CloneMobs.birth(a, b, child, mid);
+        }
+        for (net.minecraft.world.entity.player.Player p : List.of(a, b, child)) {
+            bredAt.put(p.getUUID(), level.getGameTime());
+        }
         for (net.minecraft.world.entity.player.Player p : List.of(a, b)) {
             p.getFoodData().setFoodLevel(Math.max(0, p.getFoodData().getFoodLevel() - 14));
             p.getFoodData().setSaturation(0f);
@@ -152,6 +189,12 @@ public final class CloneManager {
     }
 
     /** Note who a clone was born of (breeding; tests). */
+    /** The clone with this UUID (null = none logged in). */
+    @Nullable
+    public ClonePlayer byId(UUID id) {
+        return clones.get(id);
+    }
+
     public void recordParents(UUID child, UUID a, UUID b) {
         roster().parents.put(child, List.of(a, b));
         roster().setDirty();
@@ -201,6 +244,108 @@ public final class CloneManager {
         roster().setDirty();
     }
 
+    /** /rlclone flee: whether clones may run away from enemies (on by default). */
+    public static boolean fleeAllowed() {
+        return instance == null || !instance.roster().noFlee;
+    }
+
+    public void setFleeAllowed(boolean on) {
+        roster().noFlee = !on;
+        roster().setDirty();
+    }
+
+    /** Entity-type ids whose natural spawns become clone mobs. */
+    public java.util.Set<String> cloneMobTypes() {
+        return java.util.Collections.unmodifiableSet(roster().mobTypes);
+    }
+
+    public void setCloneMobType(String id, boolean on) {
+        if (on ? roster().mobTypes.add(id) : roster().mobTypes.remove(id)) {
+            roster().setDirty();
+        }
+    }
+
+    public static boolean mobPeace() {
+        return instance != null && instance.roster().mobPeace;
+    }
+
+    public void setMobPeace(boolean on) {
+        roster().mobPeace = on;
+        roster().setDirty();
+    }
+
+    /** The book of what the clones have done: the first clone to earn an advancement / to hold an item is written down (true = new). */
+    public boolean recordAdvancement(String id, String who) {
+        boolean fresh = roster().advancementsDone.putIfAbsent(id, who) == null;
+        if (fresh) {
+            roster().setDirty();
+        }
+        return fresh;
+    }
+
+    public boolean recordItem(String id, String who) {
+        boolean fresh = roster().itemsGot.putIfAbsent(id, who) == null;
+        if (fresh) {
+            roster().setDirty();
+        }
+        return fresh;
+    }
+
+    public java.util.Map<String, String> advancementBook() {
+        return java.util.Collections.unmodifiableMap(roster().advancementsDone);
+    }
+
+    public java.util.Map<String, String> itemBook() {
+        return java.util.Collections.unmodifiableMap(roster().itemsGot);
+    }
+
+    public boolean isEquipment(UUID id) {
+        return roster().equipment.contains(id);
+    }
+
+    public void markEquipment(UUID id) {
+        roster().equipment.add(id);
+        roster().setDirty();
+    }
+
+    public static boolean plainStands() {
+        return instance != null && instance.roster().plainStands;
+    }
+
+    public void setPlainStands(boolean on) {
+        roster().plainStands = on;
+        roster().setDirty();
+    }
+
+    public static boolean equipPeace() {
+        return instance != null && instance.roster().equipPeace;
+    }
+
+    public void setEquipPeace(boolean on) {
+        roster().equipPeace = on;
+        roster().setDirty();
+    }
+
+    /** Whether mobs summoned by a clone mob are clone mobs too (they are on the players' side either way). */
+    public boolean summonedAsClone() {
+        return roster().summonedAsClone;
+    }
+
+    public void setSummonedAsClone(boolean on) {
+        roster().summonedAsClone = on;
+        roster().setDirty();
+    }
+
+    /** The settings the screen shows: battle royale, breeding, chat, coward, flee, link, respawn, summoned mobs as clones. */
+    public boolean[] switches() {
+        return new boolean[]{isBattleRoyale(), isBreeding(), chatShown(), coward(), fleeAllowed(), isLinked(), isRespawnEnabled(), summonedAsClone(), mobPeace(), equipPeace(), plainStands()};
+    }
+
+    public void sendSettings(ServerPlayer to) {
+        com.rlclones.network.ModNetwork.CHANNEL.send(net.minecraftforge.network.PacketDistributor.PLAYER.with(() -> to),
+                new com.rlclones.network.ModNetwork.SettingsPacket(switches(), new java.util.ArrayList<>(roster().mobTypes)));
+    }
+
     public static void shutdown() {
         instance = null;
         AgentEvents.clear();
@@ -210,8 +355,19 @@ public final class CloneManager {
         return errorCount;
     }
 
+    /** The first AI exception of the run, short (test diagnostics: the stack trace itself is only in the log). */
+    public static String firstError;
+
     public static void reportError(ClonePlayer clone, Throwable t) {
         errorCount++;
+        if (firstError == null) {
+            StringBuilder sb = new StringBuilder(clone.getGameProfile().getName() + ": " + t);
+            for (int i = 0; i < Math.min(8, t.getStackTrace().length); i++) {
+                sb.append(" < ").append(t.getStackTrace()[i].getClassName().replaceAll("^.*\\.", "")).append('.').append(t.getStackTrace()[i].getMethodName())
+                        .append(':').append(t.getStackTrace()[i].getLineNumber());
+            }
+            firstError = sb.toString();
+        }
         if (errorCount <= 10 || errorCount % 200 == 0) {
             RLClones.LOGGER.error("Clone {} AI error (#{})", clone.getGameProfile().getName(), errorCount, t);
         }
@@ -241,6 +397,11 @@ public final class CloneManager {
 
     public boolean isClone(Entity e) {
         return e instanceof ClonePlayer c && clones.get(c.getUUID()) == c;
+    }
+
+    /** The server's recent average tick time in milliseconds (50 = at the limit). */
+    public float tickMillis() {
+        return server.getAverageTickTime();
     }
 
     public boolean isLinked() {
@@ -311,11 +472,56 @@ public final class CloneManager {
         return b != null ? b : new Brain();
     }
 
+    /** Only detached snapshots enter the workers. All game/learning state and final file commits remain here. */
+    private void saveBrainsParallel() {
+        int workers=Math.min(4,Math.max(1,Runtime.getRuntime().availableProcessors()-1));
+        if(workers<2||clones.size()<2){
+            for(ClonePlayer c:clones.values())saveBrain(c.getUUID().toString(),c.getCloneBrain());
+            return;
+        }
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(workers);
+        try {
+            var it=clones.values().iterator();
+            while(it.hasNext()){
+                var batch=new java.util.ArrayList<ClonePlayer>(workers);
+                var tasks=new java.util.ArrayList<java.util.concurrent.Future<byte[]>>(workers);
+                while(it.hasNext()&&batch.size()<workers){
+                    ClonePlayer c=it.next();batch.add(c);
+                    try {
+                        // Copy all nested NBT data, including arrays, before any worker can see it.
+                        var snapshot=c.getCloneBrain().save().copy();
+                        tasks.add(pool.submit(()->com.rlclones.ai.brain.BrainCompression.encode(snapshot)));
+                    } catch(RuntimeException e){tasks.add(null);}
+                }
+                for(int i=0;i<batch.size();i++){
+                    ClonePlayer c=batch.get(i);String name=c.getUUID().toString();
+                    var task=tasks.get(i);
+                    if(task==null){saveBrain(name,c.getCloneBrain());continue;}
+                    try{
+                        byte[] bytes=task.get();
+                        Path dir=brainDir();Files.createDirectories(dir);
+                        Path tmp=dir.resolve(name+".tmp");
+                        Files.write(tmp,bytes);
+                        Files.move(tmp,dir.resolve(name+".dat"),StandardCopyOption.REPLACE_EXISTING);
+                    }catch(InterruptedException e){
+                        Thread.currentThread().interrupt();
+                        saveBrain(name,c.getCloneBrain());
+                    }catch(java.util.concurrent.ExecutionException|IOException|RuntimeException e){
+                        RLClones.LOGGER.warn("Parallel brain compression failed for {}; using serial save",name,e);
+                        saveBrain(name,c.getCloneBrain());
+                    }
+                }
+            }
+        } finally {pool.shutdownNow();}
+    }
+
     public void saveAll() {
         if (isLinked()) {
             if (shared != null) {
                 saveBrain("shared", shared);
             }
+        } else if(server.isSameThread()&&Config.get(Config.PARALLEL_BRAIN_SAVE,true)) {
+            saveBrainsParallel();
         } else {
             for (ClonePlayer c : clones.values()) {
                 saveBrain(c.getUUID().toString(), c.getCloneBrain());
@@ -553,6 +759,8 @@ public final class CloneManager {
                         : Component.translatable("rlclones.msg.respawn_off").withStyle(ChatFormatting.GRAY));
             }
             case TEACH_HARMFUL -> teachHarmful(sender);
+            case CLONE_MOB -> CloneMobs.toggleArmed(sender);
+            case OPEN_SETTINGS -> sendSettings(sender);
             case TOGGLE_BREEDING -> {
                 setBreeding(!isBreeding());
                 broadcast(isBreeding()
@@ -715,8 +923,110 @@ public final class CloneManager {
 
     // ------------------------------------------------------------------ ticking
 
+    private static final net.minecraft.world.entity.EntityType<?>[] WILDLIFE = {net.minecraft.world.entity.EntityType.COW, net.minecraft.world.entity.EntityType.PIG,
+            net.minecraft.world.entity.EntityType.SHEEP, net.minecraft.world.entity.EntityType.CHICKEN, net.minecraft.world.entity.EntityType.SHEEP};
+
+    /**
+     * Two hundred players keep the wild herds from being made good (animals are laid down with the land and come back slowly): every 400 ticks up to
+     * eight clones with fewer than 8 animals about get one more, grazing 24-48 blocks off on grass. ponytail: no biome check beyond "grass"; a ceiling of
+     * 8 within 64 blocks, so hunting still thins them and never floods.
+     */
+    private java.lang.reflect.Field creatureCapField;
+    private boolean creatureCapSearched;
+
+    /**
+     * The animal cap is MobCategory.CREATURE's max (10) times the loaded chunks / 289: with two hundred players in one place the chunks are few and
+     * the animals stay few. Raised by animalCapPerClone for every clone (the field is found by its value, mapping independent). ponytail: the vanilla
+     * cap of 10 is put back by setting the option to 0; a clone count that changes shifts the cap every 400 ticks only.
+     */
+    private void raiseAnimalCap() {
+        if (!creatureCapSearched) {
+            creatureCapSearched = true;
+            for (java.lang.reflect.Field f : net.minecraft.world.entity.MobCategory.class.getDeclaredFields()) {
+                try {
+                    if (f.getType() == int.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        f.setAccessible(true);
+                        if (f.getInt(net.minecraft.world.entity.MobCategory.CREATURE) == 10) {
+                            creatureCapField = f;
+                            break;
+                        }
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                }
+            }
+        }
+        if (creatureCapField != null && ticks % 400 == 0) {
+            try {
+                creatureCapField.setInt(net.minecraft.world.entity.MobCategory.CREATURE, (int) Math.round(10 + 4 * clones.size() * Config.get(Config.ANIMAL_CAP_PER_CLONE, 1.0)));
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void topUpWildlife() {
+        if (!Config.get(Config.WILDLIFE_TOPUP, true) || ticks % 400 != 0 || clones.isEmpty()) {
+            return;
+        }
+        java.util.List<ClonePlayer> live = new ArrayList<>();
+        for (ClonePlayer c : clones.values()) {
+            if (c.isAlive() && !c.isRemoved() && !c.isCreative() && c.serverLevel().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING)) {
+                live.add(c);
+            }
+        }
+        java.util.Collections.shuffle(live);
+        for (ClonePlayer c : live.subList(0, Math.min(8, live.size()))) {
+            net.minecraft.server.level.ServerLevel level = c.serverLevel();
+            if (level.getEntitiesOfClass(net.minecraft.world.entity.animal.Animal.class, c.getBoundingBox().inflate(64, 32, 64)).size() >= 8) {
+                continue;
+            }
+            var rnd = level.getRandom();
+            for (int tries = 0; tries < 12; tries++) {
+                double a = rnd.nextDouble() * Math.PI * 2;
+                double d = 24 + rnd.nextDouble() * 24;
+                int x = c.getBlockX() + (int) (Math.cos(a) * d);
+                int z = c.getBlockZ() + (int) (Math.sin(a) * d);
+                if (!level.hasChunk(x >> 4, z >> 4)) {
+                    continue;
+                }
+                var pos = new net.minecraft.core.BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+                if (level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK) && level.getBlockState(pos).isAir()) {
+                    WILDLIFE[rnd.nextInt(WILDLIFE.length)].spawn(level, pos, net.minecraft.world.entity.MobSpawnType.NATURAL);
+                    break;
+                }
+            }
+        }
+    }
+
+    private final java.util.ArrayDeque<Brain> replayQueue = new java.util.ArrayDeque<>();
+    private final java.util.Set<Brain> replayQueued = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    public void scheduleReplay(Brain brain) {
+        if(brain.pendingReplay()>0 && replayQueued.add(brain))replayQueue.addLast(brain);
+    }
+    private final java.util.Set<Brain> activeReplayBrains = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private void replayTick() {
+        activeReplayBrains.clear();
+        for(var clone:clones.values())activeReplayBrains.add(clone.getCloneBrain());
+        replayQueue.removeIf(brain -> !activeReplayBrains.contains(brain));
+        replayQueued.retainAll(activeReplayBrains);
+        // Round robin: shared brains enter once, quiet brains still finish their backlog.
+        for(var clone:clones.values())scheduleReplay(clone.getCloneBrain());
+        int budget=256;
+        while(!replayQueue.isEmpty() && budget>0) {
+            Brain brain=replayQueue.removeFirst(); replayQueued.remove(brain);
+            int done=brain.replaySome(Math.min(8,budget));
+            budget-=done;
+            if(done>0)scheduleReplay(brain); // no spinning on an empty/corrupt replay buffer
+        }
+    }
+
     public void tick() {
         ticks++;
+        replayTick();
+        topUpWildlife();
+        raiseAnimalCap();
+        if (ticks % 2400 == 0) {
+            com.rlclones.ai.Structures.saveWorld(server);
+        }
         // the chunks around a human follow its movement packets; a clone has none, so its chunk tickets are moved here
         // (if they only moved when the clone itself is ticked, walking into a chunk that is not loaded yet would stop it for good)
         for (ClonePlayer c : clones.values()) {

@@ -1,5 +1,6 @@
 package com.rlclones.ai;
 
+import com.rlclones.Config;
 import com.rlclones.entity.PathProxyEntity;
 import com.rlclones.registry.ModEntities;
 import net.minecraft.core.BlockPos;
@@ -52,6 +53,10 @@ public final class Motor {
     private boolean sneak;
     /** Wants to go down in water (towards a goal or prey below) instead of floating up. */
     private boolean dive;
+    private boolean diveHard;
+    /** R-17: cut the grass in front while walking (set each tick by whoever is after seeds). */
+    private boolean sweep;
+    public int sweepCuts;
     /** Times the clone crouched on its own at a dangerous edge. */
     public int edgeSneaks;
     public int hazardBrakes;
@@ -68,24 +73,46 @@ public final class Motor {
     @Nullable
     private Vec3 strokeFrom;
     private long strokeOffUntil = Long.MIN_VALUE;
-    /** Underwater corner escape (R-24): no headway for 20 ticks -> try left, right, up, back for 30 ticks each. */
-    public int cornerEscapes;
-    private int cornerTicks;
-    private int cornerPhase = -1;
-    private long cornerPhaseEnd;
-    @Nullable
-    private Vec3 cornerFrom;
     /** Where the path leads next / the destination, while in water (this tick's navigate call). */
     @Nullable
     private Vec3 swimSteer;
     @Nullable
     private Vec3 swimGoal;
+    /** R-24: stuck in a water corner: the way we were heading, the escape stage (left, right, up, back), ticks left in it. */
+    @Nullable
+    private Vec3 escapeBase;
+    private int escapeStage;
+    private int escapeTicks;
+    private int escapeAction, escapeTried;
+    private int recoveryState;
+    private Vec3 recoveryStart, recoveryGoal;
+    private float recoveryHealth;
+    private int recoveryAir;
+    private long recoveryStarted;
+    private com.rlclones.ai.brain.Brain recoveryBrain;
+    private final java.util.Random recoveryRandom = new java.util.Random();
+    private com.rlclones.ai.brain.Brain recoveryBrain() {
+        return self instanceof com.rlclones.clone.ClonePlayer clone ? clone.getCloneBrain() : null;
+    }
+    public String recoveryReport() {
+        if (recoveryBrain() == null) return "water recovery: no clone brain";
+        return recoveryBrain().recovery.report() + " active=" + (recoveryStart != null);
+    }
+    @Nullable
+    private Vec3 wetAnchor;
+    private int wetTicks;
+    /** Times a stall in water was broken by trying another way (diagnostics, tests). */
+    public int waterEscapes;
 
     // path following
     private PathProxyEntity proxy;
     private Path path;
     private Vec3 pathGoal;
     private int repathTimer;
+    private final com.rlclones.ai.util.UnreachableMemory failedRoutes = new com.rlclones.ai.util.UnreachableMemory();
+    public int pathsSkipped;
+    private int failedAccuracy=-1;
+    private final com.rlclones.ai.util.UnreachableMemory failedProbes = new com.rlclones.ai.util.UnreachableMemory();
     private int failedPaths;
     @Nullable
     private BlockPos failedFrom;
@@ -100,7 +127,30 @@ public final class Motor {
 
     // mining
     private BlockPos breakingPos;
+    private ServerLevel breakingLevel;
+    private long lastMineCall=Long.MIN_VALUE;
     private float breakProgress;
+    private BlockState breakingState;
+    private long lastProgressAt = Long.MIN_VALUE;
+
+    /** An actual, still viable block break, not merely an attempted swing or navigation target. */
+    public boolean miningCommitted() {
+        long now = self.level().getGameTime();
+        return breakingPos != null && breakingLevel == self.level() && breakProgress > 0
+                && now >= lastMineCall && now - lastMineCall <= 1
+                && now >= lastProgressAt && now - lastProgressAt <= 20
+                && self.isAlive() && !self.isRemoved()
+                && Config.get(Config.ALLOW_BLOCK_BREAKING, true)
+                && breakingLevel.hasChunkAt(breakingPos)
+                && breakingLevel.getBlockState(breakingPos) == breakingState
+                && !BlockClaims.takenByOther(breakingLevel, breakingPos, self.getUUID(), now);
+    }
+
+    public boolean miningCommitted(BlockPos pos) { return pos != null && pos.equals(breakingPos) && miningCommitted(); }
+
+    public boolean committedWorkObstruction(BlockPos goal) {
+        return goal != null && goal.equals(accessGoal) && miningCommitted(accessBlock);
+    }
     private int breakStage = -1;
 
     private final Boating boating;
@@ -117,6 +167,8 @@ public final class Motor {
     /** No hopping at walls this tick (fleeing into a dead end: jumping at it again helps nothing). */
     private boolean noHop;
 
+    public void cancelJump(){jump=false;self.setJumping(false);noHop=true;}
+
     public void holdJumps() {
         noHop = true;
     }
@@ -130,6 +182,48 @@ public final class Motor {
 
     public void dive() {
         dive = true;
+    }
+
+    public void sweep() {
+        sweep = true;
+    }
+
+    /** One tick of R-17: a blade of grass just ahead (within 2.5 blocks, +-45 degrees of where we walk) is cut on the way; the walk goes on. */
+    private void sweepAhead() {
+        if (!sweep || moveDir == null || self.isInWater() || self.isPassenger() || !com.rlclones.Config.get(com.rlclones.Config.ALLOW_BLOCK_BREAKING, true)) {
+            return;
+        }
+        ServerLevel level = self.serverLevel();
+        double len = Math.sqrt(moveDir.x * moveDir.x + moveDir.z * moveDir.z);
+        if (len < 1e-4) {
+            return;
+        }
+        BlockPos feet = self.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, 0, -3), feet.offset(3, 1, 3))) {
+            BlockState st = level.getBlockState(p);
+            if (!Farming.isGrass(st) || !self.mayInteract(level, p)) {
+                continue;
+            }
+            double dx = p.getX() + 0.5 - self.getX();
+            double dz = p.getZ() + 0.5 - self.getZ();
+            double dist = Math.sqrt(dx * dx + dz * dz);
+            if (dist <= 2.5 && (dist < 0.4 || (dx * moveDir.x + dz * moveDir.z) / (dist * len) >= 0.7071)) {
+                self.gameMode.destroyBlock(p.immutable());
+                if (!Farming.isGrass(level.getBlockState(p))) {
+                    sweepCuts++;
+                    if (self instanceof com.rlclones.clone.ClonePlayer clone && clone.controller() != null) {
+                        clone.controller().farming().onSweptGrass();
+                    }
+                }
+                return; // one attempt a tick
+            }
+        }
+    }
+
+    /** Stay down even when air is low (the door breath: the air is at the bottom). */
+    public void diveHard() {
+        dive = true;
+        diveHard = true;
     }
 
     @javax.annotation.Nullable
@@ -186,7 +280,24 @@ public final class Motor {
     }
 
     /** Lava (flowing over the floor too) or fire in the cell we are about to walk into, or the one above it. */
+    /** Lava or fire in the cells at the feet / head round {@code p} (one block each way): where a corner of the body can touch it. */
+    private boolean lavaNear(BlockPos p) {
+        if (com.rlclones.clone.BodyTraits.of(self).fire()) {
+            return false; // a blaze's body does not mind
+        }
+        ServerLevel level = self.serverLevel();
+        for (BlockPos q : BlockPos.betweenClosed(p.offset(-1, 0, -1), p.offset(1, 1, 1))) {
+            if (level.getFluidState(q).is(net.minecraft.tags.FluidTags.LAVA) || level.getBlockState(q).is(BlockTags.FIRE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean hazardAhead(float yaw, float zza, float xxa) {
+        if (com.rlclones.clone.BodyTraits.of(self).fire()) {
+            return false;
+        }
         double rad = Math.toRadians(yaw);
         double mx = -Math.sin(rad) * zza + Math.cos(rad) * xxa;
         double mz = Math.cos(rad) * zza + Math.sin(rad) * xxa;
@@ -210,6 +321,9 @@ public final class Motor {
     }
 
     private boolean deadlyDropAhead(float yaw, float zza, float xxa) {
+        if (com.rlclones.clone.BodyTraits.of(self).fallImmune()) {
+            return false;
+        }
         double rad = Math.toRadians(yaw);
         double fx = -Math.sin(rad);
         double fz = Math.cos(rad);
@@ -272,6 +386,14 @@ public final class Motor {
         moveDirection(point.subtract(self.position()));
     }
 
+    /** Converge on the middle of a narrow ladder column without sneak's edge-clamping or overshooting. */
+    public void movePrecisely(Vec3 point) {
+        Vec3 delta = new Vec3(point.x - self.getX(), 0, point.z - self.getZ());
+        double distance = delta.length();
+        moveDir = distance < 1e-6 ? null : delta.scale(Math.min(1.0, distance * 2.0) / distance);
+        noHop = true;
+    }
+
     public void moveAwayFrom(Vec3 point) {
         moveDirection(self.position().subtract(point));
     }
@@ -318,8 +440,94 @@ public final class Motor {
         return lastGoal != null && self.level().getGameTime() - lastGoalTick < 100 ? lastGoal : null;
     }
 
+    /** Blocks the clones laid across a passage to stop an enemy (plugCorridor): a clone shut in behind one digs it out when it is the way. */
+    public static final java.util.Map<BlockPos, Long> PLUGS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Stuck against a block a clone laid across the way to {@code goal}: dig it out (the cells straight ahead, feet and head). True while at it.
+     * (Only the clones' own plugs: a wall or a door of a house is not for this.)
+     */
+    public boolean breakPlug(Vec3 goal) {
+        if (!Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            return false;
+        }
+        Vec3 d = goal.subtract(self.position());
+        net.minecraft.core.Direction dir = net.minecraft.core.Direction.getNearest(d.x, 0, d.z);
+        BlockPos lower = self.blockPosition().relative(dir);
+        for (BlockPos c : new BlockPos[]{lower, lower.above()}) {
+            long now=self.level().getGameTime();
+            boolean bridgeWall=BridgeRetreat.removable(self.serverLevel(),c,now);
+            if (bridgeWall && self instanceof com.rlclones.clone.ClonePlayer clone
+                    && !Senses.threats(clone.controller().perception(),clone,now,12).isEmpty()) continue;
+            if ((PLUGS.containsKey(c)||bridgeWall) && !leftAlone(c, now)) {
+                if (self.level().getBlockState(c).getCollisionShape(self.level(), c).isEmpty()) {
+                    PLUGS.remove(c);
+                    BridgeRetreat.forget(self.serverLevel(),c);
+                    continue;
+                }
+                Equipment.select(self, Equipment.bestToolSlot(self, self.level().getBlockState(c)));
+                stop();
+                if (mine(c)) {
+                    PLUGS.remove(c);
+                    BridgeRetreat.forget(self.serverLevel(),c);
+                    resetStuck();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A big body (taller / wider than a player) pressed against leaves, branches, a ledge: the path was made for a player. The blocks its box
+     * touches a little way ahead (not the floor) are dug out, one at a time. True while at it.
+     */
+    private boolean breakBodyWay(Vec3 goal) {
+        if (stairWork || !self.horizontalCollision || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)
+                || !(self.getBbWidth() > 0.8f || self.getBbHeight() > 2.0f)) {
+            return false;
+        }
+        Vec3 d = new Vec3(goal.x - self.getX(), 0, goal.z - self.getZ());
+        if (d.lengthSqr() < 1e-4) {
+            return false;
+        }
+        ServerLevel level = self.serverLevel();
+        net.minecraft.world.phys.AABB box = self.getBoundingBox().move(d.normalize().scale(0.6)).inflate(0.05, -0.05, 0.05);
+        int floorY = self.blockPosition().getY();
+        for (BlockPos p : BlockPos.betweenClosed(BlockPos.containing(box.minX, box.minY, box.minZ), BlockPos.containing(box.maxX, box.maxY, box.maxZ))) {
+            BlockState st = level.getBlockState(p);
+            if (p.getY() < floorY || st.isAir() || !st.getFluidState().isEmpty() || st.getDestroySpeed(level, p) < 0 || leftAlone(p, level.getGameTime())) {
+                continue;
+            }
+            var shape = st.getCollisionShape(level, p);
+            if (shape.isEmpty() || !shape.bounds().move(p).intersects(box)) {
+                continue;
+            }
+            Equipment.select(self, Equipment.bestToolSlot(self, st));
+            stop();
+            lookAt(Vec3.atCenterOf(p));
+            if (mine(p)) {
+                resetStuck();
+            }
+            return true;
+        }
+        return false;
+    }
+
     public boolean navigate(Vec3 goal, double arrive, boolean run) {
         Vec3 pos = self.position();
+        if (stuckCount >= 6 && breakPlug(goal)) {
+            return false;
+        }
+        if (stuckCount >= 8 && breakBodyWay(goal)) {
+            return false;
+        }
+        if (self.getAbilities().flying && com.rlclones.clone.BodyTraits.of(self).flies()) {
+            lastGoal = goal; // a flying body goes straight there through the air (up over what is in the way)
+            lastGoalTick = self.level().getGameTime();
+            fly(goal);
+            return horizontalDistance(pos, goal) <= arrive && Math.abs(pos.y - goal.y) < 2.0;
+        }
         if (lastGoal == null || lastGoal.distanceToSqr(goal) > 16.0) {
             resetStuck(); // a new destination: earlier trouble elsewhere does not count
         }
@@ -335,7 +543,7 @@ public final class Motor {
             flightGoal = goal;
             return false;
         }
-        if (horizontalDistance(pos, goal) > 40 && self.onGround() && Equipment.hasElytra(self) && Equipment.rocketSlot(self) >= 0
+        if (horizontalDistance(pos, goal) > 28 && self.onGround() && Equipment.hasElytra(self) && Equipment.rocketSlot(self) >= 0
                 && self.level().canSeeSky(self.blockPosition().above(2))) {
             flightGoal = goal;
             takeoffTicks = 1;
@@ -346,8 +554,13 @@ public final class Motor {
             clearPath();
             return true;
         }
+        if ((stepFixCell != null || stuckCount >= 1) && mendHighStep(goal)) {
+            return false; // a wall two blocks high in the way: a block is laid to make it two steps of one
+        }
         if (repathTimer > 0) {
-            repathTimer--;
+            if(path==null && pathGoal!=null && failedFrom!=null && failedRoutes.contains(BlockPos.containing(pathGoal)) && ((self.tickCount+self.getId())&3)==0
+                    && !failedRoutes.blocked(self.level(),self.blockPosition(),BlockPos.containing(pathGoal),self.level().getGameTime()))repathTimer=0;
+            else repathTimer--;
         }
         boolean goalMoved = pathGoal == null || pathGoal.distanceToSqr(goal) > 4.0;
         if ((path == null || path.isDone() || goalMoved) && repathTimer <= 0 && (self.onGround() || self.isInWater())) {
@@ -368,7 +581,7 @@ public final class Motor {
                 Node n = path.getNextNode();
                 Vec3 c = new Vec3(n.x + 0.5, n.y, n.z + 0.5);
                 // swimming: path nodes may lie on the bottom while we float at the surface -> judge horizontally
-                if (horizontalDistance(pos, c) < 0.45 && (Math.abs(pos.y - n.y) < 1.2 || self.isInWater())) {
+                if (horizontalDistance(pos, c) < (lavaNear(new BlockPos(n.x, n.y, n.z)) ? 0.32 : 0.45) && (Math.abs(pos.y - n.y) < 1.2 || self.isInWater())) {
                     path.advance();
                 } else {
                     break;
@@ -378,11 +591,16 @@ public final class Motor {
                 Node n = path.getNextNode();
                 steer = new Vec3(n.x + 0.5, n.y, n.z + 0.5);
                 if (n.y > Mth.floor(pos.y + 0.5) && self.onGround()) {
-                    jump();
+                    if(n.y<=Mth.floor(pos.y)+1)jump();else cancelJump();
                 }
             }
         }
         moveToward(steer);
+        boolean nearLava = self.onGround() && lavaNear(self.blockPosition());
+        if (nearLava) {
+            sneak(true); // lava beside the way: slowly and exactly, nodes taken at their middle - a careful player crouches and creeps past
+            run = false;
+        }
         sprint(run);
         if (self.isInWater()) {
             swimSteer = steer;
@@ -400,10 +618,76 @@ public final class Motor {
         pathGoal = null;
     }
 
+    private BlockPos stepFixCell;
+    private int stepFixTicks;
+    /** Two-high walls made climbable by a block laid at the foot (tests, soak). */
+    public int stepsFixed;
+
+    private boolean solidAt(BlockPos p) {
+        ServerLevel level = self.serverLevel();
+        return level.getFluidState(p).isEmpty() && !level.getBlockState(p).getCollisionShape(level, p).isEmpty();
+    }
+
+    /**
+     * Stuck on the way to a goal that is not below us, with a wall two blocks high straight ahead (and air above it): nobody can jump that. We step back
+     * one block and lay a block in the cell we stood in; the wall is then a step of one and a jump of one. True while at it.
+     */
+    private boolean mendHighStep(Vec3 goal) {
+        if (!Config.get(Config.ALLOW_BLOCK_PLACING, true) || !self.onGround() || self.isInWater() || self.isPassenger()) {
+            stepFixCell = null;
+            return false;
+        }
+        Vec3 pos = self.position();
+        if (stepFixCell == null) {
+            if (goal.y < pos.y - 0.5) {
+                return false;
+            }
+            Direction toGoal = Direction.getNearest(goal.x - pos.x, 0, goal.z - pos.z);
+            BlockPos feet = self.blockPosition();
+            BlockPos ahead = feet.relative(toGoal);
+            if (!solidAt(ahead) || !solidAt(ahead.above()))return false;
+            cancelJump();
+            if (solidAt(ahead.above(2)) || solidAt(feet.above(2)) || Equipment.pillarBlockSlot(self) < 0) {
+                return false; // not a two-high wall (or nothing to build with)
+            }
+            stepFixCell = feet.immutable();
+            stepFixDir = toGoal;
+            stepFixTicks = 0;
+        }
+        cancelJump();
+        if (++stepFixTicks > 120) {
+            stepFixCell = null;
+            return false;
+        }
+        BlockPos back = stepFixCell.relative(stepFixDir.getOpposite());
+        if (horizontalDistance(pos, Vec3.atBottomCenterOf(stepFixCell)) < 0.9) {
+            if (solidAt(back) || !solidAt(back.below())) {
+                stepFixCell = null;
+                return false; // nowhere to step back to
+            }
+            moveToward(Vec3.atBottomCenterOf(back));
+            return true;
+        }
+        Equipment.select(self, Equipment.pillarBlockSlot(self));
+        if (placeBlockAt(stepFixCell)) {
+            stepsFixed++;
+            stepFixCell = null;
+            resetStuck();
+        }
+        return true;
+    }
+
+    private Direction stepFixDir = Direction.NORTH;
+
     public void resetStuck() {
         stuckCount = 0;
         progressAnchor = null;
         progressTimer = 0;
+    }
+
+    /** The path finder found no way to the goal just now (a gap, a wall): a known jump may be taken without waiting to get stuck. */
+    public boolean noPath() {
+        return failedPaths > 0;
     }
 
     /** Number of consecutive "no progress" periods while trying to move; options use this to give up. */
@@ -414,24 +698,115 @@ public final class Motor {
     /** A walkable path to {@code goal} (null if there is none that gets there). */
     @javax.annotation.Nullable
     public Path pathTo(Vec3 goal) {
+        BlockPos target=BlockPos.containing(goal);
+        if(failedProbes.blocked(self.level(),self.blockPosition(),target,self.level().getGameTime())){pathsSkipped++;return null;}
         Path p = computePath(goal, 0.5);
-        return p != null && p.canReach() ? p : null;
+        if(p==null||!p.canReach()){failedProbes.remember(self.level(),self.blockPosition(),target,self.level().getGameTime(),40);return null;}
+        failedProbes.forget(target);return p;
     }
 
     private Path computePath(Vec3 goal, double arrive) {
         if (!(self.level() instanceof ServerLevel level)) {
             return null;
         }
+        BlockPos goalPos = BlockPos.containing(goal);
+        int accuracy = Math.max(0, (int) Math.floor(arrive));
+        if(accuracy!=failedAccuracy){failedRoutes.clear();failedAccuracy=accuracy;}
+        if(failedRoutes.blocked(level,self.blockPosition(),goalPos,level.getGameTime())){pathsSkipped++;return null;}
         if (proxy == null || proxy.level() != level) {
             proxy = ModEntities.PATH_PROXY.get().create(level);
             if (proxy == null) {
                 return null;
             }
         }
+        Path shared = reuse(level, goalPos);
+        if (shared != null) {
+            pathsReused++;
+            return shared;
+        }
         proxy.moveTo(self.getX(), self.getY(), self.getZ(), self.getYRot(), 0f);
         proxy.setOnGround(true);
-        int accuracy = Math.max(0, (int) Math.floor(arrive));
-        return proxy.getNavigation().createPath(BlockPos.containing(goal), accuracy);
+        Path made = proxy.getNavigation().createPath(goalPos, accuracy);
+        pathsComputed++;
+        if(made==null)failedRoutes.remember(level,self.blockPosition(),goalPos,level.getGameTime(),80);
+        else failedRoutes.forget(goalPos);
+        if (made != null && made.canReach() && made.getNodeCount() > 1) {
+            java.util.List<Node> nodes = new java.util.ArrayList<>(made.getNodeCount());
+            for (int i = 0; i < made.getNodeCount(); i++) {
+                nodes.add(made.getNode(i));
+            }
+            RECENT.addFirst(new SharedPath(level.dimension(), goalPos, nodes, level.getGameTime()));
+            while (RECENT.size() > 48) {
+                RECENT.removeLast();
+            }
+        }
+        return made;
+    }
+
+    /** A path some clone made lately to (nearly) the same goal that passes where we stand: the rest of it, instead of a search of our own. */
+    private static final class SharedPath {
+        final net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim;
+        final BlockPos goal;
+        final java.util.List<Node> nodes;
+        final long tick;
+        final int minX,maxX,minY,maxY,minZ,maxZ;
+
+        SharedPath(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim, BlockPos goal, java.util.List<Node> nodes, long tick) {
+            this.dim = dim;
+            this.goal = goal;
+            this.nodes = nodes;
+            this.tick = tick;
+            int lx=Integer.MAX_VALUE,ly=Integer.MAX_VALUE,lz=Integer.MAX_VALUE;
+            int hx=Integer.MIN_VALUE,hy=Integer.MIN_VALUE,hz=Integer.MIN_VALUE;
+            for(int i=0;i<nodes.size()-1;i++){
+                Node n=nodes.get(i);
+                lx=Math.min(lx,n.x);hx=Math.max(hx,n.x);
+                ly=Math.min(ly,n.y);hy=Math.max(hy,n.y);
+                lz=Math.min(lz,n.z);hz=Math.max(hz,n.z);
+            }
+            minX=lx;maxX=hx;minY=ly;maxY=hy;minZ=lz;maxZ=hz;
+        }
+        boolean mayContain(Vec3 pos){
+            return pathBoundsMayContain(pos.x,pos.y,pos.z,minX,maxX,minY,maxY,minZ,maxZ);
+        }
+    }
+
+    public static boolean pathBoundsMayContain(double x,double y,double z,int minX,int maxX,int minY,int maxY,int minZ,int maxZ){
+        return !(minX+.5-x>=1||maxX+.5-x<=-1
+                ||minY-y>1||maxY-y< -1
+                ||minZ+.5-z>=1||maxZ+.5-z<=-1);
+    }
+
+    private static final java.util.ArrayDeque<SharedPath> RECENT = new java.util.ArrayDeque<>();
+    /** Searches done / searches saved by a path already made (tests, soak). */
+    public static void clearSharedPaths(){RECENT.clear();}
+    public static int pathsComputed;
+    public static int pathsReused;
+
+    @javax.annotation.Nullable
+    private Path reuse(ServerLevel level, BlockPos goal) {
+        long gt = level.getGameTime();
+        Vec3 pos = self.position();
+        for (java.util.Iterator<SharedPath> it = RECENT.iterator(); it.hasNext();) {
+            SharedPath sp = it.next();
+            if (gt - sp.tick > 80 || gt < sp.tick) {
+                it.remove();
+                continue;
+            }
+            if (sp.dim != level.dimension() || sp.goal.distManhattan(goal) > 3) {
+                continue;
+            }
+            if(!sp.mayContain(pos))continue;
+            for (int i = 0; i < sp.nodes.size() - 1; i++) {
+                Node n = sp.nodes.get(i);
+                if (Math.abs(n.x + 0.5 - pos.x) < 1.0 && Math.abs(n.z + 0.5 - pos.z) < 1.0 && Math.abs(n.y - pos.y) <= 1.0) {
+                    java.util.List<Node> suffix=new java.util.ArrayList<>(sp.nodes.size()-i);
+                    for(int j=i;j<sp.nodes.size();j++)suffix.add(sp.nodes.get(j));
+                    return new Path(suffix,sp.goal,true);
+                }
+            }
+        }
+        return null;
     }
 
     private void trackProgress(boolean moving) {
@@ -497,7 +872,11 @@ public final class Motor {
 
     public void attack(Entity target) {
         self.resetLastActionTime();
-        self.attack(target);
+        if (com.rlclones.clone.CloneMobs.bodyStrike(self, target)) {
+            self.resetAttackStrengthTicker();
+        } else {
+            self.attack(target);
+        }
         self.swing(InteractionHand.MAIN_HAND);
     }
 
@@ -507,7 +886,13 @@ public final class Motor {
      * @return true when the block is gone
      */
     /** Why the last mining tick did not get on (for diagnostics). */
+    /** Plain reason kept for compatibility; numeric details are formatted on demand. */
     public String mineDebug = "";
+    private double mineDebugNumber;
+    public String mineDebug(){
+        return ("far".equals(mineDebug)||"progress".equals(mineDebug))
+                ? mineDebug+" "+String.format("%.2f",mineDebugNumber) : mineDebug;
+    }
 
     /** A block standing between our eyes and {@code pos} (gravel that fell in the way...), or null if the view is clear. */
     @javax.annotation.Nullable
@@ -518,21 +903,165 @@ public final class Motor {
         return hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(pos) ? hit.getBlockPos().immutable() : null;
     }
 
+    /** Blocks a real player put down (a step, a bridge, a wall): the clones leave them be for half an hour. Position -> game time. */
+    public static final java.util.Map<BlockPos, Long> PLAYER_PLACED = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long PLAYER_PLACED_FOR = 36000;
+
+    /**
+     * A block a player put down lately is not for the stair-menders and plug-breakers to dig out again (the player's step). Ordinary mining
+     * (an ore with a block in front of it) is not held back by this.
+     */
+    public static boolean leftAlone(BlockPos pos, long now) {
+        Long placed = PLAYER_PLACED.get(pos);
+        if (placed == null) {
+            return false;
+        }
+        if (now - placed >= PLAYER_PLACED_FOR) {
+            PLAYER_PLACED.remove(pos);
+            return false;
+        }
+        return true;
+    }
+
+    /** Treads of staircases this clone has dug a hole in (ore taken out of them) and must fill. */
+    public final java.util.ArrayDeque<BlockPos> repairs = new java.util.ArrayDeque<>();
+    public final java.util.Set<BlockPos> deferredWorkRepairs=new java.util.LinkedHashSet<>();
+    private boolean clearingWork;
+    private BlockPos accessGoal,accessBlock;
+    private int accessTicks,accessBlocks;
+    public int workBlocksCleared;
+    public BlockPos lastWorkBlockCleared;
+    public void finishWorkAccess(){for(var p:deferredWorkRepairs)if(!repairs.contains(p))repairs.add(p);deferredWorkRepairs.clear();accessGoal=accessBlock=null;accessTicks=accessBlocks=0;}
+    public boolean canClearWorkBlock(BlockPos p) {
+        var level=self.serverLevel();var state=level.getBlockState(p);
+        boolean terrain=state.is(net.minecraft.tags.BlockTags.BASE_STONE_OVERWORLD)||state.is(net.minecraft.tags.BlockTags.BASE_STONE_NETHER)
+                ||state.is(net.minecraft.tags.BlockTags.DIRT)||state.is(net.minecraft.tags.BlockTags.SAND)||state.is(net.minecraft.tags.BlockTags.LOGS)||state.is(net.minecraft.tags.BlockTags.LEAVES)
+                ||state.is(net.minecraftforge.common.Tags.Blocks.ORES)||state.is(net.minecraft.world.level.block.Blocks.COBBLESTONE)||state.is(net.minecraft.world.level.block.Blocks.COBBLED_DEEPSLATE)
+                ||state.is(net.minecraft.world.level.block.Blocks.MOSSY_COBBLESTONE)||state.is(net.minecraft.world.level.block.Blocks.GRAVEL)||state.is(net.minecraft.world.level.block.Blocks.CALCITE);
+        if(!terrain||!com.rlclones.clone.CloneMobs.canUseHands(self)||!Config.get(Config.ALLOW_BLOCK_BREAKING,true)||state.isAir()||state.hasBlockEntity()||state.is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE)
+                ||state.is(net.minecraft.tags.BlockTags.DOORS)||state.is(net.minecraft.tags.BlockTags.BEDS)||state.is(net.minecraft.tags.BlockTags.FENCES)
+                ||state.is(net.minecraft.tags.BlockTags.PLANKS)||state.getDestroySpeed(level,p)<0||state.getDestroySpeed(level,p)>=50
+                ||!Equipment.canHarvest(self,state)||BlockClaims.takenByOther(level,p,self.getUUID(),level.getGameTime())||!state.getFluidState().isEmpty())return false;
+        if(p.getY()<self.getBlockY() || self.getEyePosition().distanceToSqr(Vec3.atCenterOf(p))>BLOCK_REACH*BLOCK_REACH)return false;
+        for(Direction d:Direction.values())if(!level.getFluidState(p.relative(d)).isEmpty())return false;
+        if(level.getBlockState(p.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock)return false;
+        var bases=com.rlclones.clone.Bases.get(self.getServer());
+        if((bases.isStairTread(level.dimension(),p)||bases.nearest(level.dimension(),Vec3.atCenterOf(p),8)!=null)
+                &&(!Config.get(Config.ALLOW_BLOCK_PLACING,true)||Equipment.pillarBlockSlot(self)<0||deferredWorkRepairs.size()>=6))return false;
+        return level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,new net.minecraft.world.phys.AABB(p.above()).deflate(.02),e->e!=self&&e.isAlive()&&Math.abs(e.getY()-p.getY()-1)<.2).isEmpty();
+    }
+    /** A visible enemy behind a window is a specific combat opening, not a general permission to demolish a base. */
+    public boolean canBreachGlass(BlockPos p) {
+        if (p == null || !com.rlclones.clone.CloneMobs.canUseHands(self)
+                || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) return false;
+        var level = self.serverLevel();
+        if (!level.hasChunkAt(p)) return false;
+        BlockState state = level.getBlockState(p);
+        boolean glass = state.getBlock() instanceof net.minecraft.world.level.block.AbstractGlassBlock
+                || state.is(net.minecraft.world.level.block.Blocks.GLASS_PANE)
+                || state.getBlock() instanceof net.minecraft.world.level.block.StainedGlassPaneBlock;
+        if (!glass || state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                || state.getDestroySpeed(level, p) < 0 || p.getY() < self.getBlockY()
+                || !self.mayInteract(level, p) || self.blockActionRestricted(level, p, self.gameMode.getGameModeForPlayer())
+                || BlockClaims.takenByOther(level, p, self.getUUID(), level.getGameTime())) return false;
+        for (Direction d : Direction.values()) if (!level.getFluidState(p.relative(d)).isEmpty()) return false;
+        if (level.getBlockState(p.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock) return false;
+        return level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,
+                new AABB(p.above()).deflate(.02), e -> e != self && e.isAlive() && Math.abs(e.getY()-p.getY()-1)<.2).isEmpty();
+    }
+
+    /** Collision ray, not the visual ray: transparent windows still block a melee attack. */
+    public BlockPos combatGlassBetween(Entity enemy) {
+        if (enemy == null || enemy.level() != self.level()) return null;
+        for (Vec3 end : new Vec3[]{enemy.getEyePosition(), enemy.getBoundingBox().getCenter(),
+                enemy.position().add(0,.3,0)}) {
+            var hit = self.level().clip(new ClipContext(self.getEyePosition(), end,
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, self));
+            if (hit.getType() == HitResult.Type.BLOCK && canBreachGlass(hit.getBlockPos()))
+                return hit.getBlockPos().immutable();
+        }
+        return null;
+    }
+
+    /** Only a known work destination, never a general license to tunnel through the world. */
+    public boolean clearWorkObstruction(Vec3 destination,BlockPos protectedTarget) {
+        if(self.position().distanceToSqr(destination)>64)return false;
+        var key=BlockPos.containing(destination);
+        if(accessGoal!=null&&!key.equals(accessGoal))finishWorkAccess();
+        BlockPos p=accessBlock;
+        if(p==null||self.level().getBlockState(p).isAir()) {
+            var hit=self.level().clip(new ClipContext(self.getEyePosition(),destination,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,self));
+            if(hit.getType()!=HitResult.Type.BLOCK||hit.getBlockPos().equals(protectedTarget)) {
+                if(!self.horizontalCollision && stuckCount==0)return false;
+                Vec3 feet=self.position().add(0,.3,0);
+                hit=self.level().clip(new ClipContext(feet,new Vec3(destination.x,feet.y,destination.z),ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,self));
+                if(hit.getType()!=HitResult.Type.BLOCK||hit.getBlockPos().equals(protectedTarget))return false;
+            }
+            p=hit.getBlockPos().immutable();
+        }
+        if(!canClearWorkBlock(p)){accessBlock=null;return false;}
+        accessGoal=key;accessBlock=p;
+        if ((++accessTicks > 180 && !miningCommitted(p)) || accessBlocks >= 8) return false;
+        var bases=com.rlclones.clone.Bases.get(self.getServer());boolean restore=bases.isStairTread(self.level().dimension(),p)||bases.nearest(self.level().dimension(),Vec3.atCenterOf(p),8)!=null;
+        stop();cancelJump();Equipment.select(self,Equipment.bestToolSlot(self,self.level().getBlockState(p)));
+        clearingWork=true;
+        try{if(mine(p)){accessBlock=null;accessBlocks++;workBlocksCleared++;lastWorkBlockCleared=p.immutable();if(restore)deferredWorkRepairs.add(p.immutable());clearPath();resetStuck();}}
+        finally{clearingWork=false;}
+        return true;
+    }
+
+
+    /** Set while the stair work runs (it digs the stairs; every other mining leaves their treads alone). */
+    public boolean stairWork;
+
     public boolean mine(BlockPos pos) {
+        if (!com.rlclones.clone.CloneMobs.canUseHands(self)) {
+            mineDebug = "no hands";
+            return false;
+        }
+        lastMineCall=self.level().getGameTime();
+        if(BlockClaims.takenByOther(self.level(),pos,self.getUUID(),lastMineCall)) {
+            resetMining();mineDebug="occupied by another miner";return false;
+        }
         ServerLevel level = self.serverLevel();
         BlockState state = level.getBlockState(pos);
+        boolean repairingTread = !stairWork && self.getServer() != null
+                && com.rlclones.clone.Bases.get(self.getServer()).isStairTread(self.level().dimension(), pos);
+        if (repairingTread && (!clearingWork && !state.is(net.minecraftforge.common.Tags.Blocks.ORES)
+                || !Config.get(Config.ALLOW_BLOCK_PLACING, true) || Equipment.pillarBlockSlot(self) < 0
+                || !repairs.isEmpty())) {
+            mineDebug = "stair tread: keep intact until it can be restored";
+            return false;
+        }
         if (state.isAir()) {
             resetMining();
             return true;
         }
-        if (!pos.equals(breakingPos)) {
+        if (state.requiresCorrectToolForDrops() && !self.getMainHandItem().isCorrectToolForDrops(state) && !self.isCreative()) {
+            // no pickaxe that does it in the hand: take one that does, else dig by hand (a sword is not worn down on rock)
+            int tool = Equipment.bestToolSlot(self, state);
+            if (tool < 0 && state.is(net.minecraftforge.common.Tags.Blocks.ORES) && !self.isInWall()) {
+                mineDebug = "no pickaxe for " + state.getBlock().getName().getString(); // an ore broken without the tool drops nothing: left alone
+                resetMining();
+                return false;
+            }
+            Equipment.select(self, tool >= 0 ? tool : Equipment.bareSlot(self));
+        }
+        if (!pos.equals(breakingPos) || breakingLevel!=level || breakingState != state) {
             resetMining();
             breakingPos = pos.immutable();
+            breakingLevel = level;
+            breakingState = state;
+        }
+        if (self.isInWater() && !self.isPassenger() && !self.getAbilities().flying && dryFootingFor(pos)) {
+            return false;
         }
         Vec3 eye = self.getEyePosition();
-        if (eye.distanceTo(Vec3.atCenterOf(pos)) > BLOCK_REACH) {
-            lookAt(Vec3.atCenterOf(pos));
-            mineDebug = "far " + String.format("%.2f", eye.distanceTo(Vec3.atCenterOf(pos)));
+        Vec3 blockCenter = Vec3.atCenterOf(pos);
+        double distance = eye.distanceTo(blockCenter);
+        if (distance > BLOCK_REACH) {
+            lookAt(blockCenter);
+            mineDebug = "far";mineDebugNumber=distance;
             return false;
         }
         // aim at a part of the block we can actually see (a floor block seen at a flat angle shows only its top)
@@ -548,22 +1077,115 @@ public final class Motor {
             mineDebug = "not allowed";
             return false;
         }
-        mineDebug = "progress " + String.format("%.2f", breakProgress);
+        if(!BlockClaims.active(level,pos,self,lastMineCall)){resetMining();mineDebug="occupied by another miner";return false;}
+        mineDebug = "progress";mineDebugNumber=breakProgress;
         self.resetLastActionTime();
-        breakProgress += state.getDestroyProgress(self, level, pos);
-        if (self.tickCount % 4 == 0) {
+        float progress = state.getDestroyProgress(self, level, pos);
+        // Vanilla treats progress >= 1 as instant breaking. Zero-hardness blocks
+        // (grass, flowers, torches...) may legitimately return positive infinity.
+        boolean instant = progress >= 1.0F;
+        // A denied/invalid break must not create a stage-zero crack or leave
+        // a stale mining claim. Positive infinity is a valid instant break.
+        if (!instant && (!(progress > 0.0F) || !Float.isFinite(progress))) {
+            resetMining();
+            mineDebug = "no valid breaking progress";
+            mineDebugNumber = 0;
+            return false;
+        }
+        if (instant) {
+            breakProgress = 1.0F;
+            mineDebug = "instant break";
+        } else {
+            breakProgress += progress;
+        }
+        lastProgressAt = lastMineCall;
+        if (instant || self.tickCount % 4 == 0) {
             self.swing(InteractionHand.MAIN_HAND);
         }
-        int stage = (int) (breakProgress * 10.0F);
-        if (stage != breakStage) {
-            level.destroyBlockProgress(self.getId(), pos, Math.min(stage, 9));
-            breakStage = stage;
+        if (!instant && breakProgress < 1.0F) {
+            int stage = (int) (breakProgress * 10.0F);
+            if (stage != breakStage) {
+                level.destroyBlockProgress(self.getId(), pos, Math.min(stage, 9));
+                breakStage = stage;
+            }
         }
         if (breakProgress >= 1.0F) {
             level.destroyBlockProgress(self.getId(), pos, -1);
             self.gameMode.destroyBlock(pos);
+            boolean removed = level.getBlockState(pos).isAir() || !level.getBlockState(pos).is(state.getBlock());
+            if (removed && self instanceof com.rlclones.clone.ClonePlayer clone && clone.controller() != null)
+                clone.controller().onConfirmedMining(state, pos);
+            if (repairingTread && removed && !repairs.contains(pos)) {
+                if(clearingWork)deferredWorkRepairs.add(pos.immutable());else repairs.add(pos.immutable()); // a hole in a staircase's tread: filled with a block of no worth, so the stairs keep their shape
+            }
             resetMining();
-            return level.getBlockState(pos).isAir() || !level.getBlockState(pos).is(state.getBlock());
+            if (state.is(net.minecraftforge.common.Tags.Blocks.ORES) && self instanceof com.rlclones.clone.ClonePlayer cp && cp.controller() != null) {
+                cp.controller().perception().noteVein(pos); // the rest of the vein is looked for at once, whoever broke the first
+            }
+            return removed;
+        }
+        return false;
+    }
+
+    /** A leaf block the line of sight to {@code pos} meets first (a player breaks it to get at the log behind it), or null. */
+    @javax.annotation.Nullable
+    public BlockPos blockingLeaf(BlockPos pos) {
+        ServerLevel level = self.serverLevel();
+        BlockHitResult hit = level.clip(new ClipContext(self.getEyePosition(), Vec3.atCenterOf(pos), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+        if (hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(pos)
+                && level.getBlockState(hit.getBlockPos()).getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) {
+            return hit.getBlockPos();
+        }
+        return null;
+    }
+
+    private int dryTicks;
+
+    /**
+     * R-22: digging in water is 5x slower, afloat another 5x. Step to a dry spot in reach of {@code pos} (solid floor, feet and
+     * head out of the water); with none, sink to the bottom (standing is 5x, not 25x). True while it is moving us.
+     * ponytail: no re-ranking of ore targets by wet standing spots; add if clones still dig wet a lot.
+     */
+    private boolean dryFootingFor(BlockPos pos) {
+        if (++dryTicks > 80) {
+            return false; // tried long enough: just dig
+        }
+        ServerLevel level = self.serverLevel();
+        BlockPos feet = self.blockPosition();
+        Vec3 target = Vec3.atCenterOf(pos);
+        BlockPos best = null;
+        double bestD = 1e9;
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -1; dy <= 2; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    BlockPos c = feet.offset(dx, dy, dz);
+                    if (c.equals(pos) || c.above().equals(pos) || !level.getBlockState(c.below()).isFaceSturdy(level, c.below(), Direction.UP)
+                            || !level.getBlockState(c).getCollisionShape(level, c).isEmpty() || !level.getBlockState(c.above()).getCollisionShape(level, c.above()).isEmpty()
+                            || !level.getFluidState(c).isEmpty() || !level.getFluidState(c.above()).isEmpty()
+                            || Vec3.atCenterOf(c).add(0, 0.62, 0).distanceTo(target) > BLOCK_REACH - 0.3) {
+                        continue;
+                    }
+                    double d = c.distSqr(feet);
+                    if (d < bestD) {
+                        bestD = d;
+                        best = c;
+                    }
+                }
+            }
+        }
+        if (best != null) {
+            moveToward(Vec3.atBottomCenterOf(best));
+            if (best.getY() > feet.getY()) {
+                jump();
+            }
+            return true;
+        }
+        if (!self.onGround() && !water(feet.above(2))) {
+            return false; // at the surface with nothing under: dig
+        }
+        if (!self.onGround()) {
+            diveHard();
+            return true;
         }
         return false;
     }
@@ -586,9 +1208,14 @@ public final class Motor {
     }
 
     public void resetMining() {
-        if (breakingPos != null && breakStage >= 0) {
-            self.level().destroyBlockProgress(self.getId(), breakingPos, -1);
+        dryTicks = 0;
+        if (breakingPos != null && breakingLevel!=null) {
+            if(breakStage>=0)breakingLevel.destroyBlockProgress(self.getId(),breakingPos,-1);
+            BlockClaims.releaseActive(breakingLevel,breakingPos,self.getUUID());
         }
+        breakingLevel=null;
+        breakingState=null;
+        lastProgressAt=Long.MIN_VALUE;
         breakingPos = null;
         breakProgress = 0;
         breakStage = -1;
@@ -611,12 +1238,25 @@ public final class Motor {
      * player builds (supports walls and roofs). Returns true if the block is there afterwards.
      */
     public boolean placeBlockAt(BlockPos target) {
+        if (!com.rlclones.clone.CloneMobs.canUseHands(self)) {
+            return false;
+        }
         ServerLevel level = self.serverLevel();
-        if (!level.getBlockState(target).canBeReplaced()) {
+        BlockState cur = level.getBlockState(target);
+        if (!cur.canBeReplaced() && !cur.isAir() && cur.getDestroySpeed(level, target) == 0f && cur.getCollisionShape(level, target).isEmpty() && !cur.hasBlockEntity()
+                && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && self.getEyePosition().distanceTo(Vec3.atCenterOf(target)) <= BLOCK_REACH) {
+            self.gameMode.destroyBlock(target); // a torch (a flower, a lever...) where the block should go: taken out by hand first, the block comes next time
+            return false;
+        }
+        if (!cur.canBeReplaced()) {
             return false;
         }
         if (self.getBoundingBox().intersects(new AABB(target))) {
             return false;
+        }
+        if (level.getBlockState(target.below()).getBlock() instanceof net.minecraft.world.level.block.ChestBlock
+                || level.getBlockState(target.below()).getBlock() instanceof net.minecraft.world.level.block.BarrelBlock) {
+            return false; // never on top of a chest or barrel: it could not be opened any more
         }
         Direction[] order = {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP};
         for (Direction toSupport : order) {
@@ -680,20 +1320,27 @@ public final class Motor {
     }
 
     private void openDoorAhead() {
-        if (!self.horizontalCollision) {
+        if (!com.rlclones.clone.CloneMobs.canUseHands(self)) {
             return;
         }
+        if (!self.horizontalCollision && stuckCount < 2) {
+            return; // (a pressure plate that did not fire leaves the door shut and the clone standing before it: stuck counts as well as bumping)
+        }
         Direction facing = Direction.fromYRot(self.getYRot());
-        for (int dy = 0; dy <= 1; dy++) {
-            BlockPos p = self.blockPosition().relative(facing).above(dy);
-            BlockState st = self.level().getBlockState(p);
-            boolean door = st.getBlock() instanceof DoorBlock && st.is(BlockTags.WOODEN_DOORS);
-            boolean gate = st.getBlock() instanceof FenceGateBlock;
-            if ((door || gate) && st.hasProperty(BlockStateProperties.OPEN) && !st.getValue(BlockStateProperties.OPEN)) {
-                BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(p), facing.getOpposite(), p, false);
-                self.gameMode.useItemOn(self, self.level(), self.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-                self.swing(InteractionHand.MAIN_HAND);
-                return;
+        Direction toGoal = lastGoal == null ? facing : Direction.getNearest(lastGoal.x - self.getX(), 0, lastGoal.z - self.getZ());
+        for (Direction d : new Direction[]{null, facing, toGoal, toGoal.getClockWise(), toGoal.getCounterClockWise(), toGoal.getOpposite()}) {
+            for (int dy = 0; dy <= 1; dy++) {
+                // (d == null: the door fell shut round us in the doorway, the automatic door's plate is out of reach)
+                BlockPos p = d == null ? self.blockPosition().above(dy) : self.blockPosition().relative(d).above(dy);
+                BlockState st = self.level().getBlockState(p);
+                boolean door = st.getBlock() instanceof DoorBlock && st.is(BlockTags.WOODEN_DOORS);
+                boolean gate = st.getBlock() instanceof FenceGateBlock;
+                if ((door || gate) && st.hasProperty(BlockStateProperties.OPEN) && !st.getValue(BlockStateProperties.OPEN)) {
+                    BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(p), d == null ? facing.getOpposite() : d.getOpposite(), p, false);
+                    self.gameMode.useItemOn(self, self.level(), self.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+                    self.swing(InteractionHand.MAIN_HAND);
+                    return;
+                }
             }
         }
     }
@@ -722,7 +1369,9 @@ public final class Motor {
             if (self.onGround() && takeoffTicks < 5) {
                 jump = true;
             } else if (!self.onGround() && !self.isFallFlying() && self.tryToStartFallFlying()) {
-                fireRocket();
+                if (freeAhead(yaw, -35f, 30.0) >= 30.0) {
+                    fireRocket(); // (not at a wall: the boost would only put us into it)
+                }
                 takeoffTicks = 0;
             }
             if (takeoffTicks > 25) {
@@ -743,7 +1392,17 @@ public final class Motor {
         Vec3 pos = self.position();
         double h = horizontalDistance(pos, flightGoal);
         float pitch;
-        if (h < 14) {
+        float yaw = yawTo(flightGoal);
+        double clear = freeAhead(yaw, 0f, 28.0);
+        if (clear < 28.0 && h >= 14) {
+            // a hill / wall / tree line ahead: no more rockets, climb over it, or turn to the side that is open (a rocket at a wall is a wall)
+            double left = freeAhead(yaw - 55f, 0f, 28.0);
+            double right = freeAhead(yaw + 55f, 0f, 28.0);
+            if (clear < 12.0 && Math.max(left, right) > clear + 6.0) {
+                yaw += left > right ? -55f : 55f;
+            }
+            pitch = clear < 12.0 ? -40f : -20f;
+        } else if (h < 14) {
             pitch = 40f; // come down to land
         } else {
             double wantAlt = flightGoal.y + Math.min(30.0, h * 0.25);
@@ -752,7 +1411,15 @@ public final class Motor {
                 fireRocket();
             }
         }
-        lookAngles(yawTo(flightGoal), pitch);
+        lookAngles(yaw, pitch);
+    }
+
+    /** How far (up to {@code max}) the way is clear for the eyes along this yaw / pitch: the first solid block ends it. */
+    private double freeAhead(float yaw, float pitch, double max) {
+        Vec3 eye = self.getEyePosition();
+        Vec3 dir = Vec3.directionFromRotation(pitch, yaw);
+        BlockHitResult hit = self.serverLevel().clip(new ClipContext(eye, eye.add(dir.scale(max)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, self));
+        return hit.getType() == HitResult.Type.BLOCK ? hit.getLocation().distanceTo(eye) : max;
     }
 
     private void fireRocket() {
@@ -783,13 +1450,13 @@ public final class Motor {
      */
     private boolean swimStroke() {
         if (swimSteer == null || swimGoal == null || moveDir == null || !self.isInWater() || self.isPassenger() || self.isInLava() || sneak
-                || self.isUsingItem() || self.getAbilities().flying || self.level().getGameTime() < strokeOffUntil) {
+                || self.isUsingItem() || self.getAbilities().flying || escapeTicks > 0 || self.level().getGameTime() < strokeOffUntil) {
             return false;
         }
         if (self.getFoodData().getFoodLevel() <= 6 && !self.getAbilities().mayfly) {
             return false; // too hungry to sprint
         }
-        if (self.getAirSupply() < self.getMaxAirSupply() * 0.3 && !self.hasEffect(MobEffects.WATER_BREATHING) && !self.canBreatheUnderwater()) {
+        if (self.getAirSupply() < self.getMaxAirSupply() * Caution.airUp(self.level().getGameTime()) && !self.hasEffect(MobEffects.WATER_BREATHING) && !self.canBreatheUnderwater()) {
             return false; // up for air
         }
         if (horizontalDistance(self.position(), swimGoal) < 3.0 && swimGoal.y > self.getY() - 0.5) {
@@ -815,57 +1482,240 @@ public final class Motor {
         return (float) Mth.clamp(-Math.toDegrees(Math.atan2(dy, horiz)), -40, 50);
     }
 
-    /** Steers round a corner the clone is pressed against under water; true while an escape move is in force. */
-    private boolean cornerEscape() {
-        long now = self.level().getGameTime();
-        if (!self.isInWater() || moveDir == null || self.isPassenger() || self.isInLava()) {
-            cornerTicks = 0;
-            cornerPhase = -1;
-            cornerFrom = null;
+    /** A maximum of four distinct recovery attempts. Emergency air handling bypasses learning. */
+    private void waterEscape() {
+        if (!self.isInWater() || self.isPassenger() || self.isInLava() || self.getAbilities().flying || (moveDir == null && escapeTicks <= 0)) {
+            if (!self.isInWater() && self.isAlive()) finishRecovery(true);
+            else recoveryStart = null;
+            wetAnchor = null; wetTicks = 0; escapeTicks = 0;
+            return;
+        }
+        if (lowRecoveryAir()) {
+            recoveryStart = null;
+            if (escapeTicks > 0) escapeAction = 2;
+        }
+        if (escapeTicks > 0) {
+            Vec3 b = escapeBase;
+            moveDir = switch (escapeAction) {
+                case 0 -> new Vec3(b.z, 0, -b.x);
+                case 1 -> new Vec3(-b.z, 0, b.x);
+                case 2 -> null;
+                default -> new Vec3(-b.x, 0, -b.z);
+            };
+            if (escapeAction == 2) { jump = true; dive = false; }
+            if (--escapeTicks == 0) {
+                boolean success = finishRecovery(false);
+                escapeStage++;
+                if (!success && escapeStage < 4) beginRecovery();
+                wetAnchor = self.position(); wetTicks = 0;
+            }
+            return;
+        }
+        if (wetAnchor == null) wetAnchor = self.position();
+        if (++wetTicks < 20) return;
+        boolean stuck = self.position().distanceTo(wetAnchor) < 0.3;
+        wetAnchor = self.position(); wetTicks = 0;
+        if (stuck) {
+            Vec3 h = new Vec3(moveDir.x, 0, moveDir.z);
+            escapeBase = h.lengthSqr() < 1e-4 ? new Vec3(1,0,0) : h.normalize();
+            escapeStage = 0; escapeTried = 0;
+            beginRecovery();
+            waterEscapes++;
+        }
+    }
+
+    private boolean lowRecoveryAir() {
+        return self.getAirSupply() < self.getMaxAirSupply() * Caution.airUp(self.level().getGameTime());
+    }
+
+    private void beginRecovery() {
+        recoveryStart = null;
+        if (lowRecoveryAir()) { escapeAction = 2; escapeTicks = 30; return; }
+        int mask = 0;
+        Vec3[] directions = {new Vec3(escapeBase.z,0,-escapeBase.x), new Vec3(-escapeBase.z,0,escapeBase.x),
+                new Vec3(0,1,0), new Vec3(-escapeBase.x,0,-escapeBase.z)};
+        for (int a=0;a<4;a++) {
+            Vec3 step = directions[a].scale(0.6);
+            BlockPos cell = BlockPos.containing(self.position().add(step));
+            if ((escapeTried & (1 << a)) == 0 && !self.level().getFluidState(cell).is(net.minecraft.tags.FluidTags.LAVA)
+                    && self.level().noCollision(self, self.getBoundingBox().move(step))) mask |= 1 << a;
+        }
+        recoveryState = (self.horizontalCollision ? 1 : 0) | (self.isUnderWater() ? 2 : 0)
+                | (lastGoal != null && lastGoal.y > self.getY()+0.5 ? 4 : 0);
+        recoveryBrain = recoveryBrain();
+        escapeAction = recoveryBrain == null ? (mask == 0 ? -1 : Integer.numberOfTrailingZeros(mask))
+                : recoveryBrain.chooseMethod(0,recoveryState,mask,recoveryRandom);
+        if (escapeAction < 0) { escapeTicks = 0; return; }
+        escapeTried |= 1 << escapeAction;
+        escapeTicks = 30;
+        if (recoveryBrain != null && lastGoal != null && self.level().getGameTime()-lastGoalTick <= 5) {
+            recoveryStart = self.position(); recoveryGoal = lastGoal;
+            recoveryHealth = self.getHealth(); recoveryAir = self.getAirSupply(); recoveryStarted = self.level().getGameTime();
+        }
+    }
+
+    private boolean finishRecovery(boolean exited) {
+        if (recoveryStart == null) return false;
+        Vec3 start = recoveryStart; recoveryStart = null;
+        if (recoveryBrain != recoveryBrain() || lastGoal == null || recoveryGoal.distanceToSqr(lastGoal)>4
+                || lowRecoveryAir() || !self.isAlive() || self.level().getGameTime()-recoveryStarted<5
+                || self.level().getGameTime()-lastGoalTick>5) return false;
+        double moved = self.position().distanceTo(start);
+        double progress = start.distanceTo(recoveryGoal)-self.position().distanceTo(recoveryGoal);
+        float damage = Math.max(0,recoveryHealth-self.getHealth());
+        boolean success = com.rlclones.ai.brain.RecoveryLearning.succeeded(moved,progress,damage,exited);
+        float reward = com.rlclones.ai.brain.RecoveryLearning.reward(moved,progress,damage,recoveryAir-self.getAirSupply(),exited);
+        recoveryBrain.recordMethod(0,recoveryState,escapeAction,reward,success);
+        if(self instanceof com.rlclones.clone.ClonePlayer clone)DevelopmentLearning.publish(clone,0,recoveryState,escapeAction,reward,success);
+        return success;
+    }
+
+    private int breathSteps;
+    // Once an emergency pocket is found, stay there until the air reserve is restored.
+    private boolean recoveringAirPocket;
+
+    public int breathStepsTaken() {
+        return breathSteps;
+    }
+
+    /**
+     * Low on air with water all the way up to a ceiling, going straight up is useless: swim along the water to the nearest
+     * air pocket (searched through water and air cells). False when the surface is right above, or no air is reachable.
+     */
+    private boolean breathSteer() {
+        if (!self.isInWater() || self.isPassenger() || self.isInLava() || self.hasEffect(MobEffects.WATER_BREATHING) || self.canBreatheUnderwater()
+                || self.getAbilities().flying) {
+            recoveringAirPocket = false;
             return false;
         }
-        if (cornerPhase < 0) {
-            if (cornerFrom == null) {
-                cornerFrom = self.position();
-            }
-            if (++cornerTicks < 20) {
-                return false;
-            }
-            boolean stuck = cornerFrom.distanceTo(self.position()) < 0.3;
-            cornerFrom = self.position();
-            cornerTicks = 0;
-            if (!stuck) {
-                return false;
-            }
-            cornerPhase = 0;
-            cornerPhaseEnd = now + 30;
-            cornerEscapes++;
-        } else if (now >= cornerPhaseEnd) {
-            if (++cornerPhase > 3) {
-                cornerPhase = -1;
-                cornerFrom = null;
-                return false;
-            }
-            cornerPhaseEnd = now + 30;
+        if (self.getAirSupply() >= self.getMaxAirSupply() * (recoveringAirPocket ? 0.9 : 0.5)) {
+            recoveringAirPocket = false;
+            return false;
         }
-        boolean lowAir = self.getAirSupply() < self.getMaxAirSupply() * 0.3;
-        int[] order = lowAir ? new int[] {2, 0, 1, 3} : new int[] {0, 1, 2, 3};
-        switch (order[cornerPhase]) {
-            case 0 -> moveDir = new Vec3(moveDir.z, 0, -moveDir.x);
-            case 1 -> moveDir = new Vec3(-moveDir.z, 0, moveDir.x);
-            case 2 -> {
-                jump = true;
-                self.setDeltaMovement(self.getDeltaMovement().add(0, 0.04, 0));
-            }
-            default -> moveDir = new Vec3(-moveDir.x, 0, -moveDir.z);
+        BlockPos head = BlockPos.containing(self.getEyePosition());
+        if (!water(head)) {
+            if (!recoveringAirPocket || !airCell(head)) return false;
+            holdAirColumn(head);
+            return true;
         }
-        strokeOffUntil = now + 2;
+        BlockPos up = head;
+        while (water(up) && up.getY() < head.getY() + 40) {
+            up = up.above();
+        }
+        if (airCell(up)) {
+            if (!recoveringAirPocket) return false; // ordinary surface swimming is unchanged
+            holdAirColumn(up);
+            return true;
+        }
+        java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
+        java.util.HashMap<BlockPos, BlockPos> from = new java.util.HashMap<>();
+        queue.add(head);
+        from.put(head, head);
+        BlockPos found = null;
+        while (!queue.isEmpty() && from.size() < 2500 && found == null) {
+            BlockPos cur = queue.poll();
+            for (Direction d : Direction.values()) {
+                BlockPos n = cur.relative(d);
+                if (from.containsKey(n) || Math.abs(n.getX() - head.getX()) + Math.abs(n.getZ() - head.getZ()) > 16 || Math.abs(n.getY() - head.getY()) > 12) {
+                    continue;
+                }
+                if (airCell(n)) {
+                    from.put(n, cur);
+                    found = n;
+                    break;
+                }
+                if (water(n)) {
+                    from.put(n, cur);
+                    queue.add(n);
+                }
+            }
+        }
+        if (found == null) {
+            return false;
+        }
+        BlockPos step = found;
+        while (!from.get(step).equals(head)) {
+            step = from.get(step);
+        }
+        recoveringAirPocket = true;
+        prepareAirRecovery();
+        Vec3 to = Vec3.atCenterOf(step).subtract(self.position().add(0, self.getBbHeight() / 2, 0));
+        Vec3 flat = new Vec3(to.x, 0, to.z);
+        moveDir = flat.lengthSqr() > 0.09 ? flat.normalize() : null;
+        if (to.y > 0.3) {
+            jump = true;
+            self.setDeltaMovement(self.getDeltaMovement().add(0, 0.04, 0));
+        } else if (to.y < -0.3) {
+            self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
+        }
+        breathSteps++;
         return true;
     }
 
+    private void prepareAirRecovery() {
+        // Ignore stale goal input and sprint-swimming while seeking or holding air.
+        forward = 0; strafe = 0; sprint = false; sneak = false;
+        dive = false; diveHard = false; swimSteer = null; swimGoal = null;
+        sweep = false;
+    }
+
+    private void holdAirColumn(BlockPos air) {
+        prepareAirRecovery();
+        Vec3 center = Vec3.atCenterOf(air);
+        Vec3 flat = new Vec3(center.x - self.getX(), 0, center.z - self.getZ());
+        // Slow down within the column so momentum does not carry us back underwater.
+        moveDir = flat.lengthSqr() > 0.04 ? flat.scale(Math.min(3.0, 1.0 / flat.length())) : null;
+        Vec3 velocity = self.getDeltaMovement();
+        self.setDeltaMovement(velocity.x * 0.5, Math.max(0, velocity.y), velocity.z * 0.5);
+        jump = true;
+        breathSteps++;
+    }
+
+    /** Open air we can breathe in: no solid block, no fluid. */
+    private boolean airCell(BlockPos p) {
+        var st = self.level().getBlockState(p);
+        return st.getFluidState().isEmpty() && st.getCollisionShape(self.level(), p).isEmpty();
+    }
+
+    /**
+     * On a ladder and the goal is higher up: face the wall the ladder hangs on and press into it (that is what climbs). With the goal straight above
+     * there is no sideways part to steer by, and clones stood on the ladder facing the other way, going nowhere.
+     */
+    private void ladderAssist() {
+        if (!self.onClimbable() || lastGoal == null || self.level().getGameTime() - lastGoalTick > 5 || sneak) {
+            return;
+        }
+        BlockPos cell = self.blockPosition();
+        net.minecraft.world.level.block.state.BlockState st = self.level().getBlockState(cell);
+        if (!(st.getBlock() instanceof net.minecraft.world.level.block.LadderBlock)) {
+            return;
+        }
+        net.minecraft.core.Direction wall = st.getValue(net.minecraft.world.level.block.LadderBlock.FACING).getOpposite(); // the ladder hangs on the wall behind it
+        if (lastGoal.y > self.getY() + 0.7) {
+            lookAt(Vec3.atCenterOf(cell.relative(wall)));
+            moveDir = null;
+            forward = 1f;
+            jump = true;
+            ladderClimbs++;
+        }
+    }
+
+    /** Ticks spent climbing a ladder with the assist (tests). */
+    public int ladderClimbs;
+    /** Ticks a ridden horse was driven by hand (tests, soak). */
+    public int ridden;
+
     public void tick() {
+        // Motor.tick may precede this tick's mine() call. Retain the previous tick's
+        // progress for one tick, matching miningCommitted() and the active claim lease.
+        long mineNow = self.level().getGameTime();
+        if(breakingPos!=null && (lastMineCall>mineNow || lastMineCall<mineNow-1 || !self.isAlive() || self.isRemoved() || breakingLevel!=self.level()
+                || BlockClaims.takenByOther(self.level(),breakingPos,self.getUUID(),mineNow)))resetMining();
+        ladderAssist();
         flight();
-        cornerEscape();
+        waterEscape();
+        if (breathSteer()) recoveryStart = null; // emergency steering must not be credited to the learned action.
+        sweepAhead();
         boolean stroke = swimStroke();
         // rotation
         float yaw = self.getYRot();
@@ -941,7 +1791,9 @@ public final class Motor {
             sprint = true; // swimming is sprinting in water
         }
         boolean canSprint = sprint && zza >= 0.8f && !using && !sneak && !self.hasEffect(MobEffects.BLINDNESS)
-                && (self.getFoodData().getFoodLevel() > 6 || self.getAbilities().mayfly);
+                && (self.getFoodData().getFoodLevel() > 6 || self.getAbilities().mayfly)
+                && (self.getFoodData().getFoodLevel() > 14 || FoodAid.foodItems(self) > 0 || self.getAbilities().mayfly || self.isInWater() || self.getHealth() < 8f);
+        // (sprinting burns a food point every 40 blocks, walking none: with nothing to eat and the gauge below 14 the clone walks, unless it swims or is hurt and running away)
         if (self.isSprinting() != canSprint) {
             self.setSprinting(canSprint);
         }
@@ -949,7 +1801,7 @@ public final class Motor {
             self.setShiftKeyDown(sneak);
         }
         boolean moving = Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f;
-        if (moving && self.horizontalCollision && self.onGround()) {
+        if (moving && self.horizontalCollision && self.onGround() && !noHop) {
             openDoorAhead();
             jump = true;
         }
@@ -975,7 +1827,7 @@ public final class Motor {
                     strokeFrom = self.position();
                     strokeTicks = 0;
                 }
-            } else if (dive && self.getAirSupply() > self.getMaxAirSupply() * 0.3) {
+            } else if (dive && (diveHard || self.getAirSupply() > self.getMaxAirSupply() * Caution.airUp(self.level().getGameTime()))) {
                 // sink on purpose (what holding the sneak key does for a player in water)
                 jump = false;
                 self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
@@ -988,7 +1840,11 @@ public final class Motor {
         if (flyGoal != null && self.getAbilities().flying) {
             Vec3 dm = self.getDeltaMovement();
             double dy = flyGoal.y - self.getY();
-            self.setDeltaMovement(dm.x, Mth.clamp(dy * 0.35, -0.6, 0.6), dm.z);
+            double vy = Mth.clamp(dy * 0.35, -0.6, 0.6);
+            if (self.horizontalCollision && !(self instanceof com.rlclones.clone.ClonePlayer cp && cp.phasing)) {
+                vy = Math.max(vy, 0.5); // a wall in the way: up and over
+            }
+            self.setDeltaMovement(dm.x, vy, dm.z);
             if (horizontalDistance(self.position(), flyGoal) < 0.6) {
                 self.setDeltaMovement(dm.x * 0.5, self.getDeltaMovement().y, dm.z * 0.5); // hover there
             }
@@ -997,7 +1853,15 @@ public final class Motor {
         }
         self.zza = zza;
         self.xxa = xxa;
+        if(jump && self.onGround() && !self.isInWater() && !self.isInLava() && !self.onClimbable() && !PillarSpace.clear(self,0.6))jump=false;
         self.setJumping(jump);
+        if (self.isPassenger() && self.getVehicle() instanceof net.minecraft.world.entity.animal.horse.AbstractHorse steed && steed.isAlive() && steed.isSaddled()
+                && steed.getControllingPassenger() == self && !self.level().isClientSide) {
+            // a rider on a saddled horse is steered by the client that rides it (it sends the horse's moves); a clone has no client, so the horse is told here to take
+            // a step the way its rider's inputs say (the horse reads zza / xxa and the yaw off its rider)
+            steed.travel(Vec3.ZERO);
+            ridden++;
+        }
 
         // reset one-tick intentions
         lookTarget = null;
@@ -1009,6 +1873,8 @@ public final class Motor {
         sprint = false;
         sneak = false;
         dive = false;
+        diveHard = false;
+        sweep = false;
         flyGoal = null;
         swimSteer = null;
         swimGoal = null;

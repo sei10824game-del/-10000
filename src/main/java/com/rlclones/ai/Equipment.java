@@ -65,6 +65,11 @@ public final class Equipment {
         return c.getCloneBrain().itemUseValue(id, AttackLearning.SWING) * Math.sqrt(Math.max(0.25, speed) / 4.0);
     }
 
+    /** Less than a sixth of the durability left: still works, but is put behind a sound one and is made again. */
+    public static boolean worn(ItemStack s) {
+        return s.isDamageableItem() && s.getMaxDamage() - s.getDamageValue() < s.getMaxDamage() / 6;
+    }
+
     public static int bestWeaponSlot(Player p) {
         Inventory inv = p.getInventory();
         int best = -1;
@@ -74,7 +79,7 @@ public final class Equipment {
             if (s.isEmpty() || isLauncher(s) || s.isEdible()) {
                 continue;
             }
-            double score = Math.max(attackDamage(s), learnedSwing(p, s));
+            double score = Math.max(attackDamage(s), learnedSwing(p, s)) * (worn(s) ? 0.6 : 1.0); // (a worn one after a sound one)
             if (score > bestScore + 0.01) {
                 bestScore = score;
                 best = i;
@@ -433,6 +438,14 @@ public final class Equipment {
         return score;
     }
 
+    /** Raw meat and fish: cooked they restore twice as much (or more), so they are kept for the furnace until the gauge is nearly empty. */
+    private static final java.util.Set<Item> RAW = java.util.Set.of(Items.COD, Items.SALMON, Items.BEEF, Items.PORKCHOP, Items.MUTTON, Items.CHICKEN, Items.RABBIT, Items.POTATO);
+
+    /** Raw and the gauge not nearly empty: keep it for the furnace. */
+    public static boolean keepForFurnace(Player p, ItemStack s) {
+        return RAW.contains(s.getItem()) && p.getFoodData().getFoodLevel() > 2;
+    }
+
     public static int bestFoodSlot(Player p) {
         Inventory inv = p.getInventory();
         int best = -1;
@@ -443,6 +456,11 @@ public final class Equipment {
                 continue;
             }
             double score = foodScore(p, s);
+            if(p instanceof com.rlclones.clone.ClonePlayer clone && clone.getCloneBrain().itemTrials.harmful(SafeItemTrials.key("food",s)))
+                score-=p.getFoodData().getFoodLevel()>6?1000:2;
+            if (keepForFurnace(p, s)) {
+                continue; // (to be cooked: eating the catch raw gave back no more than catching it cost)
+            }
             if (score > bestScore && (p.canEat(false) || foodCanAlwaysEat(p, s))) {
                 bestScore = score;
                 best = i;
@@ -480,14 +498,22 @@ public final class Equipment {
                 && c.getCloneBrain().isHarmful(Perception.blockId(((BlockItem) s.getItem()).getBlock().defaultBlockState())));
     }
 
+    /** The building block to use when any will do: the cheapest by {@link ItemValue} (dirt before planks before logs); the first of equals. */
     public static int pillarBlockSlot(Player p) {
         Inventory inv = p.getInventory();
+        int best = -1;
+        double bestValue = Double.MAX_VALUE;
         for (int i = 0; i < inv.items.size(); i++) {
-            if (isBuildingBlock(p, inv.items.get(i))) {
-                return i;
+            ItemStack s = inv.items.get(i);
+            if (isBuildingBlock(p, s)) {
+                double v = ItemValue.of(p, s);
+                if (v < bestValue - 1.0e-9) {
+                    bestValue = v;
+                    best = i;
+                }
             }
         }
-        return -1;
+        return best;
     }
 
     public static int bestToolSlot(Player p, BlockState state) {
@@ -503,13 +529,34 @@ public final class Equipment {
             if (needsTool && !s.isCorrectToolForDrops(state)) {
                 continue;
             }
-            float speed = s.getDestroySpeed(state);
+            float speed = s.getDestroySpeed(state) * (worn(s) ? 0.6f : 1.0f);
             if (speed > bestSpeed || (needsTool && best < 0)) {
                 bestSpeed = speed;
                 best = i;
             }
         }
+        if (best < 0 && !needsTool) {
+            return bareSlot(p); // R-31: no tool helps here: dig with a hand / a non-tool, not a pickaxe that only wears down
+        }
         return best;
+    }
+
+    /** A slot whose item takes no wear from digging: the held one if it is such, else an empty slot, else a block / food. */
+    public static int bareSlot(Player p) {
+        Inventory inv = p.getInventory();
+        int found = -1;
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack s = inv.items.get(i);
+            if (s.isEmpty() || !s.isDamageableItem() && !(s.getItem() instanceof net.minecraft.world.item.TieredItem)) {
+                if (i == inv.selected) {
+                    return i;
+                }
+                if (found < 0 || s.isEmpty() && !inv.items.get(found).isEmpty()) {
+                    found = i;
+                }
+            }
+        }
+        return found;
     }
 
     public static boolean canHarvest(Player p, BlockState state) {
@@ -627,7 +674,7 @@ public final class Equipment {
         return -1;
     }
 
-    private static double armorScore(ItemStack s) {
+    public static double armorScore(ItemStack s) {
         if (s.getItem() instanceof ArmorItem a) {
             return a.getDefense() + a.getToughness() * 0.5 + (s.isEnchanted() ? 0.25 : 0);
         }

@@ -86,6 +86,23 @@ public final class ServerEvents {
     // ------------------------------------------------------------------ lifecycle
 
     @SubscribeEvent
+    public static void onReloadListeners(net.minecraftforge.event.AddReloadListenerEvent event) {
+        event.addListener(new net.minecraft.server.packs.resources.SimplePreparableReloadListener<Object>() {
+            @Override
+            protected Object prepare(net.minecraft.server.packs.resources.ResourceManager resources,
+                                     net.minecraft.util.profiling.ProfilerFiller profiler) { return new Object(); }
+            @Override
+            protected void apply(Object prepared, net.minecraft.server.packs.resources.ResourceManager resources,
+                                 net.minecraft.util.profiling.ProfilerFiller profiler) {
+                com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();
+            }
+        });
+    }
+
+    @SubscribeEvent
+    public static void onTagsUpdated(net.minecraftforge.event.TagsUpdatedEvent event){Perception.invalidateClassifications();if(event.getUpdateCause()==net.minecraftforge.event.TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD)com.rlclones.ai.Crafting.invalidateSmeltingIndex();}
+
+    @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
         CloneManager.get(event.getServer()).restore();
     }
@@ -100,7 +117,8 @@ public final class ServerEvents {
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        CloneManager.shutdown();
+        com.rlclones.ai.BlockClaims.forgetAll();com.rlclones.ai.Motor.clearSharedPaths();com.rlclones.ai.util.TerrainSections.clear();CloneManager.shutdown();com.rlclones.ai.TeamDefense.clear();com.rlclones.ai.ArmorCoop.clear();com.rlclones.ai.WorkReservations.clear();
+        com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();
         DAMAGE_TAKEN.clear();
         SHIELD_CHECKS.clear();
     }
@@ -165,6 +183,7 @@ public final class ServerEvents {
 
     @SubscribeEvent
     public static void onLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        com.rlclones.ai.BlockClaims.humanStopped(event.getEntity().getUUID());
         if (event.getEntity() instanceof ServerPlayer p && p.getServer() != null) {
             CloneManager m = CloneManager.peek();
             if (m != null) {
@@ -258,20 +277,24 @@ public final class ServerEvents {
             DAMAGE_TAKEN.clear();
         }
         DAMAGE_TAKEN.addTo(victim.getId(), amount);
-        Entity attacker = event.getSource().getEntity();
+        Entity attacker = com.rlclones.clone.CloneMobs.credit(event.getSource().getEntity());
         long now = tick(victim);
         if (Senses.isAgent(victim)) {
             AgentEvents.record(victim.getUUID(), now, AgentEvents.Kind.HURT, amount, attacker == null ? -1 : attacker.getId(), 0);
         }
+        if(victim instanceof ClonePlayer attacked)com.rlclones.ai.TeamDefense.attacked(attacked,attacker,now,amount);
+        if (victim instanceof ClonePlayer cp) {cp.controller().survival().damage(attacker instanceof LivingEntity living?living:null,amount,now);cp.controller().ground().received(amount);}
         if (victim instanceof ClonePlayer cp && attacker == null && event.getSource().getDirectEntity() == null) {
             cp.controller().onEnvironmentDamage(event.getSource());
         }
+        if(attacker instanceof ClonePlayer shooter&&event.getSource().getDirectEntity() instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow)shooter.controller().rangedBow().damage(arrow,victim,amount);
         if (Senses.isAgent(attacker)) {
             boolean hostile = Senses.isHostileTo(victim, (LivingEntity) attacker);
             AgentEvents.record(attacker.getUUID(), now, AgentEvents.Kind.DEALT, amount, victim.getId(), hostile ? AgentEvents.FLAG_HOSTILE : 0);
             CloneController c = controllerOf(attacker);
             if (c != null) {
                 c.onDealtDamage(victim, amount);
+                com.rlclones.ai.SpecialAttribution.observe(event.getSource().getDirectEntity(),attacker,victim,amount);
             }
         }
     }
@@ -282,7 +305,7 @@ public final class ServerEvents {
         if (victim.level().isClientSide || event.isCanceled()) {
             return;
         }
-        Entity killer = event.getSource().getEntity();
+        Entity killer = com.rlclones.clone.CloneMobs.credit(event.getSource().getEntity());
         long now = tick(victim);
         float taken = DAMAGE_TAKEN.remove(victim.getId());
         MinecraftServer server = victim.getServer();
@@ -355,6 +378,8 @@ public final class ServerEvents {
             return;
         }
         Entity owner = projectile.getOwner();
+        if(owner instanceof ClonePlayer clone&&projectile instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow)clone.controller().rangedBow().launched(arrow,owner.level().getGameTime());
+        if(owner instanceof ClonePlayer clone)clone.controller().ground().fired(owner.level().getGameTime());
         if (owner instanceof LivingEntity) {
             com.rlclones.ai.AttackTells.attacked(owner, true); // a shot (a skeleton's arrow, a rival clone's bow)
         }
@@ -381,8 +406,10 @@ public final class ServerEvents {
         if (key == null) {
             return;
         }
+        // The victim experiences the effect even if it cannot see itself/the attacker.
+        if(event.getEntity() instanceof ClonePlayer victim)victim.controller().observeEffect(source,key.toString());
         for (ClonePlayer o : witnesses(source.getServer(), event.getEntity())) {
-            o.controller().observeEffect(source, key.toString());
+            if(o!=event.getEntity())o.controller().observeEffect(source, key.toString());
         }
     }
 
@@ -417,6 +444,8 @@ public final class ServerEvents {
         if (proj.level().isClientSide || event.isCanceled()) {
             return;
         }
+        if(proj.getOwner() instanceof ClonePlayer shooter&&event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult contact&&Senses.isAllyOf(contact.getEntity(),shooter))shooter.controller().ground().friendly();
+        if(proj.getOwner() instanceof ClonePlayer shooter&&proj instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow)shooter.controller().rangedBow().impact(arrow,proj.level().getGameTime(),event.getRayTraceResult());
         if (proj.getOwner() instanceof ClonePlayer cp && cp.controller() != null
                 && event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult hit && hit.getEntity() instanceof LivingEntity victim) {
             cp.controller().onProjectileHit(victim, proj);
@@ -428,6 +457,16 @@ public final class ServerEvents {
         Player p = event.getEntity();
         if (p.level().isClientSide) {
             return;
+        }
+        var gift = event.getOriginalEntity();
+        var receiptTag = gift.getPersistentData();
+        String workerTag = com.rlclones.ai.civilization.CivicWork.FOOD_DELIVERY_WORKER;
+        if (receiptTag.hasUUID(workerTag) && p.getServer() != null) {
+            var worker = p.getServer().getPlayerList().getPlayer(receiptTag.getUUID(workerTag));
+            var workerController = controllerOf(worker);
+            if (workerController != null) {
+                workerController.civicWork().confirmFoodPickup(p.getUUID(), gift.getUUID(), event.getStack());
+            }
         }
         int count = event.getStack().getCount();
         AgentEvents.record(p.getUUID(), p.level().getGameTime(), AgentEvents.Kind.PICKUP, count, -1, 0);
@@ -532,6 +571,7 @@ public final class ServerEvents {
     public static void onFinishUsing(LivingEntityUseItemEvent.Finish event) {
         if (event.getEntity() instanceof ServerPlayer p && event.getItem().isEdible()) {
             AgentEvents.record(p.getUUID(), p.level().getGameTime(), AgentEvents.Kind.EAT, 1, -1, 0);
+            var controller=controllerOf(p);if(controller!=null)controller.onFoodConsumed(event.getItem());
         }
     }
 

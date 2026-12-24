@@ -1,0 +1,35 @@
+name: Integrated food receipt regression
+on:
+  push:
+    branches: [optimization/adaptive-core-selected-20261129]
+    paths: [.github/workflows/food-receipt-integration.yml, src/main/java/com/rlclones/ai/civilization/FoodDeliveryReceipts.java, src/main/java/com/rlclones/ai/civilization/CivicWork.java]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  civic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run actual integrated Java unit tests and civic GameTests
+        run: |
+          ./gradlew --no-daemon test --tests 'com.rlclones.ai.civilization.*'
+          mkdir -p run
+          printf 'level-seed=rlclones\n' > run/server.properties
+          ./gradlew --no-daemon -Drlclones.gameTestNamespaces=rlclones_civic runGameTestServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: civic-receipt-regression
+          path: |
+            build/test-results/
+            run/logs/
+          if-no-files-found: warn

@@ -33,9 +33,35 @@ public final class Brain {
     private final ReplayBuffer replay = new ReplayBuffer(4096);
     private final Random random = new Random();
 
+    public final RecoveryLearning ground = new RecoveryLearning();
+    public final RecoveryLearning bowAim = new RecoveryLearning();
+    public final RecoveryLearning retreat = new RecoveryLearning();
+    public final RecoveryLearning recovery = new RecoveryLearning();
+    public final RecoveryLearning oreWork = new RecoveryLearning();
+    public final RecoveryLearning workflow = new RecoveryLearning(), roles = new RecoveryLearning();
+    public final LearningEvidence evidence = new LearningEvidence();
+    public final TrialMemory itemTrials = new TrialMemory();
+    public final SpecialExperience specialExperience = new SpecialExperience();
+    public RecoveryLearning methodTable(int domain) {
+        return switch(domain){case 0->recovery;case 1->oreWork;case 2->workflow;case 3->roles;default->throw new IllegalArgumentException("domain");};
+    }
+    public int chooseMethod(int domain,int state,int mask,java.util.Random random) {
+        if(domain<0||domain>=LearningEvidence.DOMAINS||state<0||state>=8||(mask&15)==0)return -1;
+        var table=methodTable(domain);int suggested=evidence.suggested(domain,state)&mask;
+        int untried=0;for(int a=0;a<4;a++)if((suggested&(1<<a))!=0&&table.samples(state,a)==0)untried|=1<<a;
+        return table.choose(state,untried!=0?untried:mask,random);
+    }
+    public void recordMethod(int domain,int state,int method,float reward,boolean success) {
+        if(!LearningEvidence.valid(domain,state,method)||!Float.isFinite(reward))return;
+        var table=methodTable(domain);long before=table.trials();table.record(state,method,reward,success);
+        if(table.trials()>before)evidence.record(domain,success);
+    }
+
     public long ownUpdates;
     public long imitationUpdates;
     public long replayUpdates;
+    private long pendingReplay;
+    public long pendingReplay() { return pendingReplay; }
     public long decisions;
     public long kills;
     public long deaths;
@@ -217,6 +243,10 @@ public final class Brain {
                 return a;
             }
         }
+        float best = Math.max(parkQ[g][0], parkQ[g][1]);
+        if (best > 0.2f && parkQ[g][1] != parkQ[g][0]) {
+            return rnd.nextInt(20) == 0 ? rnd.nextInt(2) : (parkQ[g][1] > parkQ[g][0] ? 1 : 0); // it worked: it is used (the other way is tried one time in twenty)
+        }
         if (rnd.nextInt(5) == 0 || parkQ[g][1] == parkQ[g][0]) {
             return rnd.nextInt(2); // keep trying both now and then
         }
@@ -227,6 +257,9 @@ public final class Brain {
         int g = Math.min(gap, PARKOUR_GAPS - 1);
         parkN[g][how]++;
         parkQ[g][how] += (reward - parkQ[g][how]) / Math.min(parkN[g][how], 10);
+        if (reward > 0f) {
+            parkQ[g][how] = Math.max(parkQ[g][how], 0.3f); // one jump that worked is enough to trust: earlier misses do not outweigh it
+        }
     }
 
     public boolean knowsItem(String key) {
@@ -325,7 +358,45 @@ public final class Brain {
     }
 
     public QTable combatTable(String type) {
-        return combat.computeIfAbsent(type, t -> new QTable(CombatAction.COUNT));
+        QTable have = combat.get(type);
+        if (have != null) {
+            return have;
+        }
+        QTable fresh = new QTable(CombatAction.COUNT);
+        QTable donor = donorFor(type);
+        if (donor != null) {
+            // a type never met (a modded mob...) starts from what was learned against its likes - lightly, so its own experience takes over fast
+            fresh.mergeFrom(donor);
+            for (var e : fresh.entries()) {
+                for (int a = 0; a < e.getValue().n.length; a++) {
+                    e.getValue().n[a] = Math.min(e.getValue().n[a], 2);
+                    e.getValue().demo[a] = 0;
+                }
+                e.getValue().visits = Math.min(e.getValue().visits, 2);
+            }
+        }
+        combat.put(type, fresh);
+        return fresh;
+    }
+
+    /** "ranged" / "boom" / "melee", and big or small: which enemies are alike for the purpose of fighting them. */
+    private String archetype(String type) {
+        EnemyKnowledge k = knowledge(type);
+        return (k.isExplosive() ? "boom" : k.isRanged() ? "ranged" : "melee") + (k.health.get() >= 60 ? "-big" : "-small");
+    }
+
+    /** The best-practised combat table of a type of the same archetype (or null). */
+    @javax.annotation.Nullable
+    private QTable donorFor(String type) {
+        String want = archetype(type);
+        QTable best = null;
+        for (Map.Entry<String, QTable> e : combat.entrySet()) {
+            if (!e.getKey().equals(type) && e.getValue().size() >= 20 && (best == null || e.getValue().size() > best.size())
+                    && archetype(e.getKey()).equals(want)) {
+                best = e.getValue();
+            }
+        }
+        return best;
     }
 
     public QTable strategyTable() {
@@ -397,8 +468,7 @@ public final class Brain {
         if (e == null) {
             float[] q = new float[table(tableName).actions()];
             prior(tableName).fill(state, q);
-            QTable.Entry tmp = new QTable(q.length).get(state, (s, out) -> System.arraycopy(q, 0, out, 0, q.length));
-            return QTable.argmax(tmp, mask, random);
+            return QTable.argmax(q, mask, random);
         }
         return QTable.argmax(e, mask, random);
     }
@@ -412,7 +482,9 @@ public final class Brain {
      * @param imitated true if the transition was observed on another agent
      */
     public void learn(String tableName, int s, int a, float r, int s2, boolean terminal, float gamma, int nextMask, float weight, boolean imitated) {
-        if (a < 0) {
+        if (a < 0 || a >= (STRATEGY.equals(tableName) ? Option.COUNT : CombatAction.COUNT)
+                || !Float.isFinite(r) || !Float.isFinite(gamma) || gamma < 0f || gamma > 1f
+                || !Float.isFinite(weight) || weight <= 0f) {
             return;
         }
         apply(tableName, s, a, r, s2, terminal, gamma, nextMask, weight, true);
@@ -423,14 +495,22 @@ public final class Brain {
         }
         replay.add(tableName, s, a, r, s2, terminal, gamma, nextMask, weight);
         int n = Config.get(Config.REPLAY_UPDATES, 4);
-        for (int i = 0; i < n; i++) {
+        pendingReplay = Math.min(Long.MAX_VALUE - n, pendingReplay) + n;
+        var cm = com.rlclones.clone.CloneManager.peek();
+        if (cm == null) replaySome(n); // standalone callers retain immediate behavior
+        else cm.scheduleReplay(this);
+    }
+
+    /** Direct updates are never delayed. Only historical rehearsal uses the shared tick budget. */
+    public int replaySome(int budget) {
+        int done=0;
+        while (done < Math.max(0,budget) && pendingReplay > 0) {
             ReplayBuffer.Transition t = replay.sample(random);
-            if (t == null) {
-                break;
-            }
+            if (t == null) break;
             apply(t.table, t.s, t.a, t.r, t.s2, t.terminal, t.gamma, t.nextMask, t.weight * 0.5f, false);
-            replayUpdates++;
+            replayUpdates++; pendingReplay--; done++;
         }
+        return done;
     }
 
     /** Remember that a (successful) demonstrator chose action a in state s; biases exploration. */
@@ -439,6 +519,9 @@ public final class Brain {
             return;
         }
         QTable.Entry e = table(tableName).get(s, prior(tableName));
+        if (a >= e.demo.length) {
+            return;
+        }
         if (e.demo[a] < Integer.MAX_VALUE) {
             e.demo[a]++;
         }
@@ -448,7 +531,7 @@ public final class Brain {
         QTable table = table(tableName);
         QTable.Prior prior = prior(tableName);
         QTable.Entry e = table.get(s, prior);
-        if (a >= e.q.length) {
+        if (a < 0 || a >= e.q.length) {
             return;
         }
         float target = r;
@@ -469,6 +552,17 @@ public final class Brain {
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putInt("version", 1);
+        tag.putByteArray("ground",ground.save());
+        tag.putByteArray("bowAim",bowAim.save());
+        tag.putByteArray("retreat", retreat.save());
+        tag.putByteArray("recovery", recovery.save());
+        tag.putByteArray("oreWork", oreWork.save());
+        tag.putByteArray("workflow", workflow.save());tag.putByteArray("roles", roles.save());tag.putByteArray("learningEvidence",evidence.save());tag.put("itemTrials",itemTrials.save());
+        // Preserve the legacy representation until an actual special hit has been learned.
+        CompoundTag special = specialExperience.save();
+        if (!special.getList("entries", net.minecraft.nbt.Tag.TAG_COMPOUND).isEmpty()) {
+            tag.put("specialExperience", special);
+        }
         tag.putByteArray("strategy", strategy.toBytes());
         CompoundTag c = new CompoundTag();
         combat.forEach((k, v) -> c.putByteArray(k, v.toBytes()));
@@ -480,6 +574,7 @@ public final class Brain {
         tag.putLong("ownUpdates", ownUpdates);
         tag.putLong("imitationUpdates", imitationUpdates);
         tag.putLong("replayUpdates", replayUpdates);
+        tag.putLong("pendingReplay", pendingReplay);
         tag.putLong("decisions", decisions);
         tag.putLong("kills", kills);
         tag.putLong("deaths", deaths);
@@ -548,6 +643,13 @@ public final class Brain {
 
     public static Brain load(CompoundTag tag) {
         Brain b = new Brain();
+        b.ground.merge(RecoveryLearning.load(tag.getByteArray("ground")));
+        b.bowAim.merge(RecoveryLearning.load(tag.getByteArray("bowAim")));
+        b.retreat.merge(RecoveryLearning.load(tag.getByteArray("retreat")));
+        b.recovery.merge(RecoveryLearning.load(tag.getByteArray("recovery")));
+        b.oreWork.merge(RecoveryLearning.load(tag.getByteArray("oreWork")));
+        b.workflow.merge(RecoveryLearning.load(tag.getByteArray("workflow")));b.roles.merge(RecoveryLearning.load(tag.getByteArray("roles")));
+        var savedEvidence=LearningEvidence.load(tag.getByteArray("learningEvidence"));b.evidence.mergeHints(savedEvidence);b.evidence.copyHistoryFrom(savedEvidence);b.itemTrials.merge(TrialMemory.load(tag.getCompound("itemTrials")));b.specialExperience.mergeSaved(tag.getCompound("specialExperience"));
         b.strategy.mergeFrom(QTable.fromBytes(tag.getByteArray("strategy"), Option.COUNT));
         CompoundTag c = tag.getCompound("combat");
         for (String k : c.getAllKeys()) {
@@ -561,6 +663,7 @@ public final class Brain {
         b.ownUpdates = tag.getLong("ownUpdates");
         b.imitationUpdates = tag.getLong("imitationUpdates");
         b.replayUpdates = tag.getLong("replayUpdates");
+        b.pendingReplay = Math.max(0, tag.getLong("pendingReplay"));
         b.decisions = tag.getLong("decisions");
         b.kills = tag.getLong("kills");
         b.deaths = tag.getLong("deaths");
@@ -660,6 +763,15 @@ public final class Brain {
     }
 
     public void absorb(Brain b) {
+        if (b == this) {
+            return;
+        }
+        ground.merge(b.ground);
+        bowAim.merge(b.bowAim);
+        retreat.merge(b.retreat);
+        recovery.merge(b.recovery);
+        oreWork.merge(b.oreWork);
+        workflow.merge(b.workflow);roles.merge(b.roles);evidence.mergeHints(b.evidence);itemTrials.merge(b.itemTrials);specialExperience.merge(b.specialExperience);
         strategy.mergeFrom(b.strategy);
         b.combat.forEach((k, v) -> combatTable(k).mergeFrom(v));
         b.knowledge.forEach((k, v) -> knowledge(k).merge(v));
@@ -667,11 +779,16 @@ public final class Brain {
         ownUpdates += b.ownUpdates;
         imitationUpdates += b.imitationUpdates;
         replayUpdates += b.replayUpdates;
+        pendingReplay = Math.min(Long.MAX_VALUE-b.pendingReplay,pendingReplay)+b.pendingReplay;
         decisions += b.decisions;
         kills += b.kills;
         deaths += b.deaths;
         members += b.members;
         b.harmfulBlocks.object2IntEntrySet().forEach(e -> harmfulBlocks.mergeInt(e.getKey(), e.getIntValue(), Integer::sum));
+        // A direct observation of harm overrides an older correction; otherwise retain
+        // corrections so that linking/unlinking cannot reintroduce disproven hearsay.
+        safeBlocks.addAll(b.safeBlocks);
+        safeBlocks.removeAll(harmfulBlocks.keySet());
         b.effectSamples.object2IntEntrySet().forEach(e -> {
             int mine = effectSamples.getInt(e.getKey());
             int theirs = e.getIntValue();
@@ -728,6 +845,14 @@ public final class Brain {
 
     public List<String> summary() {
         List<String> lines = new ArrayList<>();
+        lines.add(itemTrials.report());
+        lines.add(ground.report("戦闘の地形",new String[]{"遮蔽","高所","狭所","開地"}));
+        lines.add(bowAim.report("弓の偏差射撃",new String[]{"現在位置","控えめ","標準","大きめ"}));
+        lines.add(retreat.report("撤退の生還学習",new String[]{"離脱","遮蔽","合流","高所"}));
+        lines.add(recovery.report()+" "+evidence.report(0));
+        lines.add(workflow.report("採掘前の手順",new String[]{"直接","照明","倉庫整理","道具準備"})+" "+evidence.report(2));
+        lines.add(roles.report("集落の役割",new String[]{"食料","資源","製作","配送"})+" "+evidence.report(3));
+        lines.add(oreWork.report("鉱石の取りかかり", new String[]{"近距離","高低差","まとまり","明るさ"})+" "+evidence.report(1));
         lines.add(String.format(Locale.ROOT, "states=%d enemyTypes=%d knownTypes=%d own=%d imitated=%d replayed=%d kills=%d deaths=%d members=%d",
                 totalStates(), combat.size(), knowledge.size(), ownUpdates, imitationUpdates, replayUpdates, kills, deaths, members));
         return lines;

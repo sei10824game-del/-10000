@@ -74,7 +74,11 @@ public final class Senses {
         if (!(e instanceof Mob m) || !m.isAlive() || m.isRemoved()) {
             return false;
         }
-        if (m.getTarget() instanceof Player) {
+        if (com.rlclones.clone.CloneMobs.playerSide(m)) {
+            return false; // a clone mob (our own body, or another) is on our side
+        }
+        if(agent instanceof com.rlclones.clone.ClonePlayer c&&c.controller().defense().marked(e,agent.level().getGameTime()))return true;
+        if (m.getTarget() instanceof Player || com.rlclones.clone.CloneMobs.playerSide(m.getTarget())) {
             return true;
         }
         if (agent != null && agent.getLastHurtByMob() == m) {
@@ -83,12 +87,21 @@ public final class Senses {
         if (e instanceof NeutralMob) {
             return false;
         }
-        return e instanceof Enemy;
+        if (e instanceof Enemy) {
+            return true;
+        }
+        // a mob of a kind that is no Enemy (a modded one...) but has been seen hurting people again and again is hostile all the same
+        if (agent instanceof com.rlclones.clone.ClonePlayer c && c.getCloneBrain() != null) {
+            EnemyKnowledge k = c.getCloneBrain().knowledgeIfPresent(Perception.typeId(e));
+            return k != null && k.meleeDamage.count() + k.rangedDamage.count() + k.blastRadius.count() >= 2;
+        }
+        return false;
     }
 
     public static boolean isFoodAnimal(Entity e) {
         // never hunt someone's named or leashed animals
         return e instanceof Mob m && m.isAlive() && !m.isBaby() && !m.hasCustomName() && !m.isLeashed() && FOOD_ANIMALS.contains(e.getType())
+                && !com.rlclones.clone.CloneMobs.playerSide(e) // (a clone mob is one of us, not dinner)
                 && !(e instanceof net.minecraft.world.entity.TamableAnimal t && t.isTame())
                 && !Animals.protectedAnimal(e); // the last two of a pen stay alive
     }
@@ -139,7 +152,7 @@ public final class Senses {
         int crowdBin = crowd <= 1 ? 0 : crowd <= 3 ? 1 : 2;
         double dy = enemy.getY() - agent.getY();
         int elev = dy < -1.5 ? 0 : dy > 1.5 ? 2 : 1;
-        return CombatState.encode(dist, own, enemyReady, hp, windup, crowdBin, elev);
+        return CombatState.encode(dist, own, enemyReady, hp, windup, crowdBin, elev, com.rlclones.ai.combat.Terrain.state(agent.level(), agent.blockPosition()));
     }
 
     /** Number of hostiles the observer can see within 6 blocks of the agent. */
@@ -164,8 +177,19 @@ public final class Senses {
         if (Equipment.usableSlot(agent, x -> true) < 0) {
             mask &= ~CombatAction.USE_ITEM.bit();
         }
-        boolean headroom = agent.level().getBlockState(agent.blockPosition().above(2)).getCollisionShape(agent.level(), agent.blockPosition().above(2)).isEmpty();
-        if (!Config.get(Config.ALLOW_BLOCK_PLACING, true) || Equipment.pillarBlockSlot(agent) < 0 || !agent.onGround() || !headroom) {
+        if (!Specials.available(agent, 0)) {
+            mask &= ~CombatAction.SPECIAL.bit();
+        }
+        if (!Specials.available(agent, 1)) {
+            mask &= ~CombatAction.SPECIAL2.bit();
+        }
+        int launcher = Equipment.rangedSlot(agent);
+        if (launcher >= 0 && Equipment.isLauncher(agent.getInventory().getItem(launcher)) && Equipment.canFire(agent, agent.getInventory().getItem(launcher))
+                && Equipment.bestWeaponSlot(agent) < 0) {
+            mask &= ~(CombatAction.ATTACK.bit() | CombatAction.CRIT_ATTACK.bit() | CombatAction.SPRINT_ATTACK.bit()); // a bow and nothing else: no beating with it - shoot, or step back
+        }
+        boolean blocked=agent instanceof com.rlclones.clone.ClonePlayer c&&c.controller().perch().blocked(agent.level().getGameTime());
+        if (!Config.get(Config.ALLOW_BLOCK_PLACING, true) || Equipment.pillarBlockSlot(agent) < 0 || !agent.onGround() || blocked||!PillarSpace.clear(agent,1.25)) {
             mask &= ~CombatAction.PILLAR.bit();
         }
         return mask;
@@ -189,11 +213,22 @@ public final class Senses {
             if (now - s.lastSeen > 60 || !s.alive() || s.entity == agent) {
                 continue;
             }
-            if (isHostileTo(s.entity, agent) && s.pos.distanceTo(agent.position()) <= radius) {
+            if (isHostileTo(s.entity, agent) && s.pos.distanceTo(agent.position()) <= radius
+                    && !(agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && (c.controller().unreachable(s.entity, now)||c.controller().ignoreBlockedSound(s,now)))) {
                 out.add(s);
             }
         }
         return out;
+    }
+
+    /** What to expect of a kind of mob not met before (a modded one...): its attack and health, read off the mob itself. */
+    public static double priorDps(Entity e) {
+        if (!(e instanceof LivingEntity le)) {
+            return 2.0;
+        }
+        double atk = le.getAttributes().hasAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE)
+                ? le.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE) : 2.0;
+        return Math.max(2.0, atk) * Math.max(1.0, Math.min(3.0, le.getMaxHealth() / 40.0));
     }
 
     public static int threatLevel(Perception observer, Player agent, Brain brain, long now) {
@@ -204,7 +239,10 @@ public final class Senses {
         double danger = 0;
         for (Perception.Seen s : threats) {
             EnemyKnowledge k = brain.knowledgeIfPresent(s.typeId);
-            double dps = k != null ? k.dps() : 2.0;
+            double dps = k != null ? k.dps() : priorDps(s.entity);
+            if (k != null && k.agentsKilled > 0) {
+                dps *= 1 + Math.min(2, k.agentsKilled); // it has killed one of us before: all the more care
+            }
             double g = gap(agent, s.entity);
             danger += dps / Math.max(1.0, g / 4.0);
             if (isWindingUp(s.entity) && g < 5 && k != null && k.isExplosive()) {
@@ -233,9 +271,21 @@ public final class Senses {
 
     /** A cake standing within {@code r} blocks. */
     public static net.minecraft.core.BlockPos cakeNearby(Player agent, int r) {
-        net.minecraft.core.BlockPos feet = agent.blockPosition();
-        for (net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos.betweenClosed(feet.offset(-r, -1, -r), feet.offset(r, 1, r))) {
-            if (agent.level().getBlockState(p).getBlock() instanceof net.minecraft.world.level.block.CakeBlock) {
+        return cakeNearby(agent.level(), agent.blockPosition(), r);
+    }
+
+    private static final java.util.function.Predicate<net.minecraft.world.level.block.state.BlockState> CAKE =
+            state -> state.getBlock() instanceof net.minecraft.world.level.block.CakeBlock;
+
+    /** Keep the original traversal and live block checks; only skip sections whose palette excludes cakes. */
+    public static BlockPos cakeNearby(net.minecraft.world.level.Level level, BlockPos feet, int r) {
+        BlockPos min = feet.offset(-r, -1, -r);
+        BlockPos max = feet.offset(r, 1, r);
+        // Limit the prefilter to normal server scans; preserve unusual callers and client behaviour.
+        var sections = level instanceof net.minecraft.server.level.ServerLevel && r >= 3 && r <= 16
+                ? new com.rlclones.ai.util.SectionPresence(level, min, max, CAKE) : null;
+        for (BlockPos p : BlockPos.betweenClosed(min, max)) {
+            if ((sections == null || sections.mayContain(p)) && CAKE.test(level.getBlockState(p))) {
                 return p.immutable();
             }
         }
@@ -276,6 +326,36 @@ public final class Senses {
         return best;
     }
 
+    /** Two or fewer grown animals of this kind seen within 16 blocks of it (fish excepted): killing one ends the herd. */
+    private static boolean lastPair(Perception observer, Perception.Seen prey, long now, int keep) {
+        if (prey.entity instanceof net.minecraft.world.entity.animal.AbstractFish) {
+            return false;
+        }
+        int n = 0;
+        for (Perception.Seen o : observer.remembered()) {
+            if (o.entity.getType() == prey.entity.getType() && o.entity.isAlive() && !(o.entity instanceof Mob m && m.isBaby())
+                    && now - o.lastSeen <= 200 && o.pos.distanceTo(prey.pos) < 16) {
+                n++;
+            }
+        }
+        return n <= keep;
+    }
+
+    /** A herd is worth sparing only when we could breed it: chickens (seeds are everywhere), else two of what the kind eats are in the bag. */
+    private static boolean canBreed(Player agent, Entity prey) {
+        if (!(prey instanceof net.minecraft.world.entity.animal.Animal a)) {
+            return true;
+        }
+        if (a instanceof net.minecraft.world.entity.animal.Chicken) {
+            return true;
+        }
+        int n = 0;
+        for (net.minecraft.world.item.ItemStack st : agent.getInventory().items) {
+            n += a.isFood(st) ? st.getCount() : 0;
+        }
+        return n >= 2;
+    }
+
     public static Perception.Seen nearestAnimal(Perception observer, Player agent, long now, double radius) {
         Perception.Seen best = null;
         double bestD = radius;
@@ -283,8 +363,14 @@ public final class Senses {
             if (!isFoodAnimal(s.entity) || now - s.lastSeen > 60) {
                 continue;
             }
+            if (s.entity.getType() == EntityType.CHICKEN && agent.getFoodData().getFoodLevel() > 10) {
+                continue; // (a chicken is worth little meat and lays eggs: not hunted unless hungry)
+            }
             if (agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().animals().keepAlive(s.entity)) {
                 continue; // future livestock: we have their food in plenty and mean to pen them
+            }
+            if (canBreed(agent, s.entity) && lastPair(observer, s, now, agent.getFoodData().getFoodLevel() > 10 ? 4 : 2) && agent.getFoodData().getFoodLevel() > 4) {
+                continue; // the last two (four, when not hungry) of a wild herd stay to breed (unless we are starving)
             }
             double d = s.pos.distanceTo(agent.position());
             if (d < bestD) {
@@ -293,6 +379,23 @@ public final class Senses {
             }
         }
         return best;
+    }
+
+    /** Existence only: stop at the first qualifying remembered log/stone. Target selection is unchanged. */
+    public static boolean hasKnownResource(Perception observer, Player agent, Perception.BlockKind kind, double radius) {
+        if ((kind != Perception.BlockKind.LOG && kind != Perception.BlockKind.STONE) || !Double.isFinite(radius)
+                || !Double.isFinite(radius * radius) || !Double.isFinite(agent.getX())
+                || !Double.isFinite(agent.getY()) || !Double.isFinite(agent.getZ())) {
+            return nearestBlock(observer, agent, kind, radius) != null;
+        }
+        if (!Config.get(Config.ALLOW_BLOCK_BREAKING, true) && kind == Perception.BlockKind.LOG) return false;
+        double limit = radius * radius;
+        for (BlockPos p : observer.knownBlocks(kind)) {
+            double d = p.distToCenterSqr(agent.position());
+            if (kind == Perception.BlockKind.STONE && p.getY() < agent.getBlockY()) d += 64;
+            if (d < limit) return true;
+        }
+        return false;
     }
 
     public static BlockPos nearestBlock(Perception observer, Player agent, Perception.BlockKind kind, double radius) {
@@ -307,11 +410,7 @@ public final class Senses {
         if (!breaking && (kind == Perception.BlockKind.LOG || kind == Perception.BlockKind.ORE)) {
             return null;
         }
-        for (Map.Entry<BlockPos, Perception.BlockKind> e : observer.blocks().entrySet()) {
-            if (e.getValue() != kind) {
-                continue;
-            }
-            BlockPos p = e.getKey();
+        for (BlockPos p : observer.knownBlocks(kind)) {
             double d = p.distToCenterSqr(agent.position());
             if (kind == Perception.BlockKind.STONE && p.getY() < agent.getBlockY()) {
                 d += 64; // rock at eye level before digging into the ground under us
@@ -334,46 +433,77 @@ public final class Senses {
         return agent.level().getMaxLocalRawBrightness(agent.blockPosition()) < 7;
     }
 
+    /** Query reuse is scoped to one synchronous state/mask evaluation. No cross-tick or cross-observer cache. */
+    private static final class StrategyQueries {
+        final Perception observer;
+        final Player agent;
+        final long now;
+        Boolean food, items, logs, ores, animals;
+        StrategyQueries(Perception observer, Player agent, long now) {
+            this.observer=observer; this.agent=agent; this.now=now;
+        }
+        boolean food() { if(food==null) food=hasFood(agent); return food; }
+        boolean items() { if(items==null) items=nearestItem(observer,agent,now,16)!=null; return items; }
+        boolean logs() { if(logs==null) logs=hasKnownResource(observer,agent,Perception.BlockKind.LOG,32); return logs; }
+        boolean ores() { if(ores==null) ores=nearestBlock(observer,agent,Perception.BlockKind.ORE,24)!=null; return ores; }
+        boolean animals() { if(animals==null) animals=nearestAnimal(observer,agent,now,24)!=null; return animals; }
+    }
+
+    public record StrategyDecision(int state, int mask) {}
+    public static StrategyDecision strategyDecision(Perception observer, Player agent, Player observerSelf, Brain brain, long now) {
+        StrategyQueries queries = new StrategyQueries(observer,agent,now);
+        int state = strategyState(observer,agent,observerSelf,brain,now,queries);
+        int mask = strategyMask(observer,agent,observerSelf,now,queries);
+        return new StrategyDecision(state,mask);
+    }
+
     /**
      * @param observerSelf the observing clone; when describing another agent the observer itself counts as an ally
      */
     public static int strategyState(Perception observer, Player agent, Player observerSelf, Brain brain, long now) {
+        return strategyState(observer,agent,observerSelf,brain,now,new StrategyQueries(observer,agent,now));
+    }
+
+    private static int strategyState(Perception observer, Player agent, Player observerSelf, Brain brain, long now, StrategyQueries queries) {
         float hpFrac = agent.getHealth() / Math.max(1f, agent.getMaxHealth());
         int hp = hpFrac <= 0.35f ? 0 : hpFrac <= 0.7f ? 1 : 2;
         int foodLevel = agent.getFoodData().getFoodLevel();
         int food = foodLevel <= 6 ? 0 : foodLevel <= 16 ? 1 : 2;
         int threat = threatLevel(observer, agent, brain, now);
-        boolean items = nearestItem(observer, agent, now, 16) != null;
-        boolean resource = nearestBlock(observer, agent, Perception.BlockKind.LOG, 32) != null
-                || nearestBlock(observer, agent, Perception.BlockKind.ORE, 24) != null;
+        boolean items = queries.items();
+        boolean resource = queries.logs() || queries.ores();
         boolean ally = nearestAlly(observer, agent, observerSelf, now, 48) != null
                 || (observerSelf != agent && observerSelf.distanceTo(agent) < 48);
-        boolean animals = nearestAnimal(observer, agent, now, 24) != null;
-        return StrategyState.encode(hp, food, threat, hasFood(agent), items, resource, ally, isDark(agent), Equipment.isArmed(agent), animals);
+        boolean animals = queries.animals();
+        return StrategyState.encode(hp, food, threat, queries.food(), items, resource, ally, isDark(agent), Equipment.isArmed(agent), animals);
     }
 
     public static int strategyMask(Perception observer, Player agent, Player observerSelf, long now) {
+        return strategyMask(observer,agent,observerSelf,now,new StrategyQueries(observer,agent,now));
+    }
+
+    private static int strategyMask(Perception observer, Player agent, Player observerSelf, long now, StrategyQueries queries) {
         int mask = Option.EXPLORE.bit() | Option.REST.bit();
         if (!threats(observer, agent, now, 24).isEmpty()) {
             mask |= Option.FIGHT.bit() | Option.FLEE.bit();
         }
-        if (hasFood(agent) && agent.getFoodData().getFoodLevel() < 20) {
+        if (queries.food() && agent.getFoodData().getFoodLevel() < 20) {
             mask |= Option.EAT.bit();
         }
-        if (nearestItem(observer, agent, now, 16) != null) {
+        if (queries.items()) {
             mask |= Option.COLLECT.bit();
         }
         Perception.Seen ally = nearestAlly(observer, agent, observerSelf, now, 64);
         if (ally != null && ally.pos.distanceTo(agent.position()) > 5) {
             mask |= Option.FOLLOW.bit();
         }
-        if (nearestBlock(observer, agent, Perception.BlockKind.LOG, 32) != null) {
+        if (queries.logs()) {
             mask |= Option.GATHER_WOOD.bit();
         }
-        if (nearestBlock(observer, agent, Perception.BlockKind.ORE, 24) != null) {
+        if (queries.ores()) {
             mask |= Option.MINE.bit();
         }
-        if (nearestAnimal(observer, agent, now, 24) != null) {
+        if (queries.animals()) {
             mask |= Option.HUNT.bit();
         }
         // never while swimming: a crafting table cannot be put on water
@@ -390,6 +520,9 @@ public final class Senses {
                     mask &= Option.FLEE.bit() | Option.EAT.bit(); // an enemy close by: nothing but getting away
                 }
             }
+        }
+        if (!com.rlclones.clone.CloneManager.fleeAllowed()) {
+            mask &= ~Option.FLEE.bit(); // /rlclone flee off: no running away
         }
         if ((mask & Option.FLEE.bit()) != 0) {
             // enemies about: fight, flee or get on with work - never stand around resting or trail after a friend

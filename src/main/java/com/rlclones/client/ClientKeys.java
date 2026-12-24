@@ -53,6 +53,10 @@ public final class ClientKeys {
             ModNetwork.sendToServer(ClientAction.BATTLE_ROYALE);
         } else if (matches(ClientSetup.BREEDING, key)) {
             ModNetwork.sendToServer(ClientAction.TOGGLE_BREEDING);
+        } else if (matches(ClientSetup.SETTINGS, key)) {
+            ModNetwork.sendToServer(ClientAction.OPEN_SETTINGS);
+        } else if (matches(ClientSetup.CLONE_MOB, key)) {
+            ModNetwork.sendToServer(ClientAction.CLONE_MOB);
         }
     }
 
@@ -65,6 +69,28 @@ public final class ClientKeys {
         if (smokeReported || !Boolean.getBoolean("rlclones.smokeTest") || mc.getOverlay() != null || mc.screen == null) {
             return;
         }
+        // Exercise the transformed SkinManager, including refmap remapping, before reporting readiness.
+        long before = com.rlclones.clone.CloneProfiles.avoidedLookups();
+        var synthetic = com.rlclones.clone.CloneProfiles.mark(new com.mojang.authlib.GameProfile(
+                java.util.UUID.fromString("00000000-0000-0000-0000-000000000001"), "CloneSkinSmoke"));
+        mc.getSkinManager().registerSkins(synthetic, (type, location, texture) -> {}, true);
+        if (com.rlclones.clone.CloneProfiles.avoidedLookups() != before + 1) {
+            throw new IllegalStateException("Synthetic profile skin guard was not applied");
+        }
+        RLClones.LOGGER.info("RLCLONES_SKIN_GUARD_READY");
+        verifyRenderHook(net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer.class,"rlclones$armorGlint");
+        verifyRenderHook(net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer.class,"rlclones$armorTrim");
+        verifyRenderHook(net.minecraft.client.renderer.entity.layers.CapeLayer.class,"rlclones$cape");
+        verifyRenderHook(net.minecraft.client.renderer.entity.EntityRenderDispatcher.class,"rlclones$shadow");
+        verifyRenderHook(net.minecraft.client.renderer.entity.player.PlayerRenderer.class,"rlclones$outerWear");
+        var terrainPalette=new net.minecraft.world.level.chunk.PalettedContainer<>(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY,
+                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(),net.minecraft.world.level.chunk.PalettedContainer.Strategy.SECTION_STATES);
+        if(!(terrainPalette instanceof com.rlclones.ai.util.TerrainVersion terrainVersion))throw new IllegalStateException("Missing terrain palette tracking");
+        long version=terrainVersion.rlclones$terrainVersion();
+        terrainPalette.getAndSet(1,2,3,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        if(terrainVersion.rlclones$terrainVersion()!=version+1)throw new IllegalStateException("Terrain palette edit not tracked");
+        RLClones.LOGGER.info("RLCLONES_TERRAIN_GUARD_READY");
+        RLClones.LOGGER.info("RLCLONES_RENDER_DETAIL_READY");
         smokeReported = true;
         List<KeyMapping> all = Arrays.asList(mc.options.keyMappings);
         boolean registered = all.contains(ClientSetup.SUMMON) && all.contains(ClientSetup.LINK) && all.contains(ClientSetup.RESPAWN)
@@ -73,6 +99,11 @@ public final class ClientKeys {
                 ClientSetup.SUMMON.getKey().getName(), ClientSetup.LINK.getKey().getName(), ClientSetup.RESPAWN.getKey().getName(),
                 ClientSetup.TEACH.getKey().getName(), ClientSetup.BATTLE_ROYALE.getKey().getName(), ClientSetup.BREEDING.getKey().getName(), mc.screen.getClass().getSimpleName());
         mc.stop();
+    }
+
+    private static void verifyRenderHook(Class<?> type,String hook) {
+        if(Arrays.stream(type.getDeclaredMethods()).noneMatch(method->method.getName().contains(hook)))
+            throw new IllegalStateException("Missing clone rendering hook: "+hook);
     }
 
     /** P is the vanilla "social interactions" key: move that binding out of the way once so P toggles respawn. */

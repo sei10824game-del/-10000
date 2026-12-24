@@ -45,9 +45,14 @@ public final class Chat {
 
     /** Say something in public chat as {@code sender}; other clones read the plain (machine readable) form. */
     public static void say(ServerPlayer sender, Component content, String plain) {
+        if (publish(sender,content,plain)) deliver(sender,plain);
+    }
+
+    /** Display a structured notification whose exact recipient delivery is handled by its own subsystem. */
+    static boolean publish(ServerPlayer sender, Component content, String plain) {
         MinecraftServer server = sender.getServer();
         if (server == null) {
-            return;
+            return false;
         }
         if (CloneManager.chatShown() || !(sender instanceof ClonePlayer)) {
             server.getPlayerList().broadcastSystemMessage(Component.translatable("chat.type.text", sender.getDisplayName(), content), false);
@@ -60,7 +65,27 @@ public final class Chat {
                 RECENT.pollFirst();
             }
         }
-        deliver(sender, plain);
+        return true;
+    }
+
+    /** Shared parsed message for one synchronous delivery. Parsing is lazy so existing handlers retain precedence. */
+    static final class Delivery {
+        final String text;
+        private Boolean resolved;
+        private boolean parsed;
+        private long tick;
+        private Vec3 senderPos;
+        private ResourceKey<Level> dimension;
+        private Request request;
+        Delivery(String raw){text=raw.trim();}
+        boolean resolved(){if(resolved==null)resolved=isResolved(text);return resolved;}
+        Request request(ServerPlayer sender,long now){
+            if(!parsed||tick!=now||dimension!=sender.level().dimension()||!sender.position().equals(senderPos)){
+                request=parse(sender,text,now);
+                parsed=true;tick=now;dimension=sender.level().dimension();senderPos=sender.position();
+            }
+            return request;
+        }
     }
 
     /** Let every clone (except the speaker) read a chat line. Also called for real players' chat. */
@@ -69,10 +94,11 @@ public final class Chat {
         if (m == null) {
             return;
         }
+        Delivery delivery = new Delivery(text);
         for (ClonePlayer c : new ArrayList<>(m.clones())) {
             if (c != sender && c.isAlive()) {
                 try {
-                    c.controller().onChat(sender, text);
+                    c.controller().onChat(sender, delivery);
                 } catch (RuntimeException e) {
                     RLClones.LOGGER.warn("Clone {} failed to read chat", c.getGameProfile().getName(), e);
                 }

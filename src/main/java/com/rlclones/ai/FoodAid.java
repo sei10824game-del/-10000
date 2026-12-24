@@ -49,6 +49,13 @@ public final class FoodAid {
 
     public int asked;
     public int given;
+
+    /** Record a confirmed delivery, including those fulfilled by the shared job board. */
+    public void recordDelivery(UUID recipient, String name) {
+        given++;
+        lastHelped = recipient;
+        debug = "fed " + name;
+    }
     @Nullable
     public UUID lastHelped;
     public String debug = "";
@@ -97,6 +104,7 @@ public final class FoodAid {
     /** Every second: starving with no food at all - ask the others (at most once a minute). */
     public void tick(long now) {
         if (self.getFoodData().getFoodLevel() <= 6 && foodItems(self) == 0 && !Senses.hasFood(self) && now - lastAsk > 1200 && !self.isCreative()) {
+            com.rlclones.ai.civilization.CivicWork.post(self, com.rlclones.ai.civilization.WorkBoard.FOOD, 4);
             lastAsk = now;
             asked++;
             int x = Mth.floor(self.getX());
@@ -149,6 +157,7 @@ public final class FoodAid {
         Ask best = null;
         double bestScore = Double.MAX_VALUE;
         for (Ask a : asks) {
+            if (com.rlclones.ai.civilization.CivicWork.handledByBoard(self, a.from, com.rlclones.ai.civilization.WorkBoard.FOOD)) continue;
             Player p = online(a.from);
             // still without food in the bag and not full: a bite somebody else gave does not end the request
             if (p == null || p.distanceTo(self) > 64 || foodItems(p) >= 2 || p.getFoodData().getFoodLevel() >= 17) {
@@ -212,13 +221,19 @@ public final class FoodAid {
             ItemStack s = inv.items.get(i);
             if (goodFood(s)) {
                 int n = Math.min(give, s.getCount());
-                self.drop(s.split(n), false, true);
+                ItemAid.gift(self.drop(s.split(n), false, true), a.from);
                 give -= n;
             }
         }
-        given++;
-        lastHelped = a.from;
-        debug = "fed " + a.name;
+        // The reserve calculation includes offhand food, so delivery must too.
+        ItemStack off = self.getOffhandItem();
+        if (give > 0 && goodFood(off)) {
+            int n = Math.min(give, off.getCount());
+            ItemAid.gift(self.drop(off.split(n), false, true), a.from);
+            give -= n;
+        }
+        self.getInventory().setChanged();
+        recordDelivery(a.from, a.name);
         if (p instanceof ClonePlayer other && other.controller() != null) {
             other.controller().foodAid().thank(self.getUUID(), 3f); // they know who brought it
         }

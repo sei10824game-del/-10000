@@ -39,7 +39,7 @@ public final class Expedition {
 
     private static final Pattern RALLY = Pattern.compile("^RALLY (-?\\d+) (-?\\d+) (-?\\d+) TO (-?\\d+) (-?\\d+) (-?\\d+) need=(\\d+)");
     private static final int GATHER_TICKS = 600;
-    private static final int COOLDOWN = 12000;
+    private static final int COOLDOWN = 8000;
     /** A clone first gets to know its surroundings (5 minutes) before it leads anyone into the unknown. */
     private static final int FIRST_DELAY = 6000;
     private static final double JOIN_RADIUS = 96;
@@ -58,6 +58,12 @@ public final class Expedition {
     private BlockPos target;
     /** What the trip is for: explore unknown land, or hunt down a strong enemy / a crowd of enemies. */
     private String kind = "EXPLORE";
+    /** A trip to find a village: on arrival it goes on in the same direction until a villager is about (a few legs at most). */
+    private boolean villageSearch;
+    private int legsLeft;
+    /** A village has been found by this clone on a trip (it stops going out to look for one). */
+    public boolean villageKnown;
+
     private String foe = "";
     private int calmTicks;
     /** Is something hostile still around this spot? (given by the controller: what the clone itself perceives) */
@@ -70,6 +76,7 @@ public final class Expedition {
     private int waitTicks;
     private Vec3 wander;
     private long lastLed;
+    private int wetTicks;
 
     // member
     @Nullable
@@ -152,7 +159,7 @@ public final class Expedition {
     public BlockPos pickTarget(LongPredicate visited) {
         for (int i = 0; i < 12; i++) {
             double a = random.nextDouble() * Math.PI * 2;
-            double d = 120 + random.nextDouble() * 80;
+            double d = 240 + random.nextDouble() * 200; // (animals and villages turn up a few chunks on: the land round the base is picked over)
             int x = Mth.floor(self.getX() + Math.cos(a) * d);
             int z = Mth.floor(self.getZ() + Math.sin(a) * d);
             if (visited.test(ChunkPos.asLong(x >> 4, z >> 4))) {
@@ -160,6 +167,9 @@ public final class Expedition {
             }
             int y = self.level().hasChunk(x >> 4, z >> 4)
                     ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) : self.getBlockY();
+            if (self.level().hasChunk(x >> 4, z >> 4) && !self.level().getFluidState(new BlockPos(x, y - 1, z)).isEmpty()) {
+                continue; // open water at the goal (a lake, the sea): nobody walks there
+            }
             return new BlockPos(x, y, z);
         }
         return null;
@@ -242,7 +252,19 @@ public final class Expedition {
         hunts++;
     }
 
+    /** Lead a party out to look for a village (no villager seen yet by this clone). */
+    public void leadVillage(BlockPos target, int need) {
+        lead(target, need);
+        villageSearch = true;
+        legsLeft = 8;
+    }
+
+    private boolean villageNear() {
+        return !self.level().getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, self.getBoundingBox().inflate(40), net.minecraft.world.entity.LivingEntity::isAlive).isEmpty();
+    }
+
     public void lead(BlockPos target, int need) {
+        this.villageSearch = false;
         this.kind = "EXPLORE";
         this.foe = "";
         this.calmTicks = 0;
@@ -274,7 +296,20 @@ public final class Expedition {
         }
         totalTicks++;
         phaseTicks++;
-        if (totalTicks > 12000) {
+        wetTicks = self.isInWater() ? wetTicks + 1 : 0;
+        if (phase >= 2 && wetTicks > 300) { // swimming for 15 seconds on a trip: the trip is over (the swimming / breath reflexes get the clone out)
+            end();
+            return Status.DONE;
+        }
+        if (totalTicks > (villageSearch ? 30000 : 12000)) {
+            end();
+            return Status.DONE;
+        }
+        if (villageSearch && phase >= 2 && villageNear()) {
+            villageKnown = true;
+            villageSearch = false;
+            completed++;
+            finished = true;
             end();
             return Status.DONE;
         }
@@ -350,6 +385,21 @@ public final class Expedition {
                     if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(target)) > 6) {
                         motor.navigate(Vec3.atBottomCenterOf(target), 4, false);
                     }
+                    return Status.WORKING;
+                }
+                if (villageSearch && legsLeft > 0) {
+                    // no village here: on in the same direction (the others follow the leader)
+                    legsLeft--;
+                    double dx = target.getX() - rally.getX();
+                    double dz = target.getZ() - rally.getZ();
+                    double len = Math.max(1, Math.sqrt(dx * dx + dz * dz));
+                    int nx = Mth.floor(target.getX() + dx / len * 220);
+                    int nz = Mth.floor(target.getZ() + dz / len * 220);
+                    int ny = self.level().hasChunk(nx >> 4, nz >> 4) ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, nx, nz) : self.getBlockY();
+                    target = new BlockPos(nx, ny, nz);
+                    phase = 2;
+                    phaseTicks = 0;
+                    waitTicks = 0;
                     return Status.WORKING;
                 }
                 // look around the new land together

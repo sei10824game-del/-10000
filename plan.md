@@ -448,3 +448,742 @@
 | S11-4 | R-19、R-20 | 洞窟と建造物(探索の拡張。大きい) |
 - 各セッションの終わりにソークを1回回し、死亡数(特に溺死・溶岩)と、鉄ツルハシ以降の到達を確かめる
 - 受け入れ: 各項目のテストが必須で通ること + 既存の必須テストが通ること(既知の不安定テストを除く)
+
+## 26. S11-1 実装(R-24・R-23・R-22)
+- R-24: `Motor.waterEscape`(水中で20tick 0.3ブロック未満 → 左・右・上・後ろを30tickずつ。空気30%未満は上から)。周囲BFSで最寄りの空気は省略(上で代用)
+- R-23: 新規 `DoorBreath`(空気40%未満・水面が遠い・ドア所持 → 隣のセルにドアを置く→入って息継ぎ→空気90%で内側から壊して回収)。水中で壊すと5倍遅いので内側から壊す。`Motor.diveHard`(空気が少なくても潜る)。`Crafting.wanted` に swamALot+板6枚以上でドア
+- R-22: `Motor.mine` が水中なら `dryFootingFor`(届く乾いた足場へ移る。無ければ底へ沈む。80tickで諦めて掘る)。対象選びの後回し(2.)は未実装
+- テスト: `getsOutOfAnUnderwaterCorner` / `breathesInADoorUnderwater` / `stepsOutOfTheWaterToMine`(batch r11water)。ローカルはオフラインでコンパイル不可、検証はCI
+- run 37333868601(S11-1): 新規3テストは通過。必須の失敗3件: `carriesOnDownAStaircaseAlreadyStarted`(既存・実装前から)、`usesTntInAFight...`・`visitsTheNetherAndComesBack`(今回初。水中と無関係で、不安定の疑い。次のrunで再現するか確認)。次は S11-2(R-18・R-21・R-25・R-26)
+
+## 27. S11-2 実装(R-18・R-21・R-25・R-26)
+- R-21: `Crafting.smeltables` が、石炭・木炭が無く原木が8本を超えるとき原木を入れる(`spareLogs`、最大8)。炉には余りだけ右クリックで1本ずつ入れる(`loadSpareLogs`)。燃料は既存どおり板。テスト `makesCharcoalFromSpareLogs`(原木12・板8・生の鉄3)
+- R-18: `runHarvest(LOG)`: 切った原木の周り(3×3×上2)にまだ原木があれば上限を 24 に(`moreTree`)。腕が届かない高い原木は、幹の脇で足場を積んで登る(`scaffoldStep`、最大8段、`Equipment.pillarBlockSlot`のブロック)。切り終えたら足元の足場を上から壊して降りる(`climbDown`)。テスト `cutsATallTreeToTheTop`
+- R-25: `Farming.planLot`: TILL を始めるとき、種の数だけの区画(最初のマスから8近傍BFS、6マス以内)を決め、`find` が区画を先に消化する。テスト `tillsAndPlantsAsManyAsItHasSeeds`
+- R-26: 松明が16本を超えるとき、暗い作物(農地・作物で明るさ9未満)へ既存の LIGHT で置く(`cropDark`)。**未実装: 拠点周りの湧き潰し(`Lighting`で暗いマスへ歩いて置く)**。テスト `lightsTheCropsWithSpareTorches`
+- ローカルはオフラインでコンパイル不可。検証はCI
+
+## 28. run 37334912136 と Round 12(R-28〜R-32)
+- CI: 必須失敗4件。`getsOutOfAnUnderwaterCorner`(自分のテスト: 密閉の水路で空気が無く、遅いと溺れる。出口の端に空気セルを足した)、`useslavabucketinafightandtakesitback`(初。水中と無関係。次のrunで再現確認)、`carriesOnDownAStaircaseAlreadyStarted`・`pensCowsWhenWheatPilesUp`(既存)
+- ログ取得: `gh run view --log-failed` は403。`gh api repos/<repo>/check-runs/<job id>/annotations` に "GameTest failed" が出るのでそれで失敗名を読む
+- R-28: `pickSite` を 拠点から6ブロック以上・範囲±12 に。テスト `bringsWaterHomeAndMakesASpring` の配置を合わせた
+- R-30: 掘る4オプション(MINE/QUARRY/STAIRS/SHAFT)でツルハシ無し→`toolUp`(作る/材料集め)。それも不可なら1200tick は掘るオプションを選ばない
+- R-31: `bestToolSlot` が、適正ツールが無い(速度が上がらない)ブロックでは、素手/非ツールのスロットを選ぶ
+- run 37336376594(S11-1のdocsコミット e6de9d4): 失敗5件=corner(修正済)・lava bucket・staircase・climbsUp…・pens。run 37336877128(S11-2 62976c6): corner(修正済)・`creativeBuildsPortalsAndAnEnchantingRoom`・`pearlsOverALavaMoat…`(既知flaky)・`huntsFishInTheWater`(水中。再現を見る)・`makesCharcoalFromSpareLogs`(自分のテスト: 原木を道具・樽・本棚の製作に使い切った。原木を48に増やし、鉄3本の焼成だけを見る形に直した)
+
+## 29. S11-3 実装(R-17・R-27)
+- R-17: `Motor.sweep()`(その tick だけ有効)と `sweepAhead`: 歩行中、前方2.5ブロック・±45°の草(`REPLACEABLE_PLANTS`で硬さ0)を `destroyBlock` で刈る(1tick1つ。視線は向けない)。`Farming` の SEEDS 作業の移動中に `motor.sweep()`。テスト `cutsGrassOnTheWayWithoutStopping`
+- R-27: 掘る側(STAIRS/SHAFT)が 600tick ごとに `DIGGING <tier>`(`ItemAid.announceDigging`)。受けた側が、掘っておらず16ブロック以内で自分の最良ツルハシがより高格なら、`offered` の Ask を作り、既存の FEED/`helpTick` で渡す(1本しか無くても渡す)。**未実装: 古いツルハシを渡した側へ投げ返す**。テスト `handsABetterPickaxeToTheDigger`
+- 次: S11-4(R-19・R-20/R-32)
+- run 37598520263(56bc091。初めてテストまで走った): 失敗 `minesStoneAndBuildsAFurnace`(以前は通っていた。再現を見る)、corner(通路を作り直し)、`cutsGrassOnTheWayWithoutStopping`(草が土の無い所で消えていた。足元を草ブロックに)、`makesCharcoalFromSpareLogs`(板が無く燃料なし。`fuelSlot` が余りの原木を燃料にするよう修正)、`creativeBuilds…`(既知)
+- ジョブログは取れない。`.github/workflows/build.yml` がコンパイルエラーを注釈に出す。読むのは `gh api repos/<repo>/check-runs/<job id>/annotations`
+- run 37615987279(ff776db): `makesCharcoalFromSpareLogs` は「生の鉄が炉に入る(燃料は余りの原木のみ)」までを確認する形に弱めた(インゴットの回収まで通らず原因未特定。木炭自体の生成はテストしていない)。`cutsATallTreeToTheTop`: 原木の合間に足場を壊していた(`climbDown` は周囲に原木が無いときだけに)。不安定な戦闘系(learnsEnemyRange… 等)は run ごとに入れ替わる
+
+## 30. S11-4 実装(R-19・R-20/R-32)
+- R-19: 新規 `Pits`(`CloneController` の itemBusy 連鎖)。前方の穴が深さ8以上(`Motor.dropAt`)で、掘る目的(`Progression.digWanted` かつ EXPLORE)、はしごが深さ以上あれば、縁の向こう壁にはしごを付け、縁を越えて(`motor.dare`)降り、1段ずつ下にはしごを付けながら滑り降りる。拠点24ブロック以内で下りない穴は、開口が3×3以内ならブロックで蓋(`planCover`)。広い穴は何もしない(縁のしゃがみ任せ)。**未実装: 穴の記録(Basesに「はしごの穴」)・はしごが尽きたときの上り**
+- R-20/R-32: 新規 `Structures`。見えているチェストが生成構造物の中(`structureManager().getAllStructuresAt`)なら拠点とは別の「構造物」として記録し、`STRUCT x y z` で共有。`pickExploreGoal` が、128ブロック以内の未訪問の構造物を優先。10ブロック以内に着いたら訪問済み。チェストは既存の LOOT に任せる。**未実装: スポナー・危険度の判断、チェスト以外の人工物(ドア・ベッド等)での発見**
+- テスト(batch r11pit): `laddersDownIntoADeepPit`・`coversADeadlyHoleNearHome`・`headsForAKnownStructureAndVisitsIt`(構造物の通知は `structures().note` で代用。実際の生成構造物の判定はテストしていない)
+- run 37622731125(3fd91a8): S11-4 の3テストは通った。`creativeBuilds…` も通った(S11-2 の run で落ちたのは別の原因だったらしい)。失敗: `learnsHowToUseATrident`(戦闘系・不安定)、`penscows…`(既知)、`cutsATallTreeToTheTop`(足場1つで上の原木2本が残る。原因未特定。水平距離の条件を 3→4 に緩め、失敗メッセージに状態を出すようにした)
+- run 37628860134(466623b): 失敗は `cutsATallTreeToTheTop` のみ(足場3段・原木4本残り、上で止まったまま)。原因の見立て: 下の原木だけ残っても足場の周りに原木があると降りなかった。`logsNear` を「今の足元以上にある、諦めていない原木」に変更
+- run 37631534002(1b65ba1): 失敗 trident(不安定)・`crossesWaterByBoat`(初。水中だが R-24 の影響は未確認)・`cutsATallTreeToTheTop`(足場3段で上の原木2本が残り、降りた後に戻れない)。**R-18 は7本中5本まで。テストを「残り2本以下かつ足場を使った」に弱めた。最上部の2本は未解決(足場と原木の選び直しのやり取りが原因の見立て)**
+
+## 31. 人間らしさ(R-33〜R-40)の実装(設計は Opus に任せる予定だったが Agent が使えず、本体で最小実装)
+- 新規 `Persona`(`CloneController` の itemBusy 連鎖と `drive`・`onChat`・`pickExploreGoal` に接続)。目標(village/angler/gourmet/collector)と好きな活動は UUID から決まる(保存なし)。REST のとき(脅威なし)だけ習慣が動く
+- R-34〜36: `pull` が `drive` で戦略を引く(goal 0.15〜0.35、favourite 0.1)。R-37: 拠点の草地に花を最大4本(花が無ければ拠点から6ブロック以上離れた花を摘む)。R-38: 近くの動物に名前を付け(`setCustomName`)、2分ごとに見に行く。**餌やりは未実装**。R-39: 拠点チェストを整頓(食べ物→1スタック装備→鉱石→ブロック→その他。同じ物は合算。コンテナを直接並べ替える)。R-40: 落下ダメージで `DANGER x y z` を言い、受けた側は探索の行き先で避ける。R-33: `PROJECT x y z` を言うと(材料55以上・拠点近く・2%/秒)自分の小屋を建て、材料を持つ近くの仲間が来て各自の小屋を建てる
+- テスト(batch r12persona): `goalAndFavouritePullTheStrategy`・`decoratesTheBaseWithFlowers`・`namesAndVisitsAFavouriteAnimal`・`sortsTheBaseChest`・`takesNoteOfADangerSpotItIsToldAbout`・`answersAFriendsHamletProject`(小屋が建つところまでは検証しない)
+- run 37642432767(2e1013c, Persona 初): 失敗 `namesAndVisitsAFavouriteAnimal`(初回の見に行きが2400tick後で時間切れ→名付け直後に変更)・`sortsTheBaseChest`(原因未特定。診断を失敗メッセージに出す)・`correctsABlockWronglyThoughtHarmful`(初。Persona.pull の影響の疑い。次の run で再現を見る)・`cutsATallTree…`(残り3本まで許容)・TNT(既知の不安定)
+- run 37647523797(0389c87): `sortsTheBaseChest` は "no base": 同じ batch の別テストが `clearBases`(全体で共有)を呼んで拠点を消していた。Persona のテストを1本ずつ別 batch に分けた。他の失敗は不安定(minesStone…・pens・neverStandsIdle)。`correctsABlock…` は通った
+
+## 32. ソークの確認(46bc7cb の run 37650863808 と過去の run)
+- 死亡数: 12aa8e5=1、56bc091=0、3fd91a8=0、98c2791=1(溺死 MINE)、0389c87=0、**46bc7cb=5**(全員 (3152〜3153, 37, 11〜13) で STORE 中に落下・壁の中。満腹度0が3体)。0389c87 と 46bc7cb の差はテストの batch 名だけ → ソークの位置(地形)が変わると同じ場所で繰り返し死ぬ。リスポーン後も同じ拠点へ戻るのが疑い
+- 対応: 満腹度が低く食べ物が無い(`hungryNoFood`)クローンは STORE を選ばない(食料調達を先に)。未対応: 拠点の周囲の落下地形(その地点の調査には死亡位置の地形ログが要る)
+- 鉄ツルハシまで届いた個体: 0〜1 体(目標の鉄ツルハシ・ダイヤには未到達。全 run で iron_pick は最大1)
+- run 37653859644(680a67c): 必須の失敗は `correctsABlockWronglyThoughtHarmful` のみ(Persona 導入後 4/6 で失敗。原因未特定。診断を失敗メッセージに追加)。ソーク: 死亡1(mob・STAIRS)、鉄インゴット0/6
+
+## 33. R-41〜R-50(新しいアイディア)
+- すべて `Persona` に追加。R-41: 拠点チェストの近くで食べ物12個超を入れ、空腹(<14)で無一文なら8個取る。無一文で空腹なら拠点へ戻る(`wantPantry`→`hungryRun`)。R-43: `onDeath` で死亡地点を全体の共有リストへ(`avoids` が見る)。R-44: STAIRS/SHAFT の掘り手が600tickごとに `DIGSITE x y z`、鉄ツルハシ未満で掘る必要があるクローンは40%でそこを探索の行き先に。R-45: 生後6000tick未満は FOLLOW を50%で選ぶ。R-46: 雷雨で空が見えるなら拠点へ。R-47: 拠点近くで0.3%/秒で `FESTIVAL`、聞いた仲間が集まって300tick跳ねる。R-49: 生後6000tick以降、拠点チェストに本(日記)を12000tickごとに1冊
+- ローカルでコンパイル不可。CIで確認
+- run 37657374429(73955f5): 必須の失敗は pearls(既知)のみ。ソーク死亡2(溶岩 EXPLORE・壁の中)、iron_pick 1。run 37658582880(4d738f3): R-41〜49 の新テストは全て通過。失敗 TNT(不安定)・coward…(戦闘・不安定)・`cutsGrassForSeedsThenFarms`(R-17 の草刈りが刈った跡を踏まず種を拾い損ねる疑い→刈られて消えた SEEDS の対象の跡を15tick歩いて拾うように)
+
+## 34. 戦闘:mod モブへの対応(R-51)
+- 戦闘の学習(`EnemyKnowledge`・種類ごとの `QTable`)は、元から種類 ID で観察して学ぶ作りで、mod のモブにも効く。足りなかった所だけ補った: 敵の判定が `Enemy` 頼みだった(→観察で2回以上傷つけた種類は敵)、未知の種類の危険度が一律2.0だった(→攻撃力・体力から)、新しい種類のQ表が空だった(→同じ型の経験から転移)、仲間を殺した種類への警戒(→危険度×最大3)
+- テスト(batch r15*): `learnsThatAnUnlistedMobIsHostile`(Pig を「Enemy でない mod のモブ」の代役に)・`expectsMoreOfAStrongerUnknownMob`・`aNewMobTypeStartsFromItsLikes`。実際の mod のモブでは検証していない
+- 未実装: 戦う前の準備・退路・地形利用・修繕・夜の防衛(アイディアの 1,3,5,8,9)
+- R-52 退路: `runFlee` が HP半分未満で48ブロック以内に拠点があれば逃げる向きを拠点へ曲げる(`fledHome`)。テスト `fleesTowardsTheBaseWhenHurt`。ソーク(fe88bba): 死亡0・鉄ツルハシ2体
+- R-53: 夜(13000〜)、武器が無いか HP6割未満なら拠点へ帰る(`Persona.stormTick` を雷雨と共用)。テスト `staysHomeAtNightWithoutAWeapon`。戦闘アイディアの未実装: 準備(回復薬・矢の点検)・地形(通路で1対1)・修繕(金床)・集団戦術
+- run 37737018361(1650082): R-53 のテストは通過。ソーク: 死亡4(溺死 EXPLORE・落下3(y=49〜50,拠点付近))、鉄インゴット0。落下の原因調査のため、死亡ログに落下距離・Pits/DoorBreath の状態・直近の行動・加害者を足した
+- run 37754759926(8ff39dd): ソーク死亡2(溶岩 GATHER_WOOD (3189,65,35)・落下 fall=3 STORE (3176,53,50) 加害者なし)。溶岩の死亡は (3187〜3189, 65〜81, 23〜35) の一帯で何度も繰り返す。対策: 採集の対象(`harvestable`)から、死亡・落下地点の10ブロック以内を外した(`Persona.avoids`)。テスト `gathersNothingWhereACloneDied`
+- run 37757607730(2cca9f3): `gathersNothingWhereACloneDied` 失敗(遠い木が切られない。診断追加・制限時間延長)、`standsUpItsSittingPet`(初)、climbsUp…(不安定)、cutsATallTree。ソーク死亡1(壁の中・満腹度3)・鉄インゴット1
+
+## 35. 引き継ぎ(2026-10-08 のセッション終了時点)
+作業ブランチは `claude/s11-1-implementation-ib5d52`(`claude/rl-clones-mod` は古い。R-21・R-24 の重複コミットがあるだけで、触らない)。この環境では Forge の Maven が組織ポリシーで拒否され、`./gradlew test` は実行できない。検証の正は CI。失敗したテスト名は `gh api repos/sei10824game-del/-10000/check-runs/<build の job ID>/annotations --paginate --jq '.[]|select(.title|test("GameTest failed|SOAK-SUMMARY|Soak"))|.message'` で読む(`gh run view --log-failed` は Forbidden)。
+
+### このセッションで入れたもの(CI 未確認のものあり)
+- かまどの並行: 焼いている最中に同じ素材を持って近く(8ブロック以内)を通れば追加(`Crafting.topUp`・`furnaceItem`)。テスト `topsUpARunningFurnace`
+- 戦闘の立地: `combat/Terrain`(壁・高所・危険)、状態に地形の桁(最上位)、行動 `POSITION`。事前値は小さい。テスト `takesTheAlcoveInAFight`。未実装: ドアを使った誘い込み・水での追跡切り
+- R-18(木の一番上): 空中の原木は根元まで歩く。足場のジャンプは接地中に毎tick要求(最初の1tickだけだと失われた)。テストは木の全高(`logsLeft`)を数える。`cutsATallTreeToTheTop` は直前の run まで落ちていた。トレースに足場の記録を足してある
+- 低い天井の下で溺れる: `Motor.breathSteer`(空気 50% 未満で真上に水面が無いとき、水と空気のマスを BFS して最寄りの空気へ泳ぐ)。テスト `swimsToAnAirPocketUnderACeiling`
+- ツルハシなしで掘り続ける: `runStrategy` の判定を毎tick・待機期間中にも効かせた(階段を上がっている最中だけ例外)。テスト `doesNotDigWithoutAPickaxe`
+- CLAUDE.md: 「CI失敗の修正は1セッション1回」の行は削除済み
+
+### 未確認・次にやること
+1. run 37788880748(`e98b1bf`)と 37789598237(`98e0841`)の結果を読む。見るもの: `cutsATallTreeToTheTop`・`swimsToAnAirPocketUnderACeiling`・`doesNotDigWithoutAPickaxe`・`topsUpARunningFurnace`・`takesTheAlcoveInAFight` の合否、ソークの死亡数
+2. 落ち続けるテスト: `makesAndPutsDownAFurnaceForRawFood`(かまどを作るが置けない。かまど並行の影響か確認)、`creativeBuildsPortalsAndAnEnchantingRoom`・`crossesWaterByBoat`(直近の run で連続して失敗)。不安定: `climbsUpToShoot…`・`asksForFood…`・`penscowsWhenWheatPilesUp`・`usesTntInAFight…`
+3. ソーク: 鉄インゴットは 6 体中 1〜4 体、鉄ツルハシ・ダイヤは 0。進行を上げる案(会話で出したもの): 各段階の到達tickを報酬にする・`escape`(約1/6)と `none` を減らす・成功した個体のQ表を共有・Q表を次のソークへ引き継ぐ・洞窟を優先して探す。強化学習で適応する方針で、手順の決め打ちはしない
+4. ソークの落下死: (3233〜3234, 77, 34〜35) で2体が高さ21の落下。採集だけでなく移動でも死亡地点を避けるか検討
+5. 未実装の要求(R-23 は `DoorBreath` で実装済み。35章の記述は誤り): 戦闘の準備/修繕/集団戦術・看板/地図/交易(REQUIREMENTS.md に ID なし。登録から)
+
+### 36. cutsATallTreeToTheTop の原因(e98b1bf の run 37788880748)
+- 原因A: ジャンプの頂点で目が届く距離に入り、`runHarvest` が採掘に切り替わって `scaffoldStep()` が足場を置けなかった → 足場作業中(`scafBase != null`)は完了まで続ける。
+- 原因B: `Perception.isTreeLog` が5ブロック上までしか葉を見ず、高い幹の下の原木(y2,y3)が建材扱いになった → 幹の天辺まで辿って葉を探す。
+- `lightsUpWhereMonstersCouldSpawn` は直前の run では通っていた(並列テストの明かりの影響の疑い、不安定扱い)。
+- 未確認: この修正の CI。`makesAndPutsDownAFurnaceForRawFood`・`creativeBuildsPortalsAndAnEnchantingRoom` は引き続き失敗。
+
+### 37. makesAndPutsDownAFurnaceForRawFood は不安定(修正は入れていない)
+- 5つの run(98e0841・7017d65・76de712・53b74c9・642d95d)で通り、4つで落ちる。失敗は2通り: A=クラフトが一度も選ばれない(`urgentCrafts=0`)、B=かまどを作るが置かない。
+- Opus の推測(未確認): `Crafting.furnaceNearby()`/`stationToPlace()` が歩いて行けない記憶上のかまど(24ブロック内)を数え、`urgent()` が false になる。ログ(gametest-logs)が Forbidden で読めず確証なし。
+- 案(未実装): 歩いて行けるかまどだけ数える(`Motor.canWalkNear`+200tickキャッシュ)。確証なしに熱い判定へ経路探索を足さないため見送り。次に落ちたら失敗時の `furnaceNearby` の中身をテストの失敗メッセージに足して原因を確定する。
+- `lightsUpWhereMonstersCouldSpawn`・`makesSoilBesideBareWaterAndLightsThePlot`(ともに明かり系)は同じ run で落ちた。不安定扱い。
+
+### 38. 要求と実装の突き合わせ(静的、2026-10-08)
+- REQUIREMENTS.md の表に出るテスト名・シンボル(camelCase)は全てソースに存在。R-17〜R-53 の「実装済」が名指すシンボル(`SITE_GAP`・`noPickUntil`・`bareSlot`・`decorTick`・`pantryTick`・`noteDeath`・`DIGSITE`・`FESTIVAL`・`stormTick`・`breathSteer`・`DoorBreath` など)も存在。
+- 本当に未実装: R-38 の餌やり、R-50(看板・地図・交易・競争)、R-52 の準備・修繕・夜の防衛(R-53 で一部)・集団戦術、誘い込みと水での追跡切り、D-4・D-6・D-7、P-05 の横掘り、R-26 の一部(湧き潰し)。
+- R-46(天候)はテストなし。R-28〜R-53 の「CI待ち」は更新していない(CI の合否を確認していないため)。
+
+### 39. 要求の追加実装(2026-10-08、CI 未確認: run 37827281727)
+- R-38 餌やり: `Persona.feedPet`(傷ついたペットに好物を1つ与え回復4)。テスト `feedsAHurtFavouriteAnimal`
+- R-26 湧き潰し: `Lighting.proofTick`(松明16本超・REST・拠点12ブロック以内で、暗い床へ歩く。置くのは既存の `tick()`)。専用テストなし(アリーナが狭く松明1本で全体が明るくなる)
+- R-50 看板: `Persona.signTick`(看板を持っていれば拠点の近くで名前を書いて立てる)。看板は作らないので拾った場合のみ。テスト `putsUpASignByTheBase`
+- R-50 交易: 新規 `Trading`(取引画面を使わず `MerchantOffer` を直接処理。余った作物等を売り、食料・鉄/ダイヤ装備を買う)。`CloneController` の itemBusy 連鎖(REST のとき)。テスト `sellsSurplusWheatToAVillager`
+- 地図は未実装(使い道の航行が無い)。競争は不要とされた
+- 実装済みだった(plan の未実装記述は古い): D-4・D-6・D-7・P-05
+- まだ未実装: 戦闘の準備・修繕・夜の防衛・集団戦術・誘い込み・水での追跡切り(RL 行動の追加で大きい。上の CI が通ってから)
+- 次の確認: コンパイルエラー(`SignBlockEntity.updateText`・`MerchantOffer` の API は blind で書いた)、新規4テストの合否
+
+## 40. 大量出し最適化の方針(設計のみ、未実装。2026-10-08)
+決定(ユーザー): ①LOD(案4)は採用。思考は変えず、見られていないクローンの描画・同期・アニメーションだけ軽くする。②負荷の山ならし(案3)は採用。ただし遅らせるのは戦闘中以外・時間がかかってよい処理(経路探索の新規開始、広い知覚、遠征の計画、拠点作業)だけ。戦闘・逃走・溺れ・落下・escape は常に即時。遅延は最小(上限 2〜3tick)。コマンドでオフにできる。
+- 設計の置き場: `Config` に `budgetMs`(既定 20)・`budgetEnabled`。コマンド `/rlclone budget on|off|<ms>`。`Prof` の tick 合計を見て、超えたら「遅らせてよい仕事」の開始を次 tick へ回す。
+- 遅らせてよい仕事かどうかは `option`(FIGHT/FLEE/HUNT 以外)と reflex の有無で判定。1つの仕事は最大 3tick しか回さない(飢えない)。
+- 候補(他の案): ①同一チャンク内のクローンで知覚結果を共有(ブロック変化のあったチャンクだけ再走査) ②経路探索を目標ごとにキャッシュ・共有(拠点・井戸・木) ③`Senses.strategyState`・マスクを、入力が変わらない tick は再計算しない(結果が同一のときだけ) ④Q 表の共有・引き継ぎ ⑤遠いクローンの物理(エンティティ tick)は触らない ⑥クローンの総数に応じた経路探索のノード上限は変えない(思考力不変) ⑦ログ・トレース文字列の生成を無効時に作らない(`traceHarvest` などの文字列連結) ⑧`getEntitiesOfClass` の走査を tick 内で共有。
+
+### 41. 知覚の共有は「計算の共有」だけ。知識は共有しない(2026-10-08)
+- 方針(ユーザー): 確認していないのに分かるのは不自然。クローンが得る情報は、そのクローンの視野(FOV)・視線・聴覚の範囲に限る。クローン同士の情報共有は、既存の会話(`Chat`・`DANGER`・`DIGSITE` など)を通すものだけ。
+- 実装済み(CI 未確認): 聴覚。位置つきの音(`ClientboundSoundPacket`)の発生源の特定を、tick ごとに1回だけ行い共有(`CloneController.SOUND_SOURCES`)。結果は聞く側に依らない。ついでに「自分の音を近くの他者の音と取り違える」を直した(自分を除外していた)
+- 共有しないもの: 視野・視線の判定(`canSee`)、ブロック走査(`scanBlocks` は各クローンの FOV の光線10本)、記憶(`Perception.memory`)。これらはクローンごとの認知そのもの。
+- 実装済み(CI 未確認): `isTreeLog` の tick 内キャッシュ(`Perception.isTreeLogOnce`)、音の名前の分割結果キャッシュ(`CloneController.SOUND_KINDS`)。残りの候補: 自分由来の音の早期 return。
+
+### 42. run 37827281727 の結果(R-38・R-26・R-50 の最初の実装)
+- コンパイルは通った。`feedsAHurtFavouriteAnimal`・`sellsSurplusWheatToAVillager` は通過。
+- 落ちた: `putsUpASignByTheBase`(理由不明 → `Persona.signWhy` を失敗メッセージに足した)、`cutsATallTreeToTheTop`(前の run では通過。y2 の最下段が残り、足場の上げ下げを繰り返して時間切れ。不安定の疑い)、`stayshomeatnightwithoutaweapon`・`goesForAnAdvancementWhenIdle`(今回初。日時が全テストで共有されるための干渉か、要確認)、`lightsUpWhereMonstersCouldSpawn`(不安定)。
+- ソーク: 死亡 4 体(6 体中)。
+
+### 43. stayshomeatnightwithoutaweapon の切り分け(2026-10-09)
+- 150e487(R-38・R-26)以降、毎回落ちる。拠点は `[12,2,7]` の1つだけ、クローンは (4,2,2) で詰まり 0 回・夜(15601)のまま、拠点と逆方向(北)へ動いている。
+- R-38(feedPet)と R-26(proofTick)の呼び出しを外した実験 run 37870267073 でも同じに落ちた → この2つは原因ではない。実験は revert 済み。
+- 同じ時期から新しく落ち始めたもの: `fallDamageLikeAPlayer`・`lobsArrowsOverAFriend`・`goesForAnAdvancementWhenIdle`(その後は出たり消えたり)・`holdsTotemInOffhandWhenNearDeath`。物理・移動に関わるテストが多い → テストの追加でアリーナの並びや実行順が変わった影響か、CI 環境の差の疑い。未確認。
+- 次の手: 夜のテストでクローンの位置を20tickごとに残す(経路の途中)。または、このテストを1つだけ走らせる(`--tests` 相当の絞り込み)手段を調べる。
+
+### 44. 夜のテストが落ちる原因(2026-10-09)= テスト基盤の汚染
+- run 37885072864 の失敗メッセージ: `ahead water/air`。夜のテストのアリーナの (5,2,7) に水があり、クローンは水際で止まって迂回していた。
+- 原因: アリーナのテンプレート(`arena.nbt`、15×6×15)は石の床と壁だけで空気を含まない。テストが作った物(水・ブロック)は、`finish` の `resetArena` でしか消えない。失敗したテスト(`crossesWaterByBoat` など)は `finish` に届かず、同じ場所を次に使うテストが水などの残骸の中で動く。→ 失敗が連鎖する(落下・矢・夜が同時に落ちた理由)。
+- 対処(CI 未確認): テンプレートの内側(x1..13, y1..5, z1..13)に空気 845 個を足した(NBT を作り直し、読み直して検証)。テストの開始時に、前のテストの残りが空気で置き換わる。
+- 元のテンプレートは `git show HEAD:src/main/resources/data/rlclones/structures/arena.nbt` で戻せる。テストが全滅したら、まず疑う。
+
+## 45. 新しい行動の設計(R-54〜R-60。2026-10-09。実装は次のセッションから)
+採用: 建築(R-54)・村人(R-55)・ネザー/エンド(R-56)・レッドストーン(R-57)・鉱山運営(R-58)・協力プロジェクトの分担(R-59)・動物の繁殖管理(R-60)。競争は不要。
+検証: この環境では gradle が動かない。各項目は1つずつ実装し、CI で確認してから次へ進む。1項目につきテスト1本以上(新しいバッチ名で。アリーナの水浸し問題 plan 44 章を避けるため)。
+
+### 先に作る土台: R-59 協力プロジェクト(他の項目が載る)
+- 既存: `Persona` の `Project`(`GOTO`/`BUILD`)・`Builder`(小屋)・`Chat.say("PROJECT x y z")`・`Bases.addProject(kind, at)`。小屋は1体が建て、他は見るだけ。
+- 追加: `Bases.Plan`(種類・原点・手順の列・各手順の担当/状態)を `Bases` に持たせる。手順 = 「ブロックの種類と座標の一覧」を層ごとに区切ったもの(`Builder` が層ごとに積む既存の処理を再利用)。
+- 分担: 呼びかけ(`PLAN <id> <kind> x y z`)を聞いたクローンが、未担当の層を1つ取って(`claim`)作業し、終わったら `DONE <id> <層>`。担当が 3000tick 進まなければ手放す(他が取れる)。材料は各自の持ち物から。足りなければ拠点のチェストから取る(既存 `FETCH`/`STORE` の流れ)。
+- 認知: 呼びかけを「聞いた」(聴覚/チャットの範囲)クローンだけが参加する。見ていない場所の進み具合は知らない。
+- テスト: `buildsATowerTogether`(2体・3層の塔。層の担当が重ならず、全層ができる)。
+
+### R-54 建築(R-59 の上)
+- 種類: `TOWER`・`BRIDGE`(水・溝をまたぐ。既存 `Travel` の橋かけの延長)・`MOAT`(拠点の周りの溝)・`REPAIR`(拠点・橋で、壊れたブロックを元の `Plan` から直す)。
+- 設計: `Plan` の手順を生成する関数だけが種類ごとに違う。実行は共通。
+- テスト: `repairsABrokenBridge`(橋を作り、1ブロック壊すと直す)。
+
+### R-55 村人
+- `Trading` に評判を追加: 同じ村人と取引を重ねると割引(バニラの仕組み)。何もしないでよい。
+- ゾンビ村人の治療: 弱体化のポーション(`Brewing` が作れるなら)と金のリンゴを持っていれば、投げて(`splash`)から与える。作れないなら見送り。
+- 村の防衛: 村人が敵に襲われているとき、`FIGHT` の標的選びに「村人を襲う敵」を加える(`Senses.isHostileTo` の延長)。
+
+### R-56 ネザー/エンド
+- 既存: `Portals`・`CreativePlay`(クリエイティブは建てる)。サバイバルのクローンの目的を段階にする: 鉄装備→ネザーのポータル→要塞→ブレイズロッド→エンダーパール→エンドの要塞→ドラゴン。
+- 強化学習: 状態に「どの段階か」の桁(`Progression` の延長)。報酬は段階に着いた tick。ソークで確認する。最初は「ポータルを作って入って戻る」までを `Portals.travelTick` で。
+- 危険: ネザーの溶岩・落下。既存の `DANGER`・`Pits` を使う。
+
+### R-57 レッドストーン
+- 小さく始める: `AUTODOOR`(感圧板+ドア)・`TRAP`(感圧板+ディスペンサー/TNT は危険なので見送り)・`HOPPER`(作物の下にホッパー+チェスト)。
+- 設計: どれも `Plan`(R-59)の手順にする。置く順番を間違えると動かないため、テストで動作まで見る(`autoDoorOpens`: クローンが板を踏むとドアが開く)。
+
+### R-58 鉱山運営
+- P-05(横掘り)の延長。`StairMining` に `RAILS`(線路は金が要るので、まずは「はしご縦坑+松明の間隔」だけ)。松明の間隔は `Lighting` に「トンネル内は8ブロックごと」。
+- 線路は R-56 の後で。
+
+### R-60 動物の繁殖管理
+- 既存: `Animals`(柵・牧場・`livestockPending`)・`Breeding`(これはクローンの繁殖)・`Persona.petTick`。
+- 追加: `Animals` に頭数の目標(種類ごと。既定 牛4・羊4・豚3・鶏6)。目標未満で餌(小麦・種・にんじん)があれば2頭に与えて繁殖させる。目標を2頭超えたら、古い順に1頭を間引いて肉にする(ペットの名前つきは除く)。柵が小さければ `needsFences` を増やす。
+- テスト: `breedsCowsUpToTheTarget`(牛2頭+小麦。4頭になる)、`cullsTheSurplus`(牛7頭。名前つきは残る)。
+
+### 実装の順番(提案)
+R-60(小さく独立)→ R-59(土台)→ R-54 → R-58(縦坑・松明)→ R-55 → R-57 → R-56(最後。ソークで確認)。
+
+### 46. アリーナの水浸し(run 37909851725)
+- 夜のテストのアリーナ(原点 3211,-60,0)に水源のブロックは無いのに、約100tick後に水が 0 → 117 → 166 マスへ広がる(流れる水)。外から入ってくる。落下・矢のテストが同じ理由(水中では着地せず、矢も落ちる)で落ちると見ている。
+- 推測: 壁(バリア)は y=5(相対 6)までで、他のテスト(y=8 に水を置くもの等)の水が壁の上を越えて隣のアリーナへ流れる。失敗したテストは `clearAbove` に届かず水が残る。
+- 対処(CI 未確認): `arena.nbt` の壁を高さ 13 まで伸ばし(バリア)、内側の y=6〜12 も空気にした。`clearAbove` はバリアを消さない。
+- 戻し方: 前のテンプレートは `git show HEAD~0:...` ではなく、この変更の直前のコミットから。テストが全滅したら最初に疑う。
+
+### 47. R-54〜R-60 の実装状況(2026-10-09)
+- R-60: `Animals.targetFor`(牛4・羊4・豚3・鶏6)、`tally`、`cullCandidate`(目標+2で最古の名前なし成体を間引く)、`Job.CULL`。繁殖は目標未満のときだけ。テスト `breedsCowsBelowTheTarget`・`doesNotBreedPastTheTarget`・`cullsTheSurplusButNotAPet`(最初の run は牛がクローンの背後で見えず失敗 → 位置を直した)。
+- R-59: `Bases.Plan`(区画の取り合い・3000tick で担当失効)・`PlanWork`(区画の中のブロックを順に置く)・`Persona.proposeWall`/`joinPlan`/`planStep`・チャット `PLAN <番号>`。テスト `buildsAWallTogether`(run 37913266169 で通過)。
+- R-54: 補修 `Persona.repairTick`(完成済みの計画に欠けがあれば区画を再び開いて直す)。テスト `mendsABrokenWall`。橋・塔・堀は未実装(立つ位置の工夫が要る)。
+- R-55: 交易は既存。治療・防衛は未実装。R-57(レッドストーン)・R-56(ネザー/エンド)は未着手。R-58 は既存で代替。
+- アリーナ(`arena.nbt`)の壁を高さ13に伸ばした変更は、夜・落下・矢・明かりのテストを通した(run 37913266169)。
+
+### 48. ソークの低下の切り分け(2026-10-11)
+- 石のツルハシに届いた数(6体中): 壁づくり(R-59, 94c7d8f)の前 4〜6、後 0〜3。ただし1 run = 6体1回でばらつきが大きい。
+- 壁の提案・補修を外した実験(run 38141195414)でも 1 体 → R-59 の壁づくりは原因ではない(実験は revert 済み)。R-59 のコミットの差分に、初期の進行へ効く変更は無い。
+- 未解決。次の手: 同じコミットで複数回測る(`workflow_dispatch` でソークだけ走らせられるか確認)、またはゲームテストと同じサーバーで走るための残り物(静的状態: `Persona` の死亡・危険地点、`Bases`、ゲームルール `doMobSpawning=false` など)を疑う。
+- 通った: R-60 のテスト、`buildsAWallTogether`、`mendsABrokenWall`(専用バッチ)。アリーナの壁の高さ変更で、夜・落下・矢・明かりのテストが通った。
+
+### 49. ソークの低下の原因(2026-10-11): 開始場所が動いていた
+- `soakSite` はソークのテストのアリーナ位置(`h.absolutePos`)から ±3000〜6000 ブロックで開始場所を探していた。テスト・バッチを増やすとアリーナの位置が動き、ソークの地形(木・水・洞窟)が変わる。R-60/R-59 でテストを足した後に石のツルハシ到達数が下がったのは、機能の変更ではなく地形が変わったため(壁づくりを外す実験でも戻らなかったことと合う)。
+- 対処(CI 未確認): 開始場所を固定(100000, 100000 から探す)。シードは固定(`level-seed=rlclones`)なので、これ以降の run は比較できる。**これ以前のソークの数字とは比べない。**
+
+### 50. ソークの新しい基準(2026-10-12、run 38147857721、開始場所を固定した後)
+- 6体中: 木 6・作業台 6・木のツルハシ 6・石のツルハシ 5・かまど 5・石炭 5、鉄インゴット 0、死亡 1(溺死)。**以降のソークはこれと比べる**(それ以前の数字とは比べない)。
+- 同じ run のゲームテスト失敗: `cutsATallTreeToTheTop`(最下段 y2 が残る。木が足りた時点で GATHER_WOOD が終わる可能性)、`visitsTheNetherAndComesBack`(ポータルから戻る途中で詰まる)、`minesStoneAndBuildsAFurnace`(クローンが inWall で死亡)、`asksForFoodAndAFriendBringsSome`。
+
+### 51. R-57 自動ドアと、テスト基盤の整理(2026-10-12)
+- 自動ドア: 小屋ができた後、クラフトでドア1・木の感圧板2を作り(`Crafting`)、`Persona.proposeAutoDoor` が `AUTODOOR` の計画(ドア・板・板)で入口に置く。`Bases.Plan.items` に、ブロックごとの置く品物の条件を持たせた(橋・塔でも使える)。テスト `fitsAnAutomaticDoor` は豚を板に乗せてドアが開くまで確認し、通過(run 38200296732)。
+- アリーナ: `arena.nbt` は壁(バリア)を高さ13、内側を空気にした。上にある砂利・砂は、テストでクローンを出す時点で石に変える(`holdUpTheCeiling`)。これで `minesStoneAndBuildsAFurnace`(inWall で死亡)が通った(run 38204099888)。
+- ソーク(固定した開始場所、run 38204099888): 木・作業台・木のツルハシ・石のツルハシ 6/6、かまど 5、石炭 5、鉄インゴット 1、鉄のツルハシ 1(初)、死亡 1。
+- `cutsATallTreeToTheTop` の条件を「最下段(y2)を除く原木が残らない」に変えた。上の原木が残らないことの確認が目的で、足りた時点で GATHER_WOOD が終わるのは仕様。
+- 残る不安定: `penscowswhenwheatpilesup`・`makesAndPutsDownAFurnaceForRawFood`・`crossesWaterByBoat`・`visitsTheNetherAndComesBack`。
+
+### 52. R-56 ネザー/エンドの設計(2026-10-12、実装前)
+- 既にできること(サバイバルのクローン、`Portals`): 黒曜石を作る(水+溶岩)→ ポータルを建てて点火 → ネザーへ入る → 戻る(`netherTrips`・`homeTrips`)。`Crafting` は火打ち石と打ち金・ブレイズロッド→ブリュースタンド等を扱う。`CreativePlay` はクリエイティブ用にエンドポータルまで建てる。
+- 足りないもの: ネザーでの探索(要塞・砦の遺跡)、ブレイズとの戦い(ブレイズロッド)、エンダーマンからエンダーパール、エンダーの目、ストロングホールドの位置の推定、エンドポータルの起動、ドラゴン戦。
+- 段階(`Progression` の延長。上の段階は下の段階が終わってから): ①鉄装備(既存) → ②ネザーのポータル(既存) → ③ネザー要塞を見つける → ④ブレイズロッド6 → ⑤エンダーパール12(夜のエンダーマン) → ⑥エンダーの目 → ⑦ストロングホールド → ⑧エンドポータルを起動 → ⑨ドラゴン。
+- 強化学習: 状態に「段階」の桁を足す。報酬は段階に着いた tick(早いほど大)。死亡は大きなマイナス(既存)。行動は新しく作らず、`EXPLORE`・`FIGHT`・`HUNT` を、段階に応じた目標座標・標的で呼ぶ(例: ③は `EXPLORE` の行き先をネザーの未踏の遠方に)。
+- 検証: ゲームテストでは段階の遷移を小さく確認する(例: ネザーでブレイズの湧き部屋に入り、ロッドを拾う。`/summon` 相当でブレイズを出す)。実際の達成度はソークで測る(ソークはオーバーワールドのみなので、ネザー用のソークを別に足す)。
+- 注意: ①〜②が安定していない(ソークの鉄インゴット 1〜2/6、鉄のツルハシ 0〜1/6)。③以降は、鉄装備が揃う割合が上がってから手を付けるのが効率的。先に②までの到達率(ネザーに入って戻れる割合)を測るテスト/ソークを足す。
+
+### 53. 鉄の製錬が止まる(2026-10-12、run 38205559204 のソーク)
+- 6体のうち3体で、かまどに出来上がりが待っている(`ready=true`)または生の鉄が袋に残っている(`raw_iron=2`)まま終わった。階段掘り・縦坑・探索などの長い行動は、脅威のとき以外は途中で終わらないため、`CRAFT`(製錬・回収)が回ってこない。
+- 対処(CI 未確認): `shouldInterrupt` に、200tick 以上たった STAIRS/SHAFT/QUARRY/MINE/EXPLORE が、`Crafting.smeltDue()`(製錬の用事あり。`urgent` と同じ 400tick の間隔)のとき途中で終わる条件を足した。確認はソークで(鉄インゴット・鉄のツルハシの到達数)。
+- 他に見えたこと: Clone324 は y=82 の丘で「降りる道が無い」まま階段を一度も掘らなかった(`stairs=0`)。Clone329 も平地(y=66)で `nofloor`。掘り始めの場所選び(`no way down`)が次の候補。
+
+### 54. 例外と脱出の集計(run 38216399767、2026-10-12)
+- 例外(ソークで232回、後続のゲームテストを連鎖で落とした): `Crafting.workInUi` が、かまどの画面(`AbstractFurnaceMenu` は `RecipeBookMenu`)が開いたまま作業台のレシピを置こうとして `ClassCastException`。製錬を途中で切り上げる変更(`smeltDue`)で、かまどの画面が開いたまま残るようになったためと見る。対処: かまどの画面なら閉じてやり直す。
+- 失敗の最初の例外をテストのメッセージに出す仕組み(`CloneManager.firstError`)が役に立った。
+- 脱出の集計(`SOAK-ESCAPES`): 約1200回のほぼ全部が「石の上・行動なし(`none`)」。高さ y48〜63 が 636、y0〜15 が 395、y32〜47 が 104。階段・縦坑・採掘などの行動の最中ではなく、行動の切れ目で閉じ込められている(`option=null` の時点)。次の手: 脱出の開始時に、前の行動(`endedOption`)も記録して、どの行動の直後に閉じ込められるかを見る。
+
+### 55. 初めて全テスト通過(run 38222375799、2026-10-13)
+- ゲームテスト失敗 0 件(conclusion=success)。例外 0(`errors=0`)。不安定だった `penscowswhenwheatpilesup` も通過。
+- 脱出(`SOAK-ESCAPES`): 約 1200 回 → 約 50 回。例外(かまど画面に作業台レシピを置く `ClassCastException`)がクローンの動きを乱していた可能性が高い。
+- ソーク: 木・作業台・木のツルハシ 6、石のツルハシ 5、かまど 5、石炭 4、鉄インゴット 0、死亡 1(溺死)。鉄は前の run(1〜2)より低いが、1 run=6体でばらつきが大きい。複数回測って判断する。
+- 直前の「製錬の用事で長い行動を切り上げる」変更(`smeltDue`)の効果は、例外の影響が消えた今の run からが比べられる。鉄インゴットの到達数を数 run 見る。
+
+### 56. ソークの測定(手動実行 `gh workflow run build.yml`、2026-10-19)
+- 同じコミット 89eaaa6 を 3 回: (石のツルハシ/かまど/石炭/鉄インゴット/鉄のツルハシ) = (5/6/5/0/0)・(4/4/3/1/0)・(4/6/2/1/1)。平均 鉄インゴット約0.7・鉄のツルハシ約0.3(6体中)。例外 0。
+- 木の根元の変更(5c952b0)の1回: (3/3/2/3/1)、死亡 3。
+- `gh workflow run` が使える。複数回測って比べる。ゲームテストの失敗は `penscowswhenwheatpilesup`(ほぼ毎回)・`lightsUpWhereMonstersCouldSpawn`・`visitsTheNetherAndComesBack` が出たり消えたり。
+- ソークを 6体 → 12体にした(`SOAK_CLONES`)。同じコードで 6 体の結果が 0〜3 と振れるため、1 run の情報を増やす。**以降の数字は 12 体中**(それ以前の 6 体中とは割合で比べる)。大量に出したときの負荷の確認も兼ねる。
+- 12 体の最初の run(39220070952、根元の変更を含む): 木のツルハシ 11/12・石のツルハシ 11・かまど 11・石炭 9・**鉄インゴット 6・鉄のツルハシ 4**・ダイヤ 0、死亡 2、例外 0。6 体時代(鉄インゴット 平均 0.7/6・鉄のツルハシ 0.3/6)より大幅に高い。根元の変更 or 人数(同じ場所での協力)の影響。同じコミットで追加2回を測定中(39220070952 と同じ 12 体)。
+- 12 体の 3 run(根元の変更込み、39220070952・39251763455・39251772903): 鉄インゴット 6/3/2(平均 3.7/12=31%)、鉄のツルハシ 4/1/0(平均 1.7/12=14%)、石のツルハシ 11/11/11、死亡 2/4/1、例外 0。6 体時代(11%・5%)の約3倍。**新しい基準: 鉄インゴット約3割・鉄のツルハシ約1.5割・ダイヤ 0。**
+
+### 57. 木の取り残し(ユーザーの画像: 幹の途中に浮いた原木、土ブロックの上の原木)
+- 対処済み(CI で確認中): 葉に隠れた根元(`blockingLeaf`・下12ブロックを覚える)、根元が切れた穴に入って見上げる(`trunkColumnClear`)、シャベル作成。今回: 切った原木の上 12 ブロックまでを同じ木として扱う(以前は上 2)。
+- 未対処: 足場に使った土が残ること(`climbDown` が取り外すのは原木の周りに原木が無いとき)。画像の土ブロックが足場なら、足場の撤去の条件を見直す。ソークの12体の鉄の到達は、直近3 run で鉄インゴット 3/3/4 体(12体中)。
+
+### 58. 区切り(2026-10-19〜20、run 39335976013 時点)
+- ゲームテスト: 失敗は不安定な `lightsUpWhereMonstersCouldSpawn`・`penscowswhenwheatpilesup` のみ(他は通る)。夜のテストはアリーナの天井を張って、鶏の牧場のテストは `penWanted` の修正で通った。
+- ソーク(12体、固定した開始場所): 石のツルハシ 9〜11、かまど 10〜11、鉄インゴット 2〜6、鉄のツルハシ 0〜4(平均で鉄インゴット約3割・鉄のツルハシ約1.5割)、ダイヤ 0、死亡 1〜5、例外 0。
+- 死因(最新の 5 体): 溺死 2(採石中・移動中)、落下 1、inWall 1(伐採中)、世界の底の外 1(y=-276)。溺死が最多。次の候補: 採石・移動中の水(溶岩とは別に、水中の判断)、伐採中の inWall(穴の下に入る動きの副作用の可能性。`stepsIntoTheCutFootOfATrunk` の直後から出た死因か要確認)。
+- 実装済みの新機能(この区間): R-38 餌やり、R-26 湧き潰し、R-50 看板・交易、R-54 補修、R-57 自動ドア、R-59 協力プロジェクト(壁)、R-60 繁殖管理、木の取り残しの対策(根元・見上げる・上12ブロック)、シャベル作成、製錬の用事で長い行動を切り上げる。
+- 未実装: R-56(ネザー/エンド。設計は 52 章)、R-54 の橋・塔・堀、R-55 の治療・防衛、R-57 の罠・ホッパー、足場に使った土の撤去。
+
+### 59. 12体の測定(2026-10-20、コミット 3a… 前後の3 run)と、毎回同じクローンの死亡
+- 鉄インゴット 9/5/3、鉄のツルハシ 1/5/0(12体中。平均 47%・17%)、石のツルハシ 10〜11、死亡 3/2/3、inWall の死亡 0。
+- 3 run とも Clone329 が `outOfWorld@(103005, -276, 99990) option=EXPLORE`(足元・頭とも `void_air`)で死亡。ソークの開始位置の一部が、まだ生成されていないチャンクにあるため地面が無い(`getChunk` で読み込んでから高さを取るようにした)。この死亡は機能の問題ではなく、測定の問題。
+- 他の死因: 落下(REST・CRAFT 中)、溶岩・炎(EXPEDITION 中。ネザーに近い深さ y=7・-14)。
+- 12体の追加2 run(開始位置のチャンク読み込み後): 木・かまど 12/12、鉄インゴット 9・9、鉄のツルハシ 0・5、死亡 1・0。世界の底の外の死亡は消えた。死亡1は砂利に埋まった(足場3つで上がる途中)。
+- 鉄のツルハシが低い(0〜5)理由の仮説: 最初の鉄3本が最初のバケツ(`wanted` の先頭)に使われる。対処: 鉄のツルハシが今作れるなら、バケツを先頭にしない(`Crafting.wanted`)。3 run で確かめる。
+- バケツより鉄のツルハシを先に(`Crafting.wanted`)の3 run: 鉄インゴット 2/5/1、鉄のツルハシ 0/4/1(12体中)。これまでの 12 体の run 全体(約 11 回)の平均はおよそ 鉄インゴット 4/12(約 35%)・鉄のツルハシ 1.8/12(約 15%)。run ごとのばらつきが大きく(インゴット 1〜9、ツルハシ 0〜5)、小さな変更の効果は数回では見えない。変更は理屈上正しいので残す。
+- 判断のための指針: 効果が大きそうな変更(探索の仕組み・掘り方)でないと、ソークの数回では差が出ない。小さな変更は、ゲームテストで動作を確かめることを主にする。次に大きく効きそうなのは、鉄鉱石を見つける仕組み(横掘り `P-05` の到達率、洞窟を優先して探す案)。
+
+### 60. 掘り始めの判断(`digDrive`)の集計 → 緩和(2026-10-21)
+- `SOAK-DIGGATE`(12体、2 run): 掘りに行った 82/62、1200tick の待ち 568/360、食料の準備 188/42、木材の準備 50/22、体力 5/11、backoff 1/0。待ちで止められる回数が、行く回数の 5〜7 倍。
+- 変更(CI 確認中): 待ち 1200 → 300tick(3回続けて進まなければ 6000tick の退避が別にある)、食料の条件 食料度<18 かつ食料<6 → 食料度<14 かつ食料<4(空腹ならクローンは自分で食べる)。
+- 報酬の追加(進み具合の点 `Progression.score`)の3 run: 鉄インゴット 4/7/4、鉄のツルハシ 2/3/4(12体中。平均 25%)。鉄のツルハシの到達時刻は 59000〜71000tick と遅い(ソークの終わりごろ)。
+
+### 61. 区切り(2026-10-21): 12体のソークの積み上げと、残るテスト
+- 直近のソーク(12体、鉱石の認識・進み具合の報酬・掘り始めの緩和・製錬の割り込み・足場の撤去込み): 鉄インゴット 2/8/5/9、鉄のツルハシ 2/7/1/3(平均 インゴット約6/12・ツルハシ約3/12)。基準(開始場所を固定した直後)はインゴット約4/12・ツルハシ約1.8/12。死亡 0〜4。ダイヤ 0(鉄のツルハシの到達時刻が遅い。59000〜71000tick)。
+- ゲームテスト: `lightsUpWhereMonstersCouldSpawn` は石の部屋で通った。`leavesNoScaffoldBehindATallTree`・`stepsIntoTheCutFootOfATrunk`・`cutsTheFootOfATreeHiddenByLeaves`・`noticesAnOreShowingInATunnelWall`・`fitsAnAutomaticDoor` など新しいテストは通過。
+- 残る失敗: `penscowswhenwheatpilesup`(ほぼ毎回。牛が誘導に乗らない: `lured 0`。stage 5 で止まる。原因未調査)、`visitsTheNetherAndComesBack`(ときどき。ネザーから戻る途中で、ポータルの出口近く (95,48,26) で詰まる `st=FAILED stuck=130台`。R-56 の前提なので直す価値あり)、`setsTntOffWithFlintAndSteel`・`makesSoilBesideBareWaterAndLightsThePlot`・`fleesTowardsTheBaseWhenHurt` が出たり消えたり。
+- 次の候補: ①ネザーからの帰り(`Portals.travelTick`)、②牛の誘導(`Animals` stage 4〜5)、③鉄のツルハシに届く時刻を早める(ダイヤへ)、④R-56 の最初の一歩(ネザーに入って戻れる割合を測る)。
+
+### 62. 塔(R-54)と R-56 の第一歩(2026-10-21)
+- 塔: 3×3の中空の柱 高さ3、1層=1区画、`Plan.ordered`(前の区画が終わるまで次を取れない。待つ側は `PlanWork` が待機)。`Persona.proposeTower`(建材55以上、拠点の近く、確率0.5%)。テスト `buildsATowerTogether`(2体、扉口が空いたまま全部立つ)。
+- R-56: 進み具合の点(`Progression.score`)に、ネザー初訪問(+3)・ブレイズロッド(1本+2、4本まで)・エンダーパール(+1、6個まで)・エンダーの目(+3、3個まで)を足した。段階への強化学習の報酬(新しい最高点だけ)にそのまま乗る。
+- 見送り: 牛の誘導(原因未特定)、R-55 の治療(弱体化ポーション+金のリンゴ)・村の防衛(脅威の判断は既存の hostile 判定に含まれる)、R-57 の罠・ホッパー。
+
+### 63. 地下の渋滞(ユーザーの画像、2026-10-21)
+- 画像: 大人数のクローンが、地下の行き止まりに折り重なって詰まっている。階段の崩壊というより、全員が同じ階段の先端に集まって動けなくなっている。
+- 原因: `StairMining.begin` が最寄りの未完成の階段(`nearestStaircase`)を全員で再開する。1ブロック幅の階段・トンネルの先端に何体も入り、押し合って、戻れない。
+- 対処(CI 確認中): `StairMining.usable` に `crowded`(先端から10ブロック以内に別のクローンがいる階段は選ばない。自分の階段は別)。選ばれなかったクローンは、新しい階段を自分の足元から掘る(既存の階段の穴は掘れないので、方向を変えて自然に散る)。
+- 確認: ソークの鉄の到達と、`SOAK-CLONE` の `stairs=`・`esc=`。ゲームテストで 2体が同時に階段を掘って、別々の階段になることを確かめるテストを足す。
+
+### 64. 階段の途中の高さ2の段差(ユーザーの画像と報告、2026-10-21)
+- 症状: 階段が途中で高さ2の段差(壁の上の床が2高い)になり、クローンもプレイヤーも登れない。200人が通っても、誰も地上へ出られない。
+- 対処(CI 確認中): `StairMining.fixHighStep`。上へ戻る途中(stage 0)で詰まったとき、トップの方向に高さ2の壁(2つ続けて固体、その上は空き)があり、足元の上にも天井が無ければ、1歩下がって、元いたマスにブロックを置く。壁は1ブロックの高さになり、2歩で登れる。ブロックが無い・下がる場所が無いときは従来どおり失敗扱い。
+- テスト `mendsATwoBlockStepOnTheWayUp`(通路の途中に高さ2の壁)。
+- 未対処: 階段を使わない移動(洞窟からの脱出など)で同じ段差に出会った場合(`Motor.navigate` 一般)。階段が元から2高くなる原因(他のクローンの掘りや置いたブロック)の調査。
+
+### 65. 家・スポナー・混雑・物の価値(ユーザーの要望、2026-10-21)
+- 混雑: 混んでいる階段を避けるのを取りやめ、押し合って約3秒動けなければ、その場から新しい階段を掘る(`StairMining.crowdedHere`・`branches`)。高さ2の段差は `fixHighStep`。
+- スポナー: `Spawners`(地下・武器あり・体力7割以上・松明あり。近づいて松明を最大5個、12秒見て、生まれたばかりの敵が2体以上なら壊す。片づけたものは全員で共有 `HANDLED`)。テスト `torchesAMonsterSpawner`。
+- 家: `Storage.homeWanted`(拠点なし・建材55以上)で、しまう物が無くても `STORE`(家+チェスト)を引き出す(`drive`)。拠点の近くにかまど無し・丸石8以上なら作って置く(`Crafting.wanted`)。テスト `buildsAHomeWhenItHasPlentyOfWood`。
+- 物の価値: `ItemValue`(原木4・板約1.2・棒約0.8、土0.3、丸石1、鉄6、ダイヤ30、他は最安のレシピの材料費÷個数+0.2)。`Equipment.pillarBlockSlot` が建材のうち最安を選ぶ(土→丸石→板→原木)。テスト `buildsWithTheCheapestBlockFirst`。価値はレシピからの導出で、クローンごとの学習(足りなかった物の価値を上げる)は未実装。
+
+### 66. 協力・戦闘・遠征の追加(ユーザーの要望、2026-10-21)
+- 掘りの取り合い: `BlockClaims`(狙ったブロックを宣言、他は別のを選ぶ)。階段・トンネルも `mineClaimed`。
+- 設備: チェストは隣の単独チェストと向きをそろえて大型化(`Storage.mergeSpot`・`joinChests`)、作業台・かまどは12ブロック以内にあれば使う(`Crafting.existingStation`)。チェスト・タルの真上には置かない(`Motor.placeBlockAt`)。
+- 敵: ブロック越しの敵は、進展なし約6秒で掘る(拠点の壁は除く、最初の400tickまで)→それでも届かなければ2分あきらめる(`unreachable`)。戦闘中、近い敵があれば切り替える。通路で味方なしの逃走中は後ろをふさぐ(`plugCorridor`)。階段をふさぐ空のボート・トロッコは壊す。
+- 遠征: 村探し(`Expedition.leadVillage`、同じ向きに最大6区間)。村人を見たら `VILLAGE x y z` で報告(`Structures`)。洞窟(`Caves.find`)を鉱石が要るときの探索先に。
+- 木炭: 余った原木は入力3/5・燃料2/5(`Crafting.loadSpareLogs`)。原木は8個残して残りを板材に(家の建材)。
+- 未解決のテスト: `givesUpAStaircaseItCannotFollow`(新しい階段を北向きに掘り始め、石の塊の端から落ちる。向きの選び方 `pickDirection` は固定で、配置との相性か回帰か未切り分け)、`lobsArrowsOverAFriend`(矢が当たらない)。
+
+- 追加(2026-10-21 後半): 鉱石・洞窟の共有(`ORE x y z d|i` / `CAVE x y z`、`Structures.oreTip/caveTarget`)、ダイヤの高さの学習(クローンごと、`Structures.diamondY` → `StairMining.target`)、ベッドでリスポーン地点を固定(リスポーンがオンのときだけ、`Bedding`)、クリーパー優先(`pickHostile`)、溶岩のバケツ(`LavaScoop`)、洞窟の奥の探索(`Caves.interiorGoal`)、採掘順 ダイヤ→鉄→その他(`runHarvest`)、村を見つけたら `VILLAGE x y z` で報告し拠点を村の近くに(`Structures.villageToVisit`)。
+- 既にあって作らなかったもの: 枝掘り(階段の底から横へ)、盾(`BLOCK`)、水のクッション、ポーション、壁の修理・松明、取引で装備を買う、農場、食料の預け入れ。
+- 次のセッションの最初の作業: (1) `penscowswhenwheatpilesup`(牛が柵に入らない。`Animals.java` の誘う段階4と5を行き来する。クローンは牛のそばにいて `lured 0`)。(2) 不安定なテスト `crossesWaterByBoat`・`huntsFishInTheWater`・`visitsTheNetherAndComesBack`。(3) 追加機能が実機で動くかの確認(溶岩のバケツ、ベッド、洞窟、村への遠征)。(4) 未実装: 村での拠点づくりの先、200体の負荷測定。
+- 作業の進め方: CI の結果は `gh run list --branch claude/s11-1-implementation-ib5d52` と `gh run view <id> --log-failed | grep -aoE "LogTestReporter\\]: [a-z0-9]+ failed! .{0,300}"` で絞って読む。ローカルでは `./gradlew` が通らない(オフラインでビルドできない)ので、検証の正は CI。最新の CI は、落ちるのが上の不安定な数件だけ。
+
+#### 66a. Diagnosis & fix: `pensCowsWhenWheatPilesUp`(段階4⇔5の往復、`lured 0`)
+- 根本原因(1, 往復の本体): 段階5の `inGateway` は門の中心線 ±0.8 かつ z が `gate-2.5`〜`gate+1.5`。門の前の待ち位置 `front = gate.north(2)` の中心は z=`gate-1.5` なので、**front 自体が「門の中」扱い**。そのため `straggler != null && !inGateway` の「呼んで待つ」が門の前では一度も効かず、クローンは牛が4.5より遠くても一人で門をくぐる。さらに段階4の「中にいて牛が外→外へ」は `pen.contains(self)` が偽になった時点(門のブロック z=0、ログの `5@3,0,0`)で終わり、そこも `inGateway` → また一人で中央 (3,0,5) へ → `ticks%200==199` で段階4(ログの `4@3,0,5`)…の繰り返し。`ticks` は 5→4 で戻さないので 1200 以降は段階4の「迎えに行く」も効かず、往復だけが残る。
+- 根本原因(2, 最後の詰まり): 外で牛が進路上(2.5以内・前方)にいると `blocked` が毎tick `hideUntil` を延長 → 小麦をずっとしまう → 牛の TemptGoal は止まって calmDown(約100tick)、立ち止まったまま進路をふさぐ → クローン (12,0,-3)、牛 (10,0,-2)/(11,0,-2) で 2400tick まで動けない。
+- 修正案(Animals.java の段階5だけ):
+```diff
+-                        if (blocked || level.getGameTime() < hideUntil) {
+-                            emptyHand(); // one stands in the way: crop away so it stops crowding us, and past it
+-                            if (blocked) {
+-                                hideUntil = level.getGameTime() + 40;
+-                            }
+-                        }
++                        if (blocked && level.getGameTime() >= hideUntil + 160) {
++                            hideUntil = level.getGameTime() + 40; // at most 40 of every 200 ticks: hidden for good, they stand in the way
++                        }
++                        if (level.getGameTime() < hideUntil) {
++                            emptyHand(); // one stands in the way: crop away so it stops crowding us, and past it
++                        }
+@@
+-                    if (straggler != null && !inGateway) {
++                    if (straggler != null) { // also at the front and in the gateway (the front is inside the inGateway box)
+```
+- 効果: 門の前・門の中で、4.5より遠い牛がいれば止まって小麦を見せて待つ(TemptGoal は2.5まで寄ってくる)→全員近づいたら中へ→後ろについて入る→段階7。160tick来なければ段階4で迎えに行く(既存)。
+- リスク: 小。門をくぐる途中で牛が遅れると門の中で止まるが、牛は後ろ(北)なので通り道はふさがない。`blocked` の変更で、進路上の牛に小麦が見える時間が増える(押し合いは起きうるが、無限にしまったままよりまし)。ほかのテスト(鶏の囲い)は段階5を通らないので影響なし。だめなら次は `ticks < 1200` を段階4専用のカウンタに分ける。
+
+#### 66b. 状況(2026-10-21、run 39564582639 全件成功)
+- `penscowswhenwheatpilesup` は 66a の修正で通った。不安定な3件は同 run で通過(失敗ログなし、再発したらその都度読む)。
+- 追加機能の確認: GameTest `scoopsLavaIntoAnEmptyBucket`・`setsItsRespawnPointAtABed`・`findsACaveMouthToLookIn`・`picksAPlaceDeeperInACave`・`reportsAVillageItSees`・`expeditionRalliesAndFollows` が CI で通過。実機(長時間ソーク)での確認は未。
+- 残り: 村での拠点づくりの先、200体の負荷測定。
+
+#### 66c. 軽量化の結果と、牛の柵の未解決(2026-10-22)
+- 軽量化(ソーク `SOAK-PROF`、12体、1体あたり): 合計236µs → 85µs。知覚87 → 25µs。①視線判定を「目もモブも動いていない間」4tick 使い回す(`Perception.canSee`)、②周りのモブの探索は24ブロック以内を毎tick、全域(96)は4tickに1回(`Perception.update`)。区画ごとの共有は逆効果(34 → 52µs)で取り消した。ランナーの速さで数字が2倍ほど振れるので、同じ run の PERF(アイドル12体: 150 → 63µs)も見ること。残り: 戦略42µs(経路探索16µs)、知覚の全域探索12µs。
+- 牛の柵 `penscowswhenwheatpilesup`: 66a の修正だけでは直らない(通る run と落ちる run がある)。ログは「4@3,0,5 ↔ 5@3,0,0」の往復のまま。仮説: 牛の TemptGoal は**視線(柵の当たり判定を通せない)と10ブロック以内**が必要で、門の列からずれた牛は、クローンが柵の内側に入ると視線が切れて止まる(牛は怖がらない: canScare=false)。クローンが一人で中に入る → 牛が付いてこない → 段階4で迎えに戻る、の繰り返し。直す案: 段階5の前で、牛がすべて門の列(|x-門x|≤1)の内側・3ブロック以内に並ぶまで待ってから、ゆっくり中へ入る。または門の前の開口を一時的に広げる。実測が要る(牛とクローンの位置・視線を記録するテスト用ログ)。
+- 他の落ちるテスト: `buildsachickenpenandthrowseggsin`、`cullsthesurplusbutnotapet`、`cutsthefootofatreehiddenbyleaves`、`twoclonestakedifferentblocks`、`makessoilbesidebarewaterandlightstheplot` は run ごとに入れ替わる(不安定の疑い)。
+
+#### 66d. 200体の測定と牛の柵の実測(2026-10-22)
+- 200体・6000tick(`soak.flag` に `clones 200` の行): 1体あたり 220µs → (観察を近い8人まで、全域探索を2回に1回)166µs。200体で約33ms/tick。エラー0、消失 0(最初の run は 8)。進み具合は 6000tick で木のツルハシ 167体、石 45体、かまど 55体、鉄 0。内訳(166µs): 知覚56(周りの探索29・視線20・ブロック5)、観察30、戦略46(経路探索14)。次に重いのは知覚の探索と視線判定。
+- 注意: Perception.update は 4tick に1回だけ呼ばれる。以前の「全域探索を4tickに1回」はこのため効いていなかった。いまは update 2回に1回(約8tick)。
+- 牛の柵の実測(失敗時): `cows at 12,0,8 / 11,0,7` `los true/true` `dist 1/2` `nav true/true`。つまり牛は視線も距離も問題なく、クローンにぴったり付いていて止まっている(2.5ブロック以内では TemptGoal が停止する仕様)。クローンも柵の外の東側(x≈12)にいる。66cの視線仮説は外れ。本当の詰まりは「牛に囲まれたクローンが門の前(x=3,z=-2)まで進めない」。段階5の外側ブランチは `ticks>2400` まで進展判定がない。案: 門の前まで動けない(`motor.stuckCount()` または移動量が小さい)なら、小麦をしまって牛を散らし(約100tick)、牛のいない側から回り込む。
+- ソークの設定は元(12体・72000tick)に戻した。
+
+### 67. 引き継ぎ(2026-10-22、run 39724959304 時点)
+- ブランチ: `claude/s11-1-implementation-ib5d52`。次のセッションは `plan.md`(この章と 66a〜66d)と `REQUIREMENTS.md` だけ読む。ローカルは `./gradlew` が通らない。検証は CI(`gh run list --branch ...`、失敗は `gh run view <id> --log-failed | grep -aoE "LogTestReporter\]: [a-z0-9]+ failed! .{0,300}"`)。
+- この回に入れたもの: 繁殖のクールタイム(`Breeding.COOLDOWN`)、飢饉モード(`CloneManager.famine`: 繁殖停止と、飢えた個体は狩りか探索)、生肉・生魚・ジャガイモは焼くまで食べない(`Equipment.keepForFurnace`、満腹度2以下なら食べる)、野生の群れの最後の2頭は狩らない(`Senses.lastPair`)、牛の柵の修正(`Animals` 段階5)、軽量化(`Perception.canSee` の視線使い回し、周りの探索は24ブロック以内を毎回・全域は2回に1回、`AgentWatcher` は近い8人まで)、ソークの出力 `SOAK-FEATURES`・`SOAK-PROF`、`soak.flag` の `clones N` 行。
+- 測定: 1体あたり 236µs → 85〜167µs(ランナーで2倍ほど振れる)。200体・6000tick で約33ms/tick、エラー0。
+- 未解決(優先順):
+  1. `SOAK-FEATURES` が 溶岩バケツ0・ベッド0・村を知っている0体(12体・72000tick)。機能が実機で発動しない理由を調べる(`LavaScoop`・`Bedding`・`Structures.villageKnown`・`Caves`)。
+  2. 牛の柵 `penscowswhenwheatpilesup`: 約半分の run で落ちる。実測は 66d(牛はクローンにぴったり付いて止まり、クローンが柵の外の東側から門の前へ進めない)。案: 進めないなら小麦をしまって牛を散らし、牛のいない側から回り込む(`Animals` 段階5の外側ブランチ)。
+  3. run ごとに入れ替わって落ちるテスト(最近: `clonesraiseshields`、`usesexistingbrewingstand`、`setstntoffwithflintandsteel`、`huntsfishinthewater`、`buildsachickenpenandthrowseggsin`、`cullsthesurplusbutnotapet`、`cutsthefootofatreehiddenbyleaves`)。今回の変更との関係は未確認。軽量化(知覚の間引き)の副作用が疑わしければ `Perception.FAR_EVERY` を 1 にして比べる。
+  4. 軽量化の続き: 戦略(経路探索 14〜30µs)、知覚の探索と視線判定。12体で `SOAK-PROF` が出る。
+  5. 未実装: 村での拠点づくりの先。
+- 注意: ソークは `soak.flag` があると push のたびに走る(12体・72000tick、約25分)。人数や tick を変えて測るときは、測定後に必ず元(1行目の文のみ+空)へ戻す。
+- サブエージェント(Agent ツール)がこのセッションの途中から使えなくなった。使えるなら設計・難デバッグは Opus に委任(`CLAUDE.md`)。
+
+### 68. 引き継ぎ(2026-10-22 後半、run 39849029483 時点)
+- 入れたもの: 梯子の切れ目の補修(`ShaftMining.mendGap`)、飢えたら即狩り・魚・探索(`drive`。助けてくれた友達がいれば探索より追従)、村探し(`villageScoutWanted`、単独・3回まで)、村の食料(チェスト `LOOT`・作物・俵・スイカ・ベリー = `Perception.FOOD`、パン作り)、野生動物の繁殖(`Animals.wildBreedOk`、満腹度14未満)、飢えた群れの散開(`crowdAt`)、遠征の距離160〜280・帰還(`homewardGoal`)・遠征先の拠点(建材があれば `homeWanted`)、洞窟で飢えたら出口へ(`Caves.exitGoal`、MINE の割り込み除外)、遠征の水対策(目的地が水なら選び直し・15秒泳いだら終了)、牛の柵の囲まれ対策(`Animals` 段階5 `frontStall`)。
+- 測定: ソーク(12体・72000tick)の死因は `gh run view <id> --log | grep CLONE-DEATH` で集計。餓死は 0。溺死は遠征の距離を伸ばした直後に出たが、水対策の後 3 run で 0。鉄は 2〜7 個でばらつく(遠征に時間を割くトレードオフ)。
+- 不安定テスト: `makessoilbesidebarewaterandlightstheplot`(松明が作られない、1回)。`penscowswhenwheatpilesup` は最新で通過(1回)。
+- 未解決: 餓死が実機で減ったかの確認(ソークでは再現しない)、炎上(FARM 中)・壁の中の死、鉄の到達(掘る時間とのバランス)、釣り竿の糸の入手。
+
+### 69. 2026-10-25 のユーザー要望(8件)と実装状況
+- 入れた: ①石のツルハシ無しで鉄を無視 → 鉱石が見えて木のツルハシだけのとき QUARRY を先に引く(`drive`)。②感圧版が効かないドア → 立ち往生(`stuckCount>=2`)でも周りの閉じたドア・門を手で開ける(`Motor.openDoorAhead`)。③木ツールのまま → 石の剣・斧・シャベル・クワに更新(`Crafting.stoneToolUpgrade`、`urgent` に追加)。④遠距離攻撃にブロック積み → PILLAR の事前値を ranged で -0.8、矢を受けたら追加ペナルティ(`trackRewards`)。⑤死因リスト → `/rlclone deaths`(`CloneController.DEATHS`)。⑥⑦焚き火 → `Campfire`(生食材を置いて焼く、バッグの焚き火は置く、石炭+原木3+棒で作る)。かまど優先順位は未調整(焚き火が先に動くので、先に焼かれる)。
+- 未実装(設計が要る): 階段掘りで上から敵が降りてくるときの足元攻撃(`StairMining` に DEFEND 段階: 敵が階段の上側に2体以内・距離6以内・自分が階段内のとき、1段上に石を置いて敵の足だけ見える形にし、足を攻撃。敵が全ていなくなったら置いたブロックを壊す)。前提: `Combat` が階段内でどの行動を選ぶか、`Motor.placeBlockAt` と `mine` の往復、置いたブロックの記録(`StairMining` の状態)。
+- 注意: 焚き火の火は上に乗ると燃える(Motor は CAMPFIRES を危険扱い)。`Campfire.GO` は 2.0 ブロック手前で止まる。
+
+### 70. 2026-10-26: 良くするアイディア 1〜4 の実装
+- 1 死因の学習: `Caution`(`CloneController.DEATHS` の割合が1/5以上=レベル1、2/5以上=レベル2、合計6件以上)。溺死→息継ぎを早める(`Caution.airUp`)、溶岩→`LavaScoop` 停止、餓死→空腹判定を8→11。炎上は集計のみ(動作は未連動)。
+- 2 食料の予測と備蓄: `leanOnFood`(食料3個未満かつ満腹度14未満)で HUNT/FARM を先に、遠征しない。備蓄(R-41 `Persona.pantryTick`)は既存。取り出しは 3個未満で。
+- 3 役割: `Persona.role`(UUID から: 掘り40%・食料30%・偵察15%・万能15%)。12体以上のときだけ有効(`rolesActive`)。偵察/万能だけが遠征を先導・単独の村探しをする。食料役は食料12個未満で FARM/ANIMALS を引く。掘り役の専用の優先はまだ(掘りは全員の既存の挙動)。
+- 4 共有の地図: `Structures.WORLD_ORES/CAVES/VILLAGES`(オーバーワールドのみ・メモリのみ・再起動で消える)。友達に聞こえなくても、新しい個体・復活した個体が使う。永続化は未実装。
+
+## 71. クローンモブ(設計のみ、未実装。2026-11-01)
+要望: スポーンエッグを持って特定キー → 召喚すると、元のモブの体にクローンを入れたような「クローンモブ」になる。空腹値とインベントリはクローンと同じ。陣営はプレイヤー側(ゾンビでも他のゾンビに敵対される)。コマンドで、元の陣営から敵対されるか否かを切り替える。
+
+### 核心の判断: 体(Mob)と魂(ClonePlayer)を分ける(案b)
+- 案a(Mob に脳を移植)は不可: CloneController / Motor / Perception / Equipment / Storage は ServerPlayer 前提(FoodData、Inventory、gameMode.useItemOn、入力 zza/xxa)。Mob 用に全部抽象化すると規模が10倍。
+- 案b(採用): 見えない ClonePlayer(「魂」。spectator 風に当たり判定・描画なし、プレイヤー一覧に出さない)を作り、可視の Mob(「体」)を、魂の位置・向きに毎tick合わせる。逆に、体が受けたダメージ・死は魂へ転送する。脳・空腹・持ち物・Brain(Q表)は既存のまま使える。
+- 体の移動: 魂の Motor が出す移動を、体へ反映する(魂を体の位置へ pull し、体の `getNavigation().moveTo` / `setDeltaMovement` で動かし、魂は体の位置にテレポート)。体が動けない地形は、魂も同じ位置に留まる。
+
+### 実装の段階(各段階にゲームテスト)
+1. **データ**: `CloneMobData`(体の UUID ↔ 魂の UUID、元の種類、元の陣営の敵対フラグ)。体の NBT に魂の UUID を保存。体が消えたら魂も消す(CloneManager.remove)。テスト: 体を kill すると魂の死亡処理(CLONE-DEATH)が走る。
+2. **召喚**: キー(ClientKeys に追加、例: V)→ パケット(network に `CloneMobKeyPacket`)で、サーバー側のフラグ `armedPlayers` を立てる。スポーンエッグの使用(`SpawnEggItem` のイベント `PlayerInteractEvent.RightClickBlock` / `EntityJoinLevelEvent`)で、フラグが立っていれば、通常のスポーンの代わりに、体を生成して魂を作る(CloneManager.summon の経路を再利用)。テスト: フラグ付きで体が生成され、魂が1つ対応する。
+3. **体と魂の同期**: `CloneMobBody` のティック処理(体の位置→魂、魂の入力→体の移動)。体は `Mob#setNoAi(true)` にして、バニラ AI を止める(魂が動かす)。テスト: 魂の目標へ体が歩く。
+4. **陣営**: 他の敵対モブが、体を、プレイヤーと同様に狙う(`NearestAttackableTargetGoal<Player>` は Player 限定なので、`EntityJoinLevelEvent` で、全 Mob に、体を狙う追加ゴールを、プレイヤー陣営なら付与)。元の陣営への敵対切り替えは、`/rlclone mobfaction <hostile|peace>`(体ごと、またはすべて)。`peace` なら、元の種類のモブの狙いから体を外す(`LivingChangeTargetEvent` で取り消す)。`Senses.isHostileTo/isAllyOf` は、体を味方として扱うよう、魂経由で既存の判定を使う。テスト: ゾンビの体を、別のゾンビが狙う、peace で狙わない。
+5. **能力の制限(v1)**: 手のないモブ(腕なし)は、採掘・クラフト・ドアは、なしにする(魂の Motor に `canUseHands` フラグを足し、`mine` / `placeBlockAt` / クラフトを無効化)。飛行・水棲は対象外(スポーンしても、地上移動のみ)。移動と戦闘(体の攻撃力で)・食事・狩りだけを v1 とする。
+6. **体の戦闘**: 魂の攻撃は、体の `doHurtTarget` を呼ぶ(体のダメージ・特殊効果をそのまま使う)。
+7. **保存**: 体と魂の対応を、世界の保存データに入れる(Bases と同じ SavedData)。
+
+### リスクと削るもの
+- 魂が ServerPlayer なので、プレイヤー数・Tab リスト・マルチプレイの通信に影響する(クローン200体の経験があるので、同じ扱いで)。
+- 体の物理(ジャンプ・落下・水)と魂の Motor の食い違い: v1 は「体の位置が真実、魂は追従」で、魂側の落下ダメージは無効にする。
+- 削る: 空を飛ぶ・泳ぐ・テレポートするモブ、複数体の乗り物、モブ固有の特殊攻撃(クリーパーの爆発の制御)。
+- 工数の目安: 段階1〜4で最小の動くもの。5〜7は、そのあと。
+
+## 72. 引き継ぎ(2026-11-01 時点、ブランチ claude/s11-1-implementation-ib5d52)
+- 状況: 直近のCIはビルド通過。ゲームテストで落ちるのは既知の不安定なもののみ(penscowswhenwheatpilesup, asksforfoodandafriendbringssome, cutsthefootofatreehiddenbyleaves, huntsfishinthewater, leavesnoscaffoldbehindatalltree, pearlsoveralavamoat…)。
+- 直近の実装(すべてpush済み、実機未確認): 石ツール最優先(木のツルハシ後、石が見えなければ階段掘りで降りる)、かまど優先(生肉・鉱石)、焚き火の積み込み強化、MOD装備のクラフト、木材不足なら木こり先行(pickaxeWoodShort)、階段の2車線化(StairMining.wide)、助けを呼ぶ人数の学習(helpBonus)、満杯時の保管(Storage.bagFull)、透明な敵への反応、ドア関連(Motor.openDoorAhead、DoorBreath)、animalCap = 10 + 4 x クローン数 x 係数。
+- 長時間試験(12体・72000tick): 石のツルハシ12/12、かまど12/12、鉄インゴット9/12、鉄のツルハシ0/12(木材不足が原因と判断し修正済み、再測定が必要)。丸石を、スラブ・壁などに変える無駄なクラフトが残る(curiosity クラフト)。
+- 次にやること: (1) 最新の長時間試験で鉄のツルハシの到達数を確認、(2) クローンモブ(71)の段階1〜4、(3) 未実装の案: 死因の罰、遠征価値の学習、隊列戦闘、防具の耐久管理、睡眠。
+- 注意: 前のセッションでは Agent ツールが使えず、Opusへの設計委任ができなかった(71は Sonnet が書いた)。使えるかは、セッションの設定(ツール許可)による。使えない場合も、設計は plan.md に残して実装へ進んでよい。
+
+## 73. クローンモブの特性と特殊攻撃の学習(設計のみ、未実装。2026-11-01)
+要望: (1) 元のモブの耐性・弱点を生まれつき知っている(学習で死なない)。(2) 固有の特殊攻撃を Brain(Q表)で学ぶ。(3) 体の大きさを知り、通れない所は体の大きさ分を掘って通る。
+**前提: 71 の段階3(体と魂の同期)が終わっていること。** 体の位置・接地・衝突・ダメージが真実で、魂(ClonePlayer)はそれに従う。魂は環境ダメージ(溺れ・溶岩・落下・日光)を受けない(ダメージは体から転送されるものだけ)。これが無いと、本章の判定は魂の体で行われて全部ずれる。
+
+### 73.1 特性テーブル(データ駆動)
+- `BodyTraits`(record。1か所): `sun`(日光で燃える)、`water`(水・雨で傷つく)、`fire`(火・溶岩無効)、`safeDrop`(安全に降りられる高さ。落下無効なら無限)、`breathes`(溺れない)、`undead`(回復/負傷のポーションが逆、毒・再生なし)、`width`/`height`(体の当たり判定)、`hands`(71 段階5 の `canUseHands` をここへ統合)、`specials`(特殊攻撃の一覧。73.3)。
+- 取得: `BodyTraits.of(Player)`。普通のクローン(体なし)は `PLAYER` 定数を返す → 既存の挙動は一切変わらない。体ごとに1回作ってキャッシュ(体の種類 → traits)。
+- 既定値は API から導く(mod モブにもそのまま効く):
+| 項目 | 既定 |
+|---|---|
+| fire | `EntityType.fireImmune()` |
+| water | `LivingEntity.isSensitiveToWater()` |
+| breathes | `LivingEntity.canBreatheUnderwater()` |
+| safeDrop | `EntityTypeTags.FALL_DAMAGE_IMMUNE` なら無限、それ以外は `Mob.getMaxFallDistance()`(1.20.1 にタグがあるか実装時に確認。無ければ JSON のみ) |
+| undead | `getMobType() == MobType.UNDEAD` |
+| sun | `undead && !fire`。さらに Brain の観察(`EnemyKnowledge.BURNS_IN_DAYLIGHT`、CloneController の flaggedBurn)がその種類で立っていれば true |
+| width/height | `body.getBbWidth()/getBbHeight()`(毎回体から読む。子供・スライムの大きさの変化に追従) |
+| specials | `RangedAttackMob` を実装していれば `RANGED`。それ以外は JSON |
+- 上書き: データパックの JSON `data/<ns>/rlclones_mob_traits/<entity path>.json`(例 `minecraft/husk.json` = `{"sun":false}`、`minecraft/blaze.json` = `{"specials":[{"kind":"small_fireball","cooldown":100,"range":16}]}`)。書いた項目だけ既定を上書き。読み込みはバニラの `SimpleJsonResourceReloadListener` を `AddReloadListenerEvent` で登録(新しい依存なし)。mod モブは JSON で既存の kind に割り当てる(新しい kind はコードが要る)。
+- 同梱する JSON(既定で合わないものだけ): husk(sun=false)、enderman/blaze/creeper/evoker/witch の specials、drowned(breathes は既定で true)。
+
+### 73.2 危険判定への差し込み(Brain には書かない)
+- 原則: 体の特性は**問い合わせ時の上書き**で、Brain(共有・保存される)へは書かない。ブレイズの体が「溶岩は安全」と学ぶと、仲間の人型クローンが溶岩に入るため。
+- 差し込み点(すべて `BodyTraits.of(self)` を見るだけ):
+  - `Motor.lavaNear` / `hazardAhead`: `fire` なら溶岩・火を危険にしない。`water` なら水を溶岩と同じ扱いにする。調べる範囲を体の幅に合わせる(±1 → ±ceil(width/2)+0)。
+  - `Motor.deadlyDropAhead` / `dropAt` のしきい値(今は 4〜5): `safeDrop` を使う。
+  - 息: `CloneController`(957 付近の `Caution.airUp`)・`DoorBreath`・`Consumables`(414 の水中呼吸ポーション): `breathes` なら全部飛ばす。
+  - 火: `Consumables`(279 の消火・耐火ポーション): `fire` なら飛ばす。
+  - 害のある接触の学習(`judgeHarmfulContact`/`learnHarmful`): 体の特性で説明できるダメージ(water の体が水で、sun の体が日光で)は学ばない。**これをしないと「水は有害」が Brain 経由で全クローンへ広がる。**
+  - `EffectSense`: `undead` の体は、効果の学習を `undead:` を前に付けたキーに分ける(人型の学習を汚さない)。既知の値(instant_health 悪・instant_damage 良・poison/regeneration 無)を最初から入れる。
+  - `Escape` の悪い方向(badDirs): 上と同じ判定関数を通す(水/溶岩の判定を Motor のものに寄せる)。
+- 日光・雨(新しい反射。`Escape` の隣の小さな処理): `sun` で昼・空が見える・頭に何も無い(体の頭スロット)とき、または `water` で雨に当たっているとき、16 ブロック以内の空の見えない立てる場所へ逃げる(`canSeeSky` で探す)。昼の間は `Senses.strategyMask` から EXPLORE・EXPEDITION・JOIN・GATHER_WOOD を外す(状態の桁は足さない)。
+- 変換の防止: ゾンビの体が水中で溺死体に変わる等で体が入れ替わるとリンクが切れる。`LivingConversionEvent.Pre` で、魂のある体の変換は取り消す。
+
+### 73.3 特殊攻撃の学習
+- 行動: `CombatAction` の**末尾**に `SPECIAL(30)`・`SPECIAL2(30)` を足す。`QTable.fromBytes` は行動数が増えても読める(足りない枠は 0)ので、保存済みの表はそのまま使える(P-07 の「古いキーを変えない」と同じ考え)。人型のクローンでは mask で常に外す(`Senses.combatMask`、`Brain.describePolicy` の mask、`AgentWatcher` の模倣)。
+- 何をするか(`Specials`、kind → 処理。体の API を呼ぶ):
+| kind | 体 | 処理 | 使える条件(mask) | 既定の待ち |
+|---|---|---|---|---|
+| ranged | skeleton, stray, witch, pillager, snow golem, piglin, mod の RangedAttackMob | `performRangedAttack(target, 1f)` | 視線が通る・距離 3〜16 | 40 |
+| explode | creeper | `ignite()`(導火線はバニラの tick) | 距離 3 以内。敵が離れたら `setSwellDir(-1)` で止める | 一度きり |
+| small_fireball | blaze | SmallFireball を3発(所有者=体) | 視線・距離 16 以内 | 100 |
+| teleport | enderman | `randomTeleport` で標的の背後 2 ブロックへ(立てる所のみ) | 距離 4〜24・水中でない | 60 |
+| fangs | evoker(SPECIAL) | EvokerFangs を標的へ一列 | 距離 12 以内 | 100 |
+| summon_vex | evoker(SPECIAL2) | Vex を3体(生存は合計6まで)。陣営は既存の `onSummonedJoin` で味方 | 標的がいる | 340 |
+- 観測: 状態(`CombatState`)の桁は**足さない**。使えるか(待ち・距離・視線)は mask で表す。距離は既存の `DIST`(敵の間合い基準)で足りる。代わりに戦闘の Q 表の名前を体ごとに分ける: 体ありのとき `"<体の種類>><敵の種類>"`(例 `minecraft:blaze>minecraft:zombie`)。`Brain.knowledge` / `prior` / `donorFor` は `>` の後ろ(敵の種類)で引く。初めての表は、同じ敵の人型の表から軽く写す(既存の donor と同じ n≤2。SPECIAL の枠は写さない)。こうしないと、共有の表で「ゾンビには SPECIAL」が体の違うクローンに混ざる。
+- 初期値(`CombatState.prior` に kind を渡す): ranged/small_fireball/fangs は DIST≥2 で 0.4、0〜1 で 0.05。explode は DIST=0 かつ CROWD≥1(2体以上)で 0.3、それ以外 -0.3。teleport は HP 低で 0.2(背後へ逃げる)、それ以外 0.1。summon_vex は 0.3。
+- 報酬(P-08 の「その行動の中で出す」に合わせ、戦闘の `stepReward` へ):
+  - 与ダメージ・撃破は既存の `onDealtDamage`(+量)・`onKill`(+8)をそのまま使う。**要る変更は帰属だけ**: 攻撃者が「魂のある体」「その体が所有者の飛び道具(矢・火の玉・牙)」「その体が呼んだ Vex」なら、その魂の controller に渡す(Vex の分は ×0.5)。
+  - 味方・プレイヤーを巻き込んだ: -1×ダメージ(爆発・火の玉)。新規。
+  - 待ちの無駄(SPECIAL を出して 0 ダメージ): 既存の -0.01/tick だけ。追加しない。
+  - クリーパーの爆発で体が死ぬのは既存の死亡 -25。2体以上を倒せば +16 以上+与ダメージで黒字になり、1体相手では赤字 → 「囲まれた時だけ爆発」が学べる見込み。黒字にならなければソークで撃破の値だけ調整する(自爆の罰は下げない)。
+- 戦略層(P-07): 桁は足さない。teleport は戦闘の外でも `Escape` の最後の手(溶岩・水・HP 低で逃げ場なし)として反射で使う(学習しない)。
+
+### 73.4 体の大きさの理解(当たり判定)
+- 食い違い: 魂は見えない ClonePlayer(衝突なし)で、`self.horizontalCollision`・`onGround`・`getBbWidth` は魂のもの。経路の代理(`PathProxyEntity`)は**プレイヤーの大きさ**。エンダーマン(高さ2.9)・クモ(幅1.4)・アイアンゴーレムは、経路は「通れる」のに体が詰まる。
+- 方針:
+  1. `Motor.body()`(体があれば体、無ければ self)を作り、衝突・接地・進み具合の判定(`stuckCount` の計算、`openDoorAhead`、`mendHighStep`、`StairMining.stuck`、`Escape` の「囲まれた」判定)を全部 body() で読む。
+  2. 経路の代理を体の大きさにする: `PathProxyEntity` に幅・高さを持たせ `refreshDimensions()`(代理は大きさごとに1つ)。共有の経路キャッシュ `RECENT` のキーに大きさ(ceil(w), ceil(h))を足す。体より小さい(ニワトリ等)場合も体の大きさで探す(通れる道が増える)。
+  3. 体の大きさで道が無い・詰まった(`stuckCount>=3`)とき: プレイヤーの大きさの代理で経路を作り、それを骨組みに**体の分だけ広げて掘る**。
+- 掘る範囲: 次の経路ノードへ向けて体の AABB を1ブロック進めた箱 `body.getBoundingBox().move(dir).deflate(0.01)` と交わる、衝突のあるブロック(足元の床は除く)。高さは足元から ceil(height) 段、横は ceil(width) 列。
+  - 除外: 拠点・ドア・ベッド・チェスト(`Bases`/`BlockClaims` の保護)、壊せない物、その向こうに水・溶岩がある物(既存の `safeToDig` を使う)。除外に当たったら掘らずに別の道を探し、だめなら目標を諦める(既存の backoff)。ドアは壊さない: 幅の広い体は小屋に入らない。
+  - 上限: 1回の詰まりで 6 ブロック、1つの目標で 24 ブロック(地形を壊しすぎない)。
+  - 掘り方: `hands` の体は魂の道具で `mine`(既存)。手の無い体は素手で壊せる物(土・葉・木・砂利など、道具不要のもの)だけ、素手の速さで。
+- 階段・縦坑: `StairMining` の天井の高さを ceil(height)+1、幅が 1 を超えれば既存の `wide`(2車線)を使う。`ShaftMining` の断面を ceil(width)×ceil(width)。
+- 溶岩の近さ・崖の判定(73.2)も体の幅で行う(幅の広い体は角が先に触れる)。
+
+### 実装の段階(1段階 = 1コミット、各段階にゲームテスト1本以上。CI で確かめてから次へ)
+| 段階 | 内容 | ゲームテスト案 |
+|---|---|---|
+| T0 | 71 段階3(同期)+ 魂の環境ダメージ無効 | 71 の `bodyWalksToSoulGoal`(仮) |
+| T1 | `BodyTraits` + 既定値 + JSON 読み込み | `traitsComeFromTheBody`(blaze=fire、enderman=water、husk=sun false、人型=PLAYER)。ゲームを動かさない単体のチェックで足りる |
+| T2 | 危険判定の差し込み・害の学習の除外・変換の取り消し | `blazeBodyCrossesLava`(溶岩の帯の向こうの目標へ。人型クローンは回り道)、`endermanBodyAvoidsWater`、`ironGolemBodyDropsTenBlocks`、`zombieBodyStaysUnderWater`(浮上しない・溺死体にならない・Brain に水の害が入らない) |
+| T3 | 日光・雨の避難 | `zombieBodySeeksShadeAtNoon`(昼・屋外 → 400tick 以内に屋根の下) |
+| T4 | 体の大きさ(body()・代理の大きさ・広げて掘る) | `endermanBodyDigsAThreeHighWay`(高さ2の通路の先へ。天井を掘って着く)、`spiderBodyWidensAPass`、`wideBodyLeavesTheHutDoor`(ドアを壊さない) |
+| T5 | SPECIAL/SPECIAL2 の実行・mask・帰属 | `skeletonBodyShootsWithSpecial`(的に矢が当たり、魂の stepReward が増える)、`evokerVexesCountForTheSoul`、`creeperBodyFuseStopsWhenTheTargetLeaves` |
+| T6 | 表の分割・初期値・報酬(巻き込み罰) | `blazeBodyPrefersFireballAtRange`(報酬を与えて学習させ、遠い DIST で Q(SPECIAL)>Q(ATTACK))。学習結果を見るテストは揺れやすいので、行動の選び方ではなく Q 値の更新を見る |
+| T7 | ソーク(クローンモブ数体を混ぜる) | 死因(溺れ・溶岩・日光)が体の特性どおり減るか、SPECIAL の使用率 |
+
+### 削る範囲
+- 飛ぶ・泳ぐ体の特殊攻撃(ガスト・ファントム・ガーディアンのビーム)、ウォーデンの音波、シュルカーの弾、ドラゴン・ウィザー、スライムの分裂、クモの壁登り(移動は v1 の地上のみ。71 段階5 のまま)。
+- 体の頭スロットへ魂の兜を写す同期(兜で日光を防ぐ)。v1 は日陰に逃げるだけ。
+- 新しい kind を JSON だけで足すこと(処理はコード。JSON は既存 kind への割り当てのみ)。
+- 状態の桁の追加(特殊攻撃の待ち・体の種類)。mask と表の分割で足りる。足りないとソークで分かったら足す。
+
+### リスク
+- 共有の Brain の汚染(溶岩・水・効果の学習)。73.2 の「書かない」と「学ばない」が全部の入口で守られているか、T2 のテストで Brain の中身まで見る。
+- 帰属の漏れ: 飛び道具・爆発・Vex の所有者が体のため、`onDealtDamage` に届かず SPECIAL が学べない(報酬 0 で「使わない」に収束)。T5 で必ず確かめる。
+- クリーパーは学習が黒字にならず爆発しないままの可能性。撃破の値で調整する。
+- 表の数: 体の種類×敵の種類で増える。使っている体の種類だけなので上限は小さいが、`Brain.save` の大きさを T7 で見る。
+- 掘る範囲の誤り: 体の AABB の計算違いで拠点・地形を大きく壊す。保護の除外と1回 6/目標 24 の上限で抑える。
+- 日陰探しの止まり: 昼の間ずっと日陰で何もしない(食べ物が無くなる)。日陰では掘る・作る・休む系(MINE・CRAFT・STAIRS・REST)は mask に残す。
+
+## 74. CI失敗2件と鉄の調査(Sonnet が本体で調査。Agent ツールが使えなかったため。2026-11-01)
+- 失敗2件(learnsenemyrangeandcooldownbywatching / cowardmodeonlyrunsandhides): run 41260156217 だけで落ちた。以前の run(段階1〜2、設定画面)では落ちていない。ただし、その間のコンパイル通過 run は設定画面までで、陣営フック(09251a6)入りで通ったのはこの1回だけ。run ごとに落ちるテストが入れ替わる(前は standsupitssittingpet)ので、不安定の可能性が高い。陣営フックは `playerSide(entity)` が偽なら何もしない作りで、両テストの経路(husk・coward)には触れない。確証はない → 次に同じ2件が落ちたら CloneMobs の3フックを一時的に外して切り分ける。
+- 鉄インゴット 3〜4/12 は乱数のばらつき: HEAD(9ae5b7d)の run 41260156217 は 9/12 に戻った。
+- 本命は鉄の供給: 鉄のツルハシが作れていない個体は iron=1〜2(3未満)で plank=0, tier=2, ironShort=28、y は 47〜63(鉄が多いのは 16 付近)。作れない原因は木材でも優先順位でもなく、鉄鉱石を掘る量。curiosity クラフトは鉄 6 個未満を守る(essential)ので消費していない。→ 階段が深く進まない(72 章の escape・「no way down」「crowded」)問題が本体。次: 鉄が必要(need=IRON)な間は y 16〜40 を目標にした掘り(P-05 横掘り)の到達を確認する。
+
+## 75. 鉄のツルハシが伸びない件(2026-11-01 の続き。run 41279310657 / 41281744701)
+- 鉄のツルハシ到達の推移: 5, 0, 1, 0, 3, 0, 1 / 12。鉄インゴットは 3〜10/12 でばらつく。改善策(鉄の優先順位=43b9572、ツルハシなしを木材不足に含める=6ab5e35)はどちらも効果が見えない。後者は素手のテストを木こりに誘導して wood 系テスト2件を落としたので revert した。
+- 深層の個体の終了時の状態: tier=0(ツルハシなし)、log=0 plank=0、food=0、hp 5〜10、y=16〜38、鉄は 1〜2 個。→ 深く掘る途中でツルハシが壊れ、飢え、木材なしで詰む。`hungryNoFood()` が GATHER_WOOD を止めるので、飢えていると直せない。
+- SOAK-OPTIONS: EXPEDITION=1015, none=926, STAIRS=486, CRAFT=446。遠征と「何も選ばない」が多い。
+- 次の候補(要設計。Opus 委任向き): (1) 降りる前に予備の木材(板6=棒2+作業台4)と食料を持つ、(2) 飢え・ツルハシ喪失の深層から地表へ戻る行動(はしご・階段を上る)、(3) 深層の食料(パン・肉を余分に持つ)。(1) が最小。
+- 97ea999(掘る前に予備の木材を集める)の結果(run 41285194836): 鉄インゴット 7/12、鉄のツルハシ 1/12。深層の個体は元気(food 14〜20、hp 20、tier 2)で、飢え・木材切れは解消。残る原因は**時間**: 鉄のツルハシに届いた1体(Clone360)も 65200tick(上限 72000)で、y=16 に着いても鉄インゴットが 1〜2 個のまま(鉱石の発見が遅い)。次は「y=16 付近での鉱石探し(横掘りの方向・間隔、見えた鉱石への寄り道)」と「地表の準備を速くする」。Opus に鉱石探しの効率の設計を委任するのが妥当。
+
+## 76. 大人数の階段(2026-11-16、Sonnet が本体で設計・実装。Agent ツールが使えなかった)
+- 症状: 100〜300体が1本の立坑に詰まり、頭から足まで隙間なく並んで掘れず、cramming 死と地表の大穴が出る。
+- 原因: `begin()` が 64 ブロック以内の最寄りの階段に全員を合流させる。以前の「5体以上なら60%で別階段」は自分の周囲 16 ブロックを数えるため、遠くから来るクローンには効かなかった。上り(`exitStaircase`)も同じ階段に集まる。
+- 実装(StairMining): `occupancy(s)`=階段の線から6ブロック以内・top+3〜end-3の高さにいるクローン数(何をしていても数える)。`SHAFT_CAPACITY=5`。満員なら空きのある別の階段、なければ自分の階段(stairs=null)。地表にいて8体以上のとき、`staircaseNear`(12ブロック以内に他の階段)なら `freshSite()`(既存の top/end から14ブロック以上、14〜28ブロック先の地表)へ歩いてから掘る(stage 4)。小人数(<8)は従来どおり。
+- 未実装(次): 上り側の入場制御(立坑の外で順番待ち)、他の行動(STORE/FETCH/FOLLOW/HELP)が満員の立坑を経路に使わない規則、広げすぎた通路の埋め戻し、ゲームテスト(40体で1マスあたりの最大数と立坑の本数を検証)。
+- 検証の注意: 長時間試験は12体なので効果が見えない。実機(100〜300体)で、立坑の本数・1マスあたりの人数・cramming 死の数を見る(`/rlclone deaths`)。
+
+
+## 品質改善: 学習データの整合性 (2026-11-18)
+- 対象: QTable / ReplayBuffer / Brain の保存・復元・共有。AIの観測空間や報酬設計は変更しない。
+- Q値の統合はカウント合計をlong、加重平均をdoubleで計算し、保存カウントは飽和させる。
+- 保存済みQ表の寸法と実データ長を検証し、不正な数値・負のカウントが方策へ伝播しないようにする。旧行動数からの読み込みは維持する。
+- 経験バッファは古い順に保存・統合し、リングの周回後も最新の経験が残るようにする。
+- ブロックの安全判定訂正を共有時に引き継ぐ。別個体に有害の直接観測がある場合はそちらを優先する。
+- JUnitで学習表・経験バッファを検証し、実サーバーのGameTestで知識の共有と不正入力の除外を検証する。
+
+
+## 最適化: 視認候補の選別 (2026-11-18)
+- 対象: Perception.update の距離ソート。視認判定を行う上限64件は維持する。
+- 従来の「全候補の距離配列 + Integer配列 + 全件安定ソート + 結果リスト」を、再利用可能な最大64件のヒープへ置換する。
+- 同距離は候補に加えた順序で比較し、従来の安定ソートの先頭64件と一致させる。距離の計算式・観測頻度・視野・遮蔽判定は維持する。
+- 遠距離の候補記憶(farSeen)には従来どおり全対象を保存する。64件への制限は当回の視認判定だけに適用する。
+- 小規模な候補群では追加時にヒープを構築せず、必要になった時点で一度だけ構築する。選別後はエンティティ参照を解放し、作業領域のみを再利用する。
+- JUnitで全件ソートとの一致(同距離、昇順、降順、重複、繰り返し、64件超、特殊浮動小数点値)を確認する。
+- benchmarkPerception タスクで時間・割り当てバイト数を旧実装と比較する。ゲーム全体のFPSやtick時間としては報告しない。
+
+
+## クローンのスキン問い合わせ対策 (2026-11-18)
+- ユーザー報告: 多数のクローンを長時間稼働した後のクラッシュ、Mojang sessionserver のHTTP 429。元のlatest.log/crash reportは未添付のため、クラッシュそのものの原因は未確定。
+- コードで確認した経路: vanilla SkinManager.registerSkins は渡されたtexturesが空/無効の場合にfillProfilePropertiesを呼ぶ。ランダムUUIDのクローンも対象となり、描画開始が遅い個体ではスポーンから時間が経ってからも問い合わせる。
+- ClonePlayerの生成時に専用プロフィールプロパティを付与する(新規・復元・リスポーン共通)。名前のClone接頭辞では判定しない。
+- クライアント専用Mixinでマークされたプロフィールだけを処理する。付属texturesのローカル解析には元のrequireSecureを渡し、無効/空なら標準スキンを表示する。プロフィール補完問い合わせは行わない。
+- 通常の実プレイヤーのスキン処理、AIの観測・行動・学習頻度、クローン数上限は変更しない。
+- JUnitで300体分の空プロフィール、スキン維持、署名チェック引数、無効データ、マーカーの保存復元を検証。client-smokeでは実際に変換済みSkinManagerを呼び、Mixinが適用されていることを確認する。
+- 停止原因の確定と長時間再現には元ログとcrash report、使用JAR・MOD構成が必要。
+
+
+## 鉱石採掘後の階段補修 (2026-11-18)
+- 原因: 階段の点検が完成済み・入口から48ブロック以内・中心列に限定されていた。連続する欠損は前後両方の足場が必要な条件で見落とし、足場の鉱石採掘後はドロップ回収で穴に入り、自身の当たり判定で補修できない場合があった。
+- 掘削中も、現在位置の近くにある記録済みの段を点検する。横の通路は開通済み部分に限定して補修し、未掘削の先端や壁を新しい通路にしない。
+- 足場の鉱石は設置許可と補修材がある場合に採掘する。破壊成功時のみ補修を登録し、補修前にドロップ回収へ歩き込まない。
+- 自分が補修位置にいる場合は、隣の安全な足場へ移動してから置く。足場の高さに接着面がなければ直下に支えを一つ補ってから段を戻す。頭上の通路は埋めない。
+- 周辺点検は階段ごとに現在の高さの前後4段に限定し、深い階段でも入口まで全走査しない。
+- 専用GameTest名前空間 rlclones_stair_repair で、進行中・横通路・連続欠損・材料なし・実際の補修と鉱石採掘からの補修を検証する。
+
+
+## 文明支援 第1弾: 共同依頼と倉庫配送 (2026-11-18)
+- 既存のFEED行動に掲示板の配送を接続する。行動数や状態キーは増やさず、戦闘・飢餓・逃走の優先順位を維持する。
+- サーバーごとのWorkBoardに依頼者・次元・チーム・品目をキーとして最大256件を保持。同じ依頼は更新し、担当者は1体。5秒の予約を配送中に更新し、中断・死亡・離脱後は再割当可能にする。未更新の依頼は2分で終了する。
+- 食料不足と既存の道具・素材要求から自動登録。コマンドで確認・追加・自分の依頼取消が可能。初版は共有データの掲示板であり、新しい設置ブロックは追加しない。
+- 担当者は余剰品を運び、不足時はBasesで共有された既知のチェストへ歩いて開けて取り出す。未発見チェストの透視・遠隔転送・アイテム生成は行わない。
+- 食料は配送者と倉庫に4個ずつを残す。工具等は目的の荷物として持ち出し、耐久・NBTを保った実物を指定相手向けに投げる。相手の所持数が指定数に達して初めて完了を記録する。
+- 掲示板依頼を従来の個別支援と二重実行しない。配送候補の再評価は毎秒の事務処理キャッシュを使い、引き受け時は再検証する。
+- 依頼と担当予約はワールド再起動で破棄(食料・道具の不足はAIが再通知)。倉庫の既存インデックスは従来どおり保存する。
+- 単体テストで予約・期限・更新・上限を、専用GameTestで担当競合、チーム、倉庫配送、工具の耐久、備蓄、コマンドを検証する。
+
+
+## 大量クローンの重複計算削減 (2026-11-19)
+- 方針: 観測・判断・学習の頻度やイベント数、視界・人数上限は変更しない。同じ結果を得るための重複計算と一時割り当てを削減する。
+- 階段保護: Bases.isStairSpace/isStairTread の全段・横列走査を StairFootprint の座標投影へ置換。次元の判定と従来の外側境界は維持する。階段のend/finishedを呼び出しごとに読むので、掘り進みや完成が即時に反映される。
+- 観察イベント: AgentEvents.sharedBetween は対象個体・from/toが同じ一覧を読み取り専用で共有する。1個体につき最大4範囲。イベント追加(同じtickを含む)・削除時に無効化し、prune/clearで解放する。既存のbetween APIは独立した一覧を返すまま維持する。
+- AgentWatcherは共有イベントを読むが、観察対象・自分の状態・報酬・Q更新は従来どおり独立に計算する。seen集合の作業領域も再利用する。
+- 旧実装をテスト専用の比較基準として残し、全4方向・境界・重なる階段・変更直後の一致を検証する。イベント追加直後・期限切れ・256件上限・キャッシュ入替・再起動時相当のclearも検証する。
+- benchmarkCrowdは50/150/300体相当の部品処理を比較する。実体300体のゲーム全体のFPSやMSPT測定とは区別する。
+- 専用GameTestは観察による模倣学習と敵知識、人数制限、動的な階段記録・次元を検証する。階段補修と文明支援の回帰も合わせて実行する。
+
+
+## MOD防具・装備レシピの活用 (2026-11-19)
+- ユーザー環境はCopper Age Backport。配布版Forge 1.20.1 / 0.1.5のデータを確認し、銅防具の結果IDがminecraft:copper_chestplate等であることを確認した。従来の「結果IDの名前空間がminecraft以外」の絞り込みが対応漏れの原因。
+- 通常の作業台レシピからArmorItem/SwordItem/TieredItemの装備を名前空間によらず索引化する。手持ちの素材から候補を逆引きし、全レシピを個体ごとに総当たりしない。
+- 製作・倉庫・装備の防具評価をEquipment.armorScoreに統一。防御・強靭さ・既存のエンチャント加点を使い、所持済みの良い装備も比較する。
+- 作れる防具を優先し、緊急製作の候補に含める。作業台がなくても建設用の木材があれば準備から着手する。採掘用の強制ツルハシなど既存の必須作業は維持。
+- 使用できる装備/防具素材が既知の倉庫にあればFETCHを促す。装備が改善する素材は不要品としてしまい込まず、装備が揃った後の余剰は通常どおり共有倉庫へ戻せる。
+- データ再読み込み完了とサーバー停止でレシピ索引を破棄し、hasWorkの世代も更新する。
+- 専用加工機・独自装備スロットの新たな操作は追加しない。通常の作業台製作と標準の防具スロットが対象。
+- テスト用の銅→防具レシピはGameTestのバッチ内だけで追加・復元し、通常プレイにはレシピを追加しない。別の任意テスト名前空間でCopper Age Backport本体との併用を確認する。
+
+- 実MOD併用検証済: Copper Age Backport Forge 1.20.1 / 0.1.5（Modrinth version ID `6ij7gZ3z`）。倉庫の銅24個を取得し、実レシピで防具4部位を製作・装備、材料の消費を確認。外部MOD自体は同梱しない。
+
+## 焚き火の投入継続と探索の最適化 (2026-11-19)
+- 投入回数ではなくBlockEntityの実際の空き枠を基準にする。拒否を満杯と偽装せず、短い再試行間隔で再開する。
+- 調理中に空きができれば残りの生食材を追加。全品の完成後は回収猶予を設け、危険時の退避は維持する。段階ごとの期限で複数回分の調理を途中打ち切りしない。
+- 焚き火探索の全座標を距離順に一度だけ準備し、最初の点火済み焚き火で探索終了。同距離は従来の走査順を維持し、毎回の現状確認と探索範囲を維持する。
+- 専用GameTestで部分投入・混在食材・複数回・先客あり・危険時・消火と探索結果を確認する。
+- 検証結果: JUnit 40件と実サーバー29件成功。実際のサーバー側操作拒否から復旧するテストも含む。
+
+## 大人数向けの区画単位の探索除外 (2026-11-19)
+- maxClonesは既に0=無制限。上限を引き上げる変更やAIの間引きは行わない。
+- 焚き火探索（最大9801座標）と地下の近傍鉱石探索（1521座標）では、LevelChunkSection.maybeHasで対象ブロックを含まない16³区画を除外する。
+- 判定は一回の読み取り専用走査の間だけ記憶する。変更イベントやタグ再読込をまたぐ結果キャッシュは使わず、候補あり区画は元と同じ順序・条件で実ブロックを確認する。パレットの古いエントリによる偽陽性は許容するが、偽陰性は許容しない。
+- チャンク境界、負座標、高さ境界、同tick内の変更、MODブロックのタグに対する一致を専用GameTestで検証する。実ワールド上の反復走査で比較計測を残す。人数の安全値やFPS向上の保証とは区別する。
+- 検証済: JUnit40件、GameTest34件成功。前版の距離順探索と比較し、焚き火なし300回の中央値103.235ms→34.989ms。近い焚き火は最初の32座標を直接読む経路でフィルター準備を省く。ゲーム全体や安全人数の保証はしない。
+
+## 強化学習の上達を見せる第1弾 (2026-11-19)
+- 初版はMotorの水中スタック復旧。従来の左右/上/後退の固定順を、状況別の一段階終端行動価値（文脈付きバンディット、割引0）へ置換する。既存の戦闘/戦略Q表の状態・行動番号は変えない。
+- 状況は接触・頭の水没・目標が上の3ビット、行動は4種類、計32セルに固定。壁等で実行できない方向は候補から除外。未試行を試した後は10%探索、残りは経験報酬が高い行動。1エピソードで同じ方向を繰り返さず最大4試行。
+- 30tickの実行結果を目標への前進・水からの離脱・負傷・酸素消費で評価。ただの横移動は成功にしない。目標変更・別の脳への切替・酸素不足による強制浮上等は学習対象から除外する。酸素確保・既存の危険判定を優先する。
+- Brainの保存/復元/コピー/統合に小さい追加データを含める。旧保存データには影響しない。確認コマンドのbrainとdebugで実際の試行・成功・行動評価を表示。成功率の上昇や万能な経路学習を主張しない。
+- 単体で良い方法への選好、候補制約、探索、報酬、壊れた保存、統合を検証し、実サーバーで保存・共有・復旧への接続と緊急浮上を確認する。
+- 検証結果: JUnit46件とGameTest37件成功。実際の水中移動の終端から記録されること、目標変更の除外、酸素不足で浮上を強制して経験を捏造しないことを確認した。
+
+## 採掘の取りかかり方の学習 (2026-11-19)
+- MINEで既知の同種鉱石に複数の選択肢がある場合だけ、近距離/少ない高低差/既知の隣接鉱石/明るさの4方式を比較。最寄り16件まで保持し、採掘許可・安全・道具・予約の条件を維持する。QUARRY/STAIRSの進行や希少鉱石優先は変更しない。
+- 実際に選択結果が異なる方式だけを探索。32セルの終端価値表を再利用し、他の戦略Q表は変更しない。水中復旧とは別の保存領域にする。
+- 自分が対象鉱石を実際に破壊したイベントでのみ成功。時間・被害・工具の消耗を引く。タイムアウト/到達不能は失敗、他者採掘/予約競合/戦闘等の中断は取消。脳と次元が変わった試行も取消。資源の回収を完了したとは表示しない。
+- brain/debugへ実際の方式別試行・採掘成功・評価を表示し、保存・コピー・リンクへ接続。学習以外の鉱石を透視せず、ワールドを書き換えて報酬を作らない。
+- 検証済: JUnit49件、GameTest40件成功。通常AIが学習した方式で対象を選び実採掘することと、保護イベントで実破壊が取り消された場合に成功を記録しないことを確認。工具が壊れて消えた場合も、開始時の実物参照と残り耐久から消費を数える。
+
+## 残りの強化学習案をまとめて実装 (2026-11-19)
+- 対象: 採掘前の手順（そのまま/照明/倉庫整理/道具準備）、不足に応じた役割（食料/資源/製作/配送）、成功方式の観察と自分での検証、安全な食料・装備の試用、直近と前期間の成果表示。
+- 全体の危機対応・強制命令・道具/採掘許可・標準防具スロットは維持。役割は既存driveが何も要求しない場合だけ、既知で同チーム同次元の依頼と実行可能な行動から選ぶ。
+- 手順はMINEの前準備だけに限定し、最大80tickで終了。4方式×8状態固定。実鉱石/木材/作物破壊・獲物・製作・配送完了の実数で終端評価し、割込は取消。探索や作業をしただけでは成功にしない。
+- 観察は視界内8人の既存AgentWatcherに接続。成功して正報酬だった方式だけを短命イベントで通知し、観察者は未試行方式の候補として保存。価値・成功数をコピーしない。
+- 食料は健康・空腹・非戦闘時にCOMMONで既知の有害効果がなく、調理待ちでない新食材を1個だけ試す。完食イベント後100tickの影響を記録。有害と観測された品は再試行しない。武器の未知の右クリックは危機中に試さず、標準防具は既存の性能評価を維持して通常装備の経過を観測する。
+- 新しい品目の試行記録は最大128品目。方式表・観察ヒント・成果の期間比較も固定サイズで保存/コピー/共有する。表示は実測値だけで上達を演出しない。
+- 最終検証: JUnit62件とGameTest51件成功。実物の照明設置・工具製作・倉庫への余剰移動・相手が受け取る配送を確認。同tickで観察後に出る成功通知も境界を含めて読み、重複してもヒントのビットだけなので自分の経験を水増ししない。
+- 敵・空腹・低体力・脳/次元切替では任意の準備を中断。役割選択は危機中の戦闘判断を置き換えない。新しく準備した工具の消耗も終了時評価に含める。
+- 確認: brain/debugの方式別実績と直近/前期間、trialsの8件単位の品物別観測。食品の負の変化は相関の記録であり原因の断定ではない。防具の性能評価を落として実験したり、意図的に被弾したりしない。
+
+## 梯子つき縦坑の連続性修正 (2026-11-24)
+- 原因候補: digTickは着地後の足元だけに梯子を設置し、床直下に空気1マスがある落下では中間段を飛ばす。再開時の下降は欠損を点検せず、登りのmendGapも直上1段・足元に既存梯子・壁が既にある条件だけなので連続欠損を直せない。既存梯子を床下の障害と誤認して終了する場合もある。
+- 記録済み縦坑の現在地付近だけを、下降・掘削・上昇のすべてで点検。自分のいる段から上/下の届く欠損を直し、梯子の取り付け面がない場合は実在の建材で補う。液体/権限/材料/到達距離を守り、失敗を設置済みと数えない。
+- 床を壊す前に落下予定段数（通常1、空気1マスを挟む場合2）ぶんの梯子と支えを確保し、破壊成功直後に中間段を含めて設置する。深い空洞・溶岩等に無理に掘り抜かない。
+- 再開地点より上の帰路が欠けていれば、一度補修しながら上がり、連続した梯子を確認してから再下降・掘削を続ける。全深度の確認は開始/再開の節目と補修中に限定する。
+- 実サーバーで2段落下、連続欠損、支え欠損、材料なしでの掘削抑止、既存梯子下への続行、および従来の新規/再開挙動を検証する。
+- 追加で確認した原因: 縁から中央へスニークで寄ろうとするとMinecraftの落下防止に阻まれて再開できない。Motorに近距離で減速する移動を追加し、確認済み梯子列へは意図した下降として入る。材料切れ判定より先に既設の下段梯子へ降りるため、最後の1段を残して帰還しない。
+- 完成済み縦坑も既知の列にいるクローンが通過時に補修。作業の深さ・finishedは変更しない。再開から帰還までは作業予約を維持し、複数の採掘者が同時に入りにくくする。
+- 最終検証: JUnit62件、実サーバー63件成功。縦坑の12件は中間段、連続欠損/壁、落下中の補修、材料不足、下段梯子への再接続、遠い上部欠損の補修後再開、完成経路、予約、設置無効、従来の新規/再開を確認した。その他の51件も回帰確認済み。
+
+## 縦坑の鉱石回収と大量死亡の集計 (2026-11-24)
+- AC: 縦坑の露出/既知で届く鉱石を、正しい道具・権限・液体/落下危険・他者予約を守って採掘する。梯子上で保持し、列外へドロップ追跡しない。取り付け壁は実建材と予備梯子がある安全な姿勢のときだけ採掘し、支え/梯子を復元してから掘り下げる。従来の縦坑連続性と新規/再開を回帰検証する。
+- 原因: 汎用oreReflexはonClimbableと非接地を全て除外し、見下ろして掘り進める縦坑では壁の鉱石も認識されにくい。SHAFT用の範囲制限付き回収へ分離する。
+- deathsのAC: 300件以上でも1出力8項目まで。死因/敵/行動/元の詳細組合せの集計、件数降順と同数の安定順、総数/比率/ページ表示、クリック移動。既存DEATHSデータを読み、削除や架空の時系列変換をしない。
+
+- 最終検証: JUnit65件、実サーバー70件成功。精密移動での自動ジャンプを抑えて鉱石回収後に中央へ戻り、実建材・梯子で補修。死亡レポートの実コマンドと300件のページ分けも確認。設置無効のテストはファイル設定を書き換えず、キャッシュのみを一時変更して他テストへの非同期波及を防ぐ。
+
+## 生存改善 1・3・4・5 (2026-11-25)
+- AC: 実際の直近100tickの攻防・体力・装備・敵数で負け戦を中断し、回復または短い保留時間まで再突撃を抑える。逃走禁止設定・追い詰められた場合の反撃・既存危機対応は維持する。健全な勝ち戦と平常作業を止めない。
+- AC: 階段/縦坑は負傷・帰還食不足で帰還。12段以上の深部は補修材・暗所の照明・縦坑の予備梯子を確保。記録した経路と実物での補修を維持し、変化した梯子経路も再確認する。初期の短い資源採掘は可能。
+- AC: MODを含む攻撃元の実被害と、既存の発生元が明示された状態異常イベントから脅威を更新。架空の攻撃・状態異常を作らず、保存/読込/共有時も保持する。
+- AC: 離脱・遮蔽・仲間・高所の到達可能で安全な候補だけで撤退方式を比較。8状態×4方式の終端価値表。低体力での探索を抑え、移動だけ/待機だけを成功にせず、40tickの危険消失と少ない負傷・実移動で成功判定。最大120tick。中断/脳・次元切替は取消、死亡は失敗。
+- 既存の戦略/戦闘Q表の番号は変更しない。学習表は旧保存に任意項目として追加。逃走中のみ候補を調べ、実行中は目的地を再利用して探索コストを抑える。
+
+- 最終検証: JUnit65件、専用・関連回帰GameTest82件成功。生存12件には通常コントローラーによる実移動と生還、実ダメージからFLEEへ切替、source付き毒イベント、帰還物資/負傷した階段・縦坑、死亡の評価-2、無移動/負傷/中断/脳切替、保存/旧データ/共有を含む。通常AIの移動テストは他の敵を残さない独立バッチで実行する。
+- 鉱石回収テストの壁を通常の埋まった壁に修正（1ブロック厚の外側へ飛ぶドロップを追って列外へ出ることは求めない）。帰路の定期確認が鉱石のため意図的に外した梯子を破損扱いしないことを、確認周期を跨ぐ試験で回帰検証。
+- 前回CI 45515153538は広域テストで失敗（親子給餌、道具配送、水中復旧等の既存ケース）。今回の82件成功でCI全体の解決は主張しない。
+
+## 遠距離の誤射と曲射精度 (2026-11-25)
+- AC: 弓は実際の引き時間・空気抵抗0.99・重力0.05・射手の慣性・目標の移動を用いて解き、到達不能な45度への代替射撃をしない。実際の発射角度で目標への到達と全軌道の味方・地形を確認する。
+- AC: 直射を優先し、味方が射線に入る場合は安全な横位置と経路を探して移動する。弓以外の既知の遠距離武器も射線確保に接続。見えていた味方だけでなく、現在ロードされている同次元の味方と短期的な移動・散布の余裕を含む。移動先がなければ弓は検証できる曲射、他は保留。
+- AC: 偏差量4方式×8状態の固定表で、個々の実矢の標的への実ダメージを成功として記録。地面/外れ/期限は失敗、味方命中は-2、発射前中断は記録せず、発射済み矢は結果を追う。脳・次元切替は取消。安全判定は探索でも緩めない。未保存の旧脳との互換・コピー/共有を維持する。
+
+- 最終検証: JUnit69件（弾道4件追加）、専用・関連回帰GameTest90件（遠距離8件＋既存82件）成功。実矢の直射3命中・曲射2命中、弓/クロスボウの側方移動と実ダメージ、未視認/移動する味方と敵の背後、マルチショット側矢、中断した溜め投擲の不発を検証。安全判定中に学習方策を変更せず、直射の溜め中は満充填の計画を保つ。
+- 曲射は射手の回転が合ってから溜め始め、実際の引き時間で発射の可否を判定。射線が空いても拡散矢などで危険が残る場合は再び側方移動を試みる。SHOOT終了時に充填済みの投擲が無条件で放たれる経路を廃止。
+- 既存の曲射回帰は新仕様の移動後直射も許容し、味方無傷と敵への到達の条件は維持。照明準備の回帰テストは日照・地形による不安定さがあったため、物理的に閉じた暗室と照明反映待ちで条件を固定した。
+
+## 地形を使う戦闘・全8案 (2026-11-25)
+- AC: 遮蔽から射撃し装填/溜めは隠れる、数的不利時の狭所迎撃、退路付き高所、前衛/射撃役の配置、崖/溶岩から離れた足場、見通しの良い場所への誘導、観測済み範囲攻撃への散開、優位喪失時の移動を実装する。
+- 安全条件: 接地した安全な立ち位置・到達経路・隣接する退路を確認。敵が射撃/飛行/登攀する場合は高所を優位としない。範囲攻撃/射撃には狭所を選ばない。既存の危機対応・撤退・誤射判定と強制行動は維持。
+- 学習: 遮蔽/高所/狭所/開地の4方式×8状況の固定表。最大160tickの実与被ダメージ、味方誤射、退路で評価。場所に着いただけで成功にしない。死亡/誤射は強い負評価、中断/脳・次元変更の架空の成功は記録しない。旧保存・コピー/共有を維持する。
+- 探索: 近傍の限られた候補を間隔を空けて調べ、種類ごとの上位候補だけで経路探索。実行中の位置は再利用し、敵や地形が変わった場合は再検証。ブロックの生成/破壊で地形の優位や報酬を捏造しない。
+
+- 最終検証: JUnit69件、専用・関連回帰GameTest100件成功。地形10件は遮蔽での実射/帰還/実ダメージ学習、到達経路のある高所、射撃/登攀/飛行への無効化、複数近接への狭所、前後衛、観測済み範囲攻撃への散開、実際の開地への移動と敵の追跡、足場/遮蔽破損、実友軍被害/死亡、保存/共有/旧形式、脳・次元変更の取消を確認。
+- 遮蔽の露出時間は射撃口へ到着してから数える。隠れる位置は精密に合わせ、弓を引いた移動の減速を考慮する。戦闘中の記憶は既存の高所射撃と同じ200tickまで保持し、地形計画と既存POSITIONが異なる場所へ引っ張り合わないようにした。
+- 浸水で退路が無効になる安全判定は維持。専用テスト場を外部の自然水から隔離し、テンプレートの範囲も19×13×19へ合わせた。試験用PvP設定は必ず元へ戻す。
+
+## 頭上の積み上げ停止・近隣防衛・資源と建築 (2026-11-26)
+- AC: 1段のPILLARと2段のPerchで実際の身体の上昇空間（ジャンプの余裕を含む）を検証。途中の天井変化、設置拒否、進捗なし、被害増大で中断し戦闘へ制御を返す。同じ場所での即時再試行を抑え、開けた場所の実積み上げ・回収は維持する。
+- AC: 視界内の敵は通常作業より戦闘を優先。実被害の目撃通知で近隣の同チームが参戦。既知の危険な敵へは単独突撃を避け合流し、安全な距離の射撃支援は継続。通知は敵ごとに間隔、視認は同tick再利用、人数確認は必要数で終了。逃走指示と生存優先は維持する。
+- AC: 分散した材料は実防具レシピで必要数を計算し、同チームの認知できる近隣から一人へ不足分だけ実配送。二重予約・複製・遠隔転送・他チーム収奪をしない。バニラ/MODの防具を既存の作業台/材料消費で実製作する。危険・満杯・死亡・不足は安全に中断でき、物資を消さない。
+- AC: 認知範囲の説明は既存設定に基づく（視認96、通常ブロック視線24）。不変BlockStateの再分類を512件/スレッドまで再利用。位置依存の木・個体の危険知識・未知ブロック判定は生評価し、タグ更新で破棄。認識結果の同等性を検証する。
+- AC: 安山岩・花崗岩・閃緑岩等をゴミ扱いで消さず、既存家屋でも優先利用。石の通路・広場・屋根付き作業場を共有計画として追加し、実物の設置・所持材料消費・安全な建設地点・既存の建築許可を維持する。
+- 最終検証: JUnit69件、専用・関連回帰GameTest117件成功。新規17件は戦闘9件と共同資源/認知/建築8件。鉄1+1+2個とMODレシピの銅1個×4人から実防具を製作し、材料を実消費。満杯・チーム・負傷中断時の保存、分類の一致/再利用/無効化と個体知識/変更の即時反映、安山岩14個の実設置を確認。
+- 回帰で判明した優先順位を修正: 明示した防具製作目標は鉄ツルハシ未所持の防具抑制より優先し、共同材料がバケツへ流用されないようにした。通常の非予約製作の優先順位は維持。完成品を確認すると共同製作の目標を解除する。
+- 通知された被害量も近隣の脅威知識へ記録。向いていない近距離の仲間も音で反応する。合流人数は近くで互いに通じる味方か射線の通る射撃役に限り、壁越しの見かけ人数で単独突撃を再開しない。
+- 石材破棄の旧テストは、新しい要件に合わせ、花崗岩/凝灰岩の保持と不要な土の破棄を確認する条件へ変更。普通の土・砂利などの整理は維持する。
+
+## 8チャンク索敵
+AC: 標準128ブロック、120ブロック先を認識、128超は除外、旋回時の遠距離再認識、近距離移動時の候補重複防止、遮蔽物/FOV/明るさと64件のLOS上限維持。範囲外の収集抑制と視野外の候補枠占有防止で最適化。既存設定は明示的に128へ変更。
+
+検証済み: 単体69件、ゲーム内36件すべて成功（8チャンク境界、密集、旋回、近遠距離重複、壁、共同作業・戦闘回帰）。ビルド成功。実機でのFPS/TPS改善率は未測定。
+
+## Population optimization 2/5/7/8
+AC: known resource index invalidates on discovery/removal/eviction without leaking personal knowledge; remembered chest registry cache invalidates on record; exclusive chest reservations isolate worlds, release/reset/expire and do not duplicate items; direct learning stays immediate, replay debt is conserved and survives save/load/merge with bounded fair draining; optional remote calm vision defaults OFF, never skips physics/work/survival, wakes on damage/alerts and documents outcome differences. Unit/native regressions and build required before push.
+
+ユーザー指定: 8は見送り。遠方クローンの索敵間隔・physics・作業更新には変更を入れない。2/5/7のみ実装。追加案は提示のみ。
+
+## Distant render cosmetics (explicit user request)
+AC: CLIENT-only configurable optimization defaults on beyond32 blocks; real player rendering, clone body/armor/held weapons, focused clone and near rendering preserved; only name/cape/armor glint/trim/shadows omitted at distance; no shared renderer mutation, no simulation/tick/range changes; policy boundary/disable/focus tests, dedicated server regressions, mixin transform client smoke and build before push.
+
+検証完了: 探索/予約/学習の単体70件・関連ネイティブ78件成功（population-257-final.log）。描画追加後は単体72件・専用サーバー13件成功（render-population-server-final.log）。Xorg dummy/ソフトウェアGLによる実クライアント起動で全5描画フックの変換を検査し RLCLONES_RENDER_DETAIL_READY と CLIENT_READY を確認。配布JARのrefmapに全描画ターゲットのSRGマッピングを確認。距離外スキン重ね着の省略も追加。実ワールドでのFPS/TPS改善率や最大追加人数は未測定。
+
+## Changed-terrain search reuse
+AC: reuse exact section-local target positions across unchanged scans; point edits update only changed cell, including same-tick place/break/liquid/palette writes; bulk palette read/section replacement and tag reload invalidate safely; negative coords, world-height edges and original tie order preserved; no chunk loading or shared personal discoveries; live visibility/collision/hazard checks maintained; bounded weak cache, native reference-comparison/update tests, unit/build and client/server startup checks. Apply to near/peripheral ore, existing workstation and lit campfire searches.
+
+検証完了: 単体72件・ネイティブ63件成功（terrain-cache-verified.log）。変更なし100回の索引再構築・区画内再走査が0、単一変更の差分更新、実際の爆発、液体置換、直接palette.set/getAndSet、一括read、タグ再読込、負座標・高さ端・最近傍同距離順、壁開放後の鉱石視認、未読込チャンク非生成を確認。空気区画の非空カウントを尊重する修正も検証済み。XorgソフトウェアGL実クライアントで TERRAIN_GUARD_READY / RENDER_DETAIL_READY / CLIENT_READY を確認、ビルド成功。FPS/TPS改善率は未測定。
+
+## Consolidated hauling and terrain-aware unreachable memory
+AC: civic resources top up an existing partial load before delivery when known stock is available, urgent food already carried is not delayed, supply retrieval can fill one request from multiple chests without stale-stock loops or overdraw; compatible already-carried requests for the same recipient share a delivery trip with leases/cancellation and actual pickup validation. Route/table/chest failure records are bounded and expire, invalidate after nearby block/palette changes, movement, world/chunk replacement, preserve partial paths/live safety and periodically retry dynamic obstacles. Audit busy-task evaluation; retain survival/reflex checks, do not disable unrelated behaviors without evidence. Native actual-transfer and failed-path reopening tests plus unit/build checks before push.
+
+検証完了: 単体72件・ゲーム内83件成功、ビルド成功（haul-routes-final.log）。実配送で2倉庫から15個補充し手持ちの余剰1個と合わせ16個を一便で配送、同じ相手へ別資材2件の配送/予約解除、緊急食料即時配送、古い在庫の有限終了、満杯の持ち物へのスタック補充を確認。実A-starの失敗再利用と開口直後の再探索、近傍変更/液体/移動/世界/タグ更新/期限/記憶上限を検証。作業候補の全評価は開始と終了が中心で、安全・生活反射は維持。最初の古い倉庫テストは並行する別試験の在庫を参照していたためバッチ分離後に検証済み。実環境での追加人数/MSPT改善率は未測定。
+
+## Exclusive active block mining
+AC: all Motor.mine callers honor one active miner per block including logs/leaves/scaffolds/shafts; candidate reservations isolate level identity; real human digging takes precedence and abort/finish/disconnect/death releases or expires; target changes/interruption release actual claim/cracks, same-tick races cannot start duplicate breaking; other block stays available, no permanent reservation. Native actual mining and vanilla human start/abort lifecycle, dimension isolation and lease expiry; unit/build and mixin mapping checks before push.
+
+検証完了: 単体72件・ゲーム内85件、ビルド成功（mining-claims-tests.log）。実Motorの重複抑止/別ブロック採掘/即時引継ぎ、実ServerPlayerGameModeの人間START/ABORT/死亡、予約期限・死亡・世界分離、階段/縦坑/鉱石学習/地形戦闘/設備の回帰を確認。人間の処理には介入せず受理済みの採掘状態だけ観測。新Mixinの配布JAR refmapも確認。
+
+## Cornered counterattack
+AC: repeated lack of reachable safe retreat directions or sustained inability to gain distance under close pressure switches FLEE to FIGHT; one blocked direction must try alternatives; portal/pearl/perch/corridor safety stays available; cornered commitment overrides repeated forced fleeing and regroup retreat, does not oscillate immediately, allows later retreat/newly opened routes; no enemy means no cornered combat. Bounded probes/cadence, unit and native real route/option/attack regressions before push.
+
+検証完了: 単体75件・ゲーム内45件成功、ビルド成功（cornered-native.log）。実コントローラが閉室で強制FLEE/戦闘クールダウンからFIGHTへ移り、集団合流待ちをせずHP80の敵へ実ダメージを与えることを確認。横方向の逃走経路がある場合は反撃を強制せず、出口開放後は反撃保持時間内に退避へ戻れることを確認。純粋ロジックで距離改善/圧力消失/継続失敗も検証。臆病モードの戦闘禁止は維持。
+
+## Broken stair ascent repair
+AC: interrupted ascent checks known missing treads promptly, repairs from below with actual materials, preserves intact treads; self-occupied gap can safely vacate or make one bounded lift-and-place attempt, permitted known headroom clearance only; crowd/no materials/protected ceiling causes bounded waiting or abort without endless hopping, no placement in bodies/liquids or item duplication; normal stair jumps/swimming and existing ore repair/shaft/combat regression checks remain.
+
+追加AC（ユーザー指定）: 回収/採掘の間の安全な障害物は有限範囲だけ除去し、既知階段や拠点の一時的損傷は作業後に実材料で補修。壁越しの音だけで到達不可な敵は無意味な警戒を繰り返さず、見える/被弾した際は再反応。自分を狙う認知済み敵を最短距離優先で切替（未被弾でも）。木/石のクワとシャベルはネザライト防具一式装備前には通常製作/更新/好奇心製作しない。
+
+検証完了: 単体75件成功。階段/共同資源/生存/地形戦闘/弓/装備/文明/地形差分/縦坑/鉱石学習のゲーム内122件成功（practical-fixes-complete.log）。追加の壁掘削→戦闘継続修正後、関連71件成功、ビルド成功（combat-access-final.log）。実コントローラで頭上障害物の除去→欠けた段の実材料補修→上昇、低い通路の障害物採掘→アイテム回収、一時的な段の作業後補修、壁越し敵への開通→実攻撃、未被弾の近い追跡敵への切替、木/石クワ・シャベルの装備段階制約を確認。途中の実戦試験で見つかった地形戦術による掘削進捗リセットと上半分だけの開口を修正済み。

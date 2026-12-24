@@ -31,17 +31,17 @@
 | R-14 | バケツ作成と無限水源の構築 | 実装 | 実装済 | 検証 |
 | R-15 | バフ/デバフの強化学習 | 設計 | 部分実装 | 観測空間への統合・報酬への寄与(Opusで設計) |
 | R-16 | 地面に広がる効果残留の認知と学習 | 設計 | 部分実装 | 観測空間への統合・報酬への寄与(Opusで設計) |
-| R-17 | 草(種)を歩きながら視線を振って壊す | 実装 | 設計済(plan.md 25章) | 実装(S11-3) |
-| R-18 | 木の伐採で一番上の原木まで取り切る | 修正 | 設計済(plan.md 25章) | 実装(S11-2) |
-| R-19 | 洞窟の深い穴: 降りる道を作る/危険な穴は塞ぐ | 実装 | 設計済(plan.md 25章) | 実装(S11-4) |
-| R-20 | 建造物(村・mod の建造物)を認識して探索 | 実装 | 設計済(plan.md 25章) | 実装(S11-4) |
-| R-21 | 余った原木を木炭にして燃料を確保 | 実装 | 設計済(plan.md 25章) | 実装(S11-2) |
-| R-22 | 水に浸からずに掘る(水中・浮上中の採掘をしない) | 修正 | 設計済(plan.md 25章) | 実装(S11-1) |
-| R-23 | 水中の息継ぎにドアの空気だまりを使う | 実装 | 設計済(plan.md 25章) | 実装(S11-1) |
-| R-24 | 洞窟の水中で角に張り付いて溺れない | 修正 | 設計済(plan.md 25章) | 実装(S11-1) |
-| R-25 | 耕すとき手持ちの種の数だけ一度に | 修正 | 設計済(plan.md 25章) | 実装(S11-2) |
-| R-26 | 余った松明を作物の近く→湧き潰しに使う | 実装 | 設計済(plan.md 25章) | 実装(S11-2) |
-| R-27 | 掘っているクローンと近くの別クローンでツールを交代 | 実装 | 設計済(plan.md 25章) | 実装(S11-3) |
+| R-17 | 草(種)を歩きながら視線を振って壊す | 実装 | 設計済(plan.md 25章) | 実装済(S11-3。CI待ち) |
+| R-18 | 木の伐採で一番上の原木まで取り切る | 修正 | 設計済(plan.md 25章) | 実装済(S11-2。CI待ち) |
+| R-19 | 洞窟の深い穴: 降りる道を作る/危険な穴は塞ぐ | 実装 | 設計済(plan.md 25章) | 実装済(S11-4。CI待ち) |
+| R-20 | 建造物(村・mod の建造物)を認識して探索 | 実装 | 設計済(plan.md 25章) | 実装済(S11-4。CI待ち) |
+| R-21 | 余った原木を木炭にして燃料を確保 | 実装 | 設計済(plan.md 25章) | 実装済(S11-2。CI待ち) |
+| R-22 | 水に浸からずに掘る(水中・浮上中の採掘をしない) | 修正 | 設計済(plan.md 25章) | 実装済(S11-1。CI待ち) |
+| R-23 | 水中の息継ぎにドアの空気だまりを使う | 実装 | 設計済(plan.md 25章) | 実装済(S11-1。CI待ち) |
+| R-24 | 洞窟の水中で角に張り付いて溺れない | 修正 | 設計済(plan.md 25章) | 実装済(S11-1。CI待ち) |
+| R-25 | 耕すとき手持ちの種の数だけ一度に | 修正 | 設計済(plan.md 25章) | 実装済(S11-2。CI待ち) |
+| R-26 | 余った松明を作物の近く→湧き潰しに使う | 実装 | 設計済(plan.md 25章) | 実装済(S11-2。CI待ち) |
+| R-27 | 掘っているクローンと近くの別クローンでツールを交代 | 実装 | 設計済(plan.md 25章) | 実装済(S11-3。CI待ち) |
 
 ## 受け入れ条件
 
@@ -215,3 +215,257 @@ R-16 効果残留の認知: 地面に広がる効果付き残留を認知し、�
 - R-26: 松明が余ったら、植えた種(作物)の近くに置く(光で育つ)。さらに余ったら、湧き潰しに使う。受け入れ: 余った松明が作物の近くに置かれる。それでも余れば暗い所(敵が湧く所)に置かれる
 - R-27: 階段掘りや直下掘りをしているクローンより、その近くで掘っていないクローンのほうが良い採掘ツールを持っているときは、交代する(ツールを渡す)。受け入れ: 近くの別クローンの採掘ツールが掘っているクローンより良いとき、渡して使わせる(渡す側は別の物を使う)
 - 優先: 溺死対策に直結する R-24・R-22・R-23 を先に。小さいもの(R-18・R-21・R-25)は設計なしで実装できる
+
+## Round 12(S11 の途中でユーザーから)
+| ID | 内容 | 状態 |
+|---|---|---|
+| R-28 | 水源・畑を拠点(チェスト)から離す | 実装済(`WaterSource.SITE_GAP`=6。CI待ち) |
+| R-29 | コマンドで指定したクローンのインベントリを見る | 実装済(`/rlclone inventory <name>`。チャット表示。CI待ち) |
+| R-30 | ツルハシ無し・作れないとき、掘る系オプションを避け食料調達など別行動 | 実装済(`noPickUntil` 1200tick。CI待ち) |
+| R-31 | 掘るとき適正ツール、無ければ素手/非ツールで(耐久を無駄にしない) | 実装済(`Equipment.bareSlot`。CI待ち) |
+| R-32 | 未開拓の建造物を探して物色 | R-20 と同時に実装済(CI待ち) |
+
+## Round 13(ユーザー: クローンをプレイヤーらしく)
+| ID | 内容 | 状態 |
+|---|---|---|
+| R-33 | 共同プロジェクト(村づくり) | 実装済(`Persona` PROJECT。CI待ち) |
+| R-34 | 個人の目標 | 実装済(`Persona.pull`) |
+| R-35 | 好みの偏り | 実装済(`Persona.pull`) |
+| R-36 | 実績収集 | 実装済(collector の ACHIEVE) |
+| R-37 | 拠点の個性(花) | 実装済(`Persona.decorTick`) |
+| R-38 | 動物との関わり | 実装済(名付け・様子見。餌やりは未実装) |
+| R-39 | 持ち物の整理癖 | 実装済(拠点チェストを整頓。直接コンテナ操作) |
+| R-40 | 学習による人間らしさ | 実装済(落下の危険地点を `DANGER` で共有・探索で避ける) |
+
+## Round 14(ユーザー依頼「新しいアイディアを順番に全部」)
+| ID | 内容 | 状態 |
+|---|---|---|
+| R-41 | 食料の貯蓄と配給 | 実装済(`Persona.pantryTick`・`wantPantry`。CI待ち) |
+| R-42 | 道しるべ(松明) | 既存の `Lighting` が暗所に置く。追加なし |
+| R-43 | 死亡地点の記憶 | 実装済(`Persona.noteDeath` 全員共有) |
+| R-44 | 見て真似る(掘り場所の共有) | 実装済(`DIGSITE`。探索の行き先) |
+| R-45 | 師弟(新生児は大人に付く) | 実装済(`Persona.pull` の young) |
+| R-46 | 天候(雷雨で拠点へ) | 実装済(テストなし) |
+| R-47 | 季節の行事(拠点に集まる) | 実装済(`FESTIVAL`) |
+| R-48 | 装備の貸し借り・失敗ノート | 既存(R-27 と NEED の流れ・R-43)で代替。追加なし |
+| R-49 | 日記 | 実装済(拠点チェストに本) |
+| R-50 | 看板と地図・村人との交易・競争 | 未実装(交易は取引画面の操作が大きい。看板・地図・競争は後回し) |
+
+## Round 15(戦闘:バニラに限らず mod のモブにも強化学習で)
+| ID | 内容 | 状態 |
+|---|---|---|
+| R-51 | 見たことのない種類(mod のモブ)への対応 | 実装済(CI待ち): ①`Enemy` でなくても2回以上人を傷つけたと観察した種類は敵(`Senses.isHostileTo`) ②未知の種類は攻撃力・体力から危険度を見積もる(`priorDps`) ③初めて戦う種類のQ表を、同じ型(遠距離/爆発/近接×大小)の経験から軽く初期化(`Brain.combatTable` 転移) ④仲間を殺した種類は危険度を上げる |
+| R-52 | 退路(傷ついたら拠点へ逃げる)| 実装済(CI待ち)。準備・地形・修繕・夜の防衛・集団戦術は未実装 |
+| R-53 | 夜は武器が無い・傷ついたクローンは拠点へ帰る | 実装済(CI待ち) |
+
+## Round 16(ユーザー採用 2026-10-09。設計は plan.md 45章)
+| ID | 内容 | 状態 |
+|---|---|---|
+| R-54 | 建築: 増築・橋/階段/柵の補修・防衛設備(堀・落とし穴) | 一部実装: 壁の補修(`Persona.repairTick`)・壁と塔の協力建築(`proposeWall`/`proposeTower`、順番に積む `Plan.ordered`)。橋・堀は未実装 |
+| R-55 | 村人との関係: 評判を上げる交易、ゾンビ村人の治療、村の防衛の手伝い | 一部: 交易は R-50 の `Trading`(評判はバニラの仕組みで自動)。治療・防衛は未実装 |
+| R-56 | ネザー/エンド: ポータル後の要塞探索、ブレイズロッド収集、ドラゴン討伐の下準備 | 設計済・未実装(強化学習の報酬設計が必要) |
+| R-57 | レッドストーン: 自動ドア、感圧板の罠、ホッパー式の作物回収 | 一部実装・検証済: 自動ドア(小屋の入口にドア+感圧板。`Persona.proposeAutoDoor`、テスト `fitsAnAutomaticDoor` 通過)。罠・ホッパーは未実装 |
+| R-58 | 鉱山運営: トロッコ線路・はしごつき縦坑・松明の間隔 | 既存で代替: はしご縦坑は `SHAFT`、松明は `Lighting`(暗所に置く)。線路は未実装 |
+| R-59 | 大きな協力プロジェクトを複数のクローンで分担(橋・塔など。R-54〜58 の共通の土台) | 実装済(CI待ち): `Bases.Plan`・`PlanWork`・`Persona.proposeWall`(壁。橋・塔は未実装) |
+| R-60 | 動物の繁殖管理(頭数の目標・間引き・餌の確保・柵の増設) | 実装済(CI待ち): 目標頭数・間引き。柵の増設は既存 `needsFences` |
+
+
+## 品質改善 (2026-11-18)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| Q-01 | 学習表の保存・統合の堅牢化 | 最大カウント同士の統合でもQ値が正しい。不正寸法・切断データ・非有限値を安全に扱い、旧行動数からの復元を維持する | 実装済・JUnit検証済 |
+| Q-02 | 経験バッファの時系列維持 | 周回後の保存・復元と小容量への統合で最新の経験を保持する | 実装済・JUnit検証済 |
+| Q-03 | 安全知識の共有・学習入力の検証 | 訂正した安全知識をリンク・解除後も保持する。有害の直接観測を優先し、不正な学習入力を除外する | 実装済・JUnit検証済、GameTest検証待ち |
+
+
+## 視認候補の最適化 (2026-11-18)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| O-01 | 視認する近傍64件の選別を最適化 | 同距離を含めて従来の全件安定ソートの先頭64件と一致する。遠距離記憶・観測頻度・視野・遮蔽判定を維持する。候補選別中の一時割り当てを削減し、比較ベンチマークを提供する | 実装済・JUnit検証済、比較ベンチマーク実施済 |
+
+
+## 多数クローンのプロフィール問い合わせ対策 (2026-11-18)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| C-01 | 合成UUIDのMojangプロフィール補完を止める | 空/不正texturesは標準スキンにフォールバックし、クローンUUIDを認証サービスへ問い合わせない。通常プレイヤーの処理とAIの判断・学習頻度を維持する | 実装済・JUnit検証済、client-smoke確認待ち |
+
+クラッシュの根本原因は未確定。HTTP 429単独をクラッシュの証拠とせず、元のlatest.log/crash reportを確認する。
+
+
+## 鉱石採掘後の階段補修 (2026-11-18)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| S-REPAIR | 階段の足場の鉱石を掘ったら段を戻す | 完成前・深部・横通路の欠損を補修。補修材なしでは足場の鉱石を先に壊さない。補修時は自分を避け、段と頭上空間を保つ。壁の鉱石採掘は継続する | 実装済・専用GameTest 6件検証済 |
+
+
+## 文明支援 第1弾 (2026-11-18)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| CIV-01 | 共同依頼掲示板 | 不足の自動登録とコマンドでの登録・閲覧・取消。重複更新、担当1体、予約期限・中断後の再割当、次元とチームの分離 | 実装済・単体テストと専用GameTest検証済 |
+| CIV-02 | 共有倉庫からの配送 | 既知チェストへ移動・開封して必要分だけ取り出し、実物を運んで受け取りを確認。食料の備蓄、道具の耐久を維持 | 実装済・単体テストと専用GameTest検証済 |
+
+
+## 大量クローンの重複計算削減 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| O-02 | 階段の保護範囲判定を直接計算 | 従来の全段走査と全方向・境界で一致し、掘り進み・完成・次元の変更に即応する | 実装済・単体/実サーバー検証済 |
+| O-03 | 観察イベントの同じ範囲の取得を共有 | 同一tickの追加も反映し、イベントや学習回数を減らさない。保持する範囲数を制限し、prune/clearで解放する | 実装済・単体/実サーバー検証済 |
+
+検証: 単体37件、実サーバー16件(観察学習等4件・階段補修6件・文明支援6件)成功。部品の比較計測はPERFORMANCE.mdに記録する。
+
+
+## MOD防具・装備の活用 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| GEAR-01 | 名前空間に依存しない装備製作 | minecraft:名前空間のMOD装備も通常作業台レシピから認識し、改善する防具を製作・装備する | 実装済・専用GameTest検証済 |
+| GEAR-02 | 素材の保持・倉庫取り出し | 装備を改善する素材を保護し、倉庫から調達する。完成品の防御/強靭さと所持済み装備も同じ基準で比較 | 実装済・専用GameTest検証済 |
+| GEAR-03 | レシピ再読込 | 同じRecipeManagerへのデータ再読込後も素材判定を更新する | 実装済・専用GameTest検証済 |
+
+Copper Age Backport Forge 1.20.1 / 0.1.5との実併用テストでも、倉庫の銅インゴット24個から銅防具一式を作成・装備することを確認。
+
+今回の回帰検証: JUnit 37件、実サーバー22件（装備6件・観察等4件・階段補修6件・文明支援6件）成功。実MOD併用テスト1件も別実行で成功。
+
+## 焚き火の調理継続と探索 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| FIRE-01 | 空き枠への補充と複数回の調理 | 実際の空き枠を基準に投入し、拒否を満杯と扱わない。完成後に残りの生食材を補充し、危険時・消火時は中断する | 実装済・単体/実サーバー検証済 |
+| O-04 | 焚き火探索の不要な走査を削減 | 範囲・同距離順・最寄りの結果を維持し、点火済み焚き火の発見時に終了。同tickの変更を反映する | 実装済・単体/実サーバー検証済 |
+
+今回の回帰検証: JUnit 40件、実サーバー29件（焚き火7件・装備6件・観察等4件・階段補修6件・文明支援6件）成功。
+
+## 多人数向けの対象なし区画の除外 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| O-05 | 焚き火・近傍鉱石探索の区画フィルター | 対象を含まない区画だけを除外。負座標・チャンク/高さ境界・同tickの変更を含めて元の結果を維持。探索範囲・視認条件・学習頻度・人数上限は変更しない | 実装済・単体/実サーバー検証済 |
+
+今回の回帰検証: JUnit 40件、専用GameTest 34件（区画探索5件、焚き火7件、装備6件、観察等4件、階段補修6件、文明支援6件）成功。探索処理の比較はPERFORMANCE.md参照。
+
+## 経験による復旧と成果の表示 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| RL-RECOVERY | 状況別の水中スタック復旧学習 | 候補と試行回数を制約し、前進/離脱を成功として負傷・酸素消費を考慮。緊急操作・目標変更・脳切替を誤学習しない。旧データ互換、コピー/共有/保存を維持する | 実装済・単体/実サーバー検証済 |
+| RL-EVIDENCE | 学習成果の実数表示 | brain/debugで実際の試行・成功・方向別評価が見える。保存される32セルの追加データに限定し、成長率の演出をしない | 実装済・単体/実サーバー検証済 |
+
+今回の検証: JUnit46件、GameTest37件（復旧学習3件と既存回帰34件）成功。初版の対象は水中復旧。一般の作業手順の学習は別段階とする。
+
+## 採掘対象の選び方の学習 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| RL-ORE | 既知鉱石の取りかかり方式を結果から選ぶ | 近い16件・同種・既知・安全・道具・予約を守り、方式ごとに異なる選択肢だけを試す。実破壊の確認後に時間/負傷/消耗を評価し、中断は成功にしない | 実装済・単体/実サーバー検証済 |
+| RL-ORE-EVIDENCE | 保存と成果表示 | 水中復旧とは別の32セルで旧データ互換と共有/コピーを維持。brain/debugで方式別の実数を表示 | 実装済・単体/実サーバー検証済 |
+
+今回の検証: JUnit49件、GameTest40件（採掘学習3件と既存回帰37件）成功。通常AIによる対象選択と実採掘、採掘保護の取消、未発見鉱石/道具不足での候補制約を確認。
+
+## 残りの学習案の実装 (2026-11-19)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| RL-WORKFLOW | 採掘前の手順を実成果から比較 | 直接/照明/倉庫整理/道具準備を条件付きで選び、準備は80tickまで。実資源の採掘と時間・負傷・工具消耗で評価し、準備だけでは成功にしない | 実装済・単体/実サーバー検証済 |
+| RL-ROLE | 不足と経験から役割を選ぶ | 食料/資源/製作/配送を実行可能な候補から選ぶ。危機・命令・既存driveを優先し、近くの同役割への集中を抑える。同チーム同次元の未充足依頼だけを参照する | 実装済・単体/実サーバー検証済 |
+| RL-DEMO | 仲間の成功を自分で追試 | 視界内の同チームの成功だけを未試行方式のヒントにする。観察で自分の成功数・価値を増やさない | 実装済・単体/実サーバー検証済 |
+| RL-ITEM-TRIAL | 品物を安全寄りに少量試用 | 健康・非戦闘・食料余裕があるとき新食材を1個試し、完食後100tick観測。標準装備は通常使用で観測し、未知の武器操作は危機中に試さない。記録128件まで | 実装済・単体/実サーバー検証済 |
+| RL-PROGRESS | 成果の期間比較と保存・共有 | 各方式の直近16回とその前16回の実成功数を表示。保存・コピー・共有時にヒントと価値を保持し、別個体の履歴に架空の時系列をつけない | 実装済・単体/実サーバー検証済 |
+
+今回の最終検証: JUnit62件、専用GameTest51件成功。新機能11件（準備・役割・配送・観察境界・食料/装備の試用と危機時の中断）と、既存回帰40件。独自加工機・装備スロット・非公開MOD動作の完全推定は対象外。
+
+## 梯子付き縦坑の連続性 (2026-11-24)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| SHAFT-REPAIR | 欠損を残さず掘り下げ・昇降する | 2段落下の中間梯子、連続欠損、欠けた壁を実物で補修。材料不足・設置無効時は床を残す。深部再開は帰路を補修して続行し、既存梯子を床として壊さない | 実装済・専用GameTest検証済 |
+| SHAFT-RESUME | 再開・既存経路・予約 | 中央へ移動して再下降でき、最後の梯子に降りてから帰還する。完成済み縦坑も通過時に補修。再開・帰還中も作業予約を保つ | 実装済・専用GameTest検証済 |
+
+検証: JUnit62件、実サーバー63件成功（縦坑12件、既存回帰51件）。縦坑12件には従来の新規掘削・再開の2件も含む。
+
+## 縦坑の鉱石と死亡集計の閲覧 (2026-11-24)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| SHAFT-ORE | 梯子上で露出/既知の届く鉱石を回収 | 梯子・帰路・道具・採掘権限・予約を維持。取り付け壁の鉱石は実建材と予備梯子で復元。中断時に欠損の補修を妨げず、列外へドロップを追わない。危険/道具不足は除外 | 実装済・単体/実サーバー検証済 |
+| DEATHS-PAGES | 300件以上でも死因を追える | 死因/相手/行動/詳細を件数順、同数は安定順で8項目ずつ表示。総数・比率・クリック移動を用意。既存集計を消さない | 実装済・単体/実サーバー検証済 |
+
+今回の検証: JUnit65件、実サーバー70件成功。露出鉱石の実回収、取り付け壁と梯子の復元、中断時の補修、材料/道具不足・溶岩の保留、300件の死亡集計と実コマンドのページ移動を確認。
+
+## 生存改善 (2026-11-25)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| SURVIVAL-RETREAT | 負け戦の中断と再突撃抑制 | 実被害/与ダメージ・体力・敵数・装備・既存脅威で判定。回復または保留時間後に再判断し、勝てる戦闘や平常作業を維持 | 単体/専用・関連回帰検証済 |
+| SURVIVAL-RETURN | 帰還の準備と経路優先 | 負傷・食料不足で帰還。深部は照明/建材/予備梯子を確認。階段の補修を先行し、変更された梯子経路を再確認。実資材を消費 | 単体/専用・関連回帰検証済 |
+| SURVIVAL-THREAT | 経験に基づくMOD敵評価 | 実際の攻撃元の被害、発生元が明示された有害効果を反映。旧データ互換と保存/コピー/共有 | 単体/専用・関連回帰検証済 |
+| SURVIVAL-LEARN | 撤退方式の生還学習 | 到達可能・安全な候補に限定し、低体力では探索しない。実移動＋危険消失40tick＋少ない負傷で成功。移動だけは不可、死亡は失敗、中断は取消 | 単体/専用・関連回帰検証済 |
+
+検証: JUnit65件、専用・関連回帰GameTest82件成功（生存12件＋既存70件）。通常AIが実移動して撤退・安全確認を完了すること、実被害からの戦闘中断、毒の発生元学習、帰還物資と負傷時の階段/縦坑帰還、死亡時の最低評価、保存/コピー/共有・旧データ・中断を検証。ゲーム全体での生存率の改善幅は未計測。前回CIの広域テスト失敗は別途残っており、CI全体成功とは区別する。
+
+## 遠距離の射線・曲射精度 (2026-11-25)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| BOW-PHYSICS | 実運動での照準 | 空気抵抗・重力・引き時間・射手の慣性と敵の移動を含む。到達不能なら撃たず、発射時の実角度で到達を確認 | 単体/専用・関連回帰検証済 |
+| RANGED-POSITION | 味方を避ける立ち回り | 味方が射線を塞ぐとき、安全な側方位置と到達経路を探し、移動中は発射しない。弓・クロスボウ・投擲に接続 | 単体/専用・関連回帰検証済 |
+| RANGED-FRIENDS | 発射直前の味方保護 | 視認記憶に限らない現在の味方、短期の移動、散布余裕、敵を外れて続く軌道、マルチショット左右も確認 | 単体/専用・関連回帰検証済 |
+| BOW-LEARN | 実矢から偏差量を学習 | 4方式×8状態の固定表。実矢と標的を関連付け実ダメージだけ成功、外れ・期限は失敗、味方への着弾は-2。旧データ・保存/コピー/共有を維持 | 単体/専用・関連回帰検証済 |
+
+検証: JUnit69件、専用・関連回帰GameTest90件成功（遠距離8件＋既存82件）。実際の直射3命中、曲射2命中、弓/クロスボウの側方移動後の実命中、動く味方/敵の背後/マルチショット側方の保留、充填済み投擲の中断、保存を確認。任意のMOD独自弾道や発射後の急な方向転換までの完全予測は対象外。CI全体の成功とは区別する。
+
+## 地形戦闘の全8案 (2026-11-25)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| GROUND-COVER | 遮蔽射撃 | 隠れて溜め/装填し、射撃口へ出て実射し、戻る。発射位置に到着してから露出時間を数える | 単体/専用・関連回帰検証済 |
+| GROUND-CHOKE | 狭所迎撃 | 複数の近接敵に対し対向壁のある狭所と退路を選ぶ。射撃/範囲攻撃には選ばない | 単体/専用・関連回帰検証済 |
+| GROUND-HIGH | 高所の適用範囲 | 足場と上り経路・退路を検証。敵の射撃/登攀/飛行/転移/範囲攻撃を反映 | 単体/専用・関連回帰検証済 |
+| GROUND-FORMATION | 前後衛の配置 | 射撃役は前衛を避けて側方へ、前衛は後衛の射線を塞がない位置へ。同じ場所への集中を避ける | 単体/専用・関連回帰検証済 |
+| GROUND-FOOTING | 崖/溶岩回避 | 身体と周囲3×3の足場・危険ブロック・隣接退路を確認。変化した場所は捨てる | 単体/専用・関連回帰検証済 |
+| GROUND-LURE | 開地へ誘導 | 狭く見通しの悪い場所から到達可能な開地へ移り、近接敵を引きつけて迎撃 | 単体/専用・関連回帰検証済 |
+| GROUND-SPREAD | 範囲攻撃への散開 | 観測した爆発/有害効果のある敵には味方から離れた候補を使い、狭所を避ける | 単体/専用・関連回帰検証済 |
+| GROUND-ADAPT | 優位喪失と学習 | 敵・射線・遮蔽・退路の変化を検証。実攻防で4方式×8状況を評価。移動のみは成功不可、死亡/誤射は-2、脳/次元の変更は取消、旧保存と共有を維持 | 単体/専用・関連回帰検証済 |
+
+検証: JUnit69件、専用・関連回帰GameTest100件成功（地形戦闘10件＋既存90件）。遮蔽での溜め・実射・帰還と実ダメージ学習、上り経路、高所/狭所の敵能力による無効化、前後衛の射線分離、範囲攻撃への散開、実際の開地誘導、退路/遮蔽の破損、死亡/誤射の評価、旧保存/コピー/共有と脳・次元変更の取消を確認。ゲーム全体の勝率・生存率の改善幅とCI全体成功は別途評価する。
+
+## 戦闘の停止条件・近隣防衛・共同製作・石材利用 (2026-11-26)
+| ID | 内容 | 受け入れ条件 | 状態 |
+|---|---|---|---|
+| PILLAR-CEILING | 無駄な積み上げジャンプを止める | 身体の上昇空間、低い葉/横の張り出し、途中の天井、設置拒否、停滞を確認。同地点での反復を抑え、通常の2段積みと回収を維持 | 専用・関連回帰検証済 |
+| DEFENSE-JOIN | 視認/近隣被害で参戦 | 作業より戦闘を優先し、実被害を同チームへ局所通知。危険な敵は集合し、安全な射撃支援は続ける。逃走/生存判断を維持 | 専用・関連回帰検証済 |
+| ARMOR-POOL | 分散材料を共同製作 | 実レシピから必要数を算定し、認知する近隣の不足分だけ対面配送。二重予約・遠隔転送・複製なし、MOD防具対応、実消費と実製作 | 専用・関連回帰検証済 |
+| CLASSIFY-REUSE | 同じ地形の再分類を省く | 最大512種類/スレッド。分類結果一致、ブロック変更・個体の危険知識は生評価、タグ更新で再計算。視認範囲は据え置き | 専用・関連回帰検証済 |
+| MASONRY-USE | 石材を捨てず建築へ使う | 採掘石材を保持・収納し、家屋、通路、広場、屋根付き作業場で実使用。地盤・既存物・建築許可を守り、実際の在庫を消費 | 専用・関連回帰検証済 |
+
+検証: JUnit69件、専用・関連回帰GameTest117件成功（戦闘安全/近隣防衛9件、共同資源/分類/建築8件、既存100件）。低天井・張り出し・途中の天井・保護イベント、通常の積み上げ/回収、可視敵への作業中断、実被害と近隣参戦、集合・射撃支援・チーム/通知間隔、鉄とMODレシピの銅による実防具、満杯/中断時の材料保存、分類同等性と更新、採掘石の保持、安山岩14個の実設置を確認。CI全体成功や実ワールド全体の性能/生存率の改善幅とは区別する。
+
+## 8チャンク索敵
+AC: 標準128ブロック、120ブロック先を認識、128超は除外、旋回時の遠距離再認識、近距離移動時の候補重複防止、遮蔽物/FOV/明るさと64件のLOS上限維持。範囲外の収集抑制と視野外の候補枠占有防止で最適化。既存設定は明示的に128へ変更。
+
+検証済み: 単体69件、ゲーム内36件すべて成功（8チャンク境界、密集、旋回、近遠距離重複、壁、共同作業・戦闘回帰）。ビルド成功。実機でのFPS/TPS改善率は未測定。
+
+## Population optimization 2/5/7/8
+AC: known resource index invalidates on discovery/removal/eviction without leaking personal knowledge; remembered chest registry cache invalidates on record; exclusive chest reservations isolate worlds, release/reset/expire and do not duplicate items; direct learning stays immediate, replay debt is conserved and survives save/load/merge with bounded fair draining; optional remote calm vision defaults OFF, never skips physics/work/survival, wakes on damage/alerts and documents outcome differences. Unit/native regressions and build required before push.
+
+ユーザー指定: 8は見送り。遠方クローンの索敵間隔・physics・作業更新には変更を入れない。2/5/7のみ実装。追加案は提示のみ。
+
+## Distant render cosmetics (explicit user request)
+AC: CLIENT-only configurable optimization defaults on beyond32 blocks; real player rendering, clone body/armor/held weapons, focused clone and near rendering preserved; only name/cape/armor glint/trim/shadows omitted at distance; no shared renderer mutation, no simulation/tick/range changes; policy boundary/disable/focus tests, dedicated server regressions, mixin transform client smoke and build before push.
+
+検証完了: 探索/予約/学習の単体70件・関連ネイティブ78件成功（population-257-final.log）。描画追加後は単体72件・専用サーバー13件成功（render-population-server-final.log）。Xorg dummy/ソフトウェアGLによる実クライアント起動で全5描画フックの変換を検査し RLCLONES_RENDER_DETAIL_READY と CLIENT_READY を確認。配布JARのrefmapに全描画ターゲットのSRGマッピングを確認。距離外スキン重ね着の省略も追加。実ワールドでのFPS/TPS改善率や最大追加人数は未測定。
+
+## Changed-terrain search reuse
+AC: reuse exact section-local target positions across unchanged scans; point edits update only changed cell, including same-tick place/break/liquid/palette writes; bulk palette read/section replacement and tag reload invalidate safely; negative coords, world-height edges and original tie order preserved; no chunk loading or shared personal discoveries; live visibility/collision/hazard checks maintained; bounded weak cache, native reference-comparison/update tests, unit/build and client/server startup checks. Apply to near/peripheral ore, existing workstation and lit campfire searches.
+
+検証完了: 単体72件・ネイティブ63件成功（terrain-cache-verified.log）。変更なし100回の索引再構築・区画内再走査が0、単一変更の差分更新、実際の爆発、液体置換、直接palette.set/getAndSet、一括read、タグ再読込、負座標・高さ端・最近傍同距離順、壁開放後の鉱石視認、未読込チャンク非生成を確認。空気区画の非空カウントを尊重する修正も検証済み。XorgソフトウェアGL実クライアントで TERRAIN_GUARD_READY / RENDER_DETAIL_READY / CLIENT_READY を確認、ビルド成功。FPS/TPS改善率は未測定。
+
+## Consolidated hauling and terrain-aware unreachable memory
+AC: civic resources top up an existing partial load before delivery when known stock is available, urgent food already carried is not delayed, supply retrieval can fill one request from multiple chests without stale-stock loops or overdraw; compatible already-carried requests for the same recipient share a delivery trip with leases/cancellation and actual pickup validation. Route/table/chest failure records are bounded and expire, invalidate after nearby block/palette changes, movement, world/chunk replacement, preserve partial paths/live safety and periodically retry dynamic obstacles. Audit busy-task evaluation; retain survival/reflex checks, do not disable unrelated behaviors without evidence. Native actual-transfer and failed-path reopening tests plus unit/build checks before push.
+
+検証完了: 単体72件・ゲーム内83件成功、ビルド成功（haul-routes-final.log）。実配送で2倉庫から15個補充し手持ちの余剰1個と合わせ16個を一便で配送、同じ相手へ別資材2件の配送/予約解除、緊急食料即時配送、古い在庫の有限終了、満杯の持ち物へのスタック補充を確認。実A-starの失敗再利用と開口直後の再探索、近傍変更/液体/移動/世界/タグ更新/期限/記憶上限を検証。作業候補の全評価は開始と終了が中心で、安全・生活反射は維持。最初の古い倉庫テストは並行する別試験の在庫を参照していたためバッチ分離後に検証済み。実環境での追加人数/MSPT改善率は未測定。
+
+## Exclusive active block mining
+AC: all Motor.mine callers honor one active miner per block including logs/leaves/scaffolds/shafts; candidate reservations isolate level identity; real human digging takes precedence and abort/finish/disconnect/death releases or expires; target changes/interruption release actual claim/cracks, same-tick races cannot start duplicate breaking; other block stays available, no permanent reservation. Native actual mining and vanilla human start/abort lifecycle, dimension isolation and lease expiry; unit/build and mixin mapping checks before push.
+
+検証完了: 単体72件・ゲーム内85件、ビルド成功（mining-claims-tests.log）。実Motorの重複抑止/別ブロック採掘/即時引継ぎ、実ServerPlayerGameModeの人間START/ABORT/死亡、予約期限・死亡・世界分離、階段/縦坑/鉱石学習/地形戦闘/設備の回帰を確認。人間の処理には介入せず受理済みの採掘状態だけ観測。新Mixinの配布JAR refmapも確認。
+
+## Cornered counterattack
+AC: repeated lack of reachable safe retreat directions or sustained inability to gain distance under close pressure switches FLEE to FIGHT; one blocked direction must try alternatives; portal/pearl/perch/corridor safety stays available; cornered commitment overrides repeated forced fleeing and regroup retreat, does not oscillate immediately, allows later retreat/newly opened routes; no enemy means no cornered combat. Bounded probes/cadence, unit and native real route/option/attack regressions before push.
+
+検証完了: 単体75件・ゲーム内45件成功、ビルド成功（cornered-native.log）。実コントローラが閉室で強制FLEE/戦闘クールダウンからFIGHTへ移り、集団合流待ちをせずHP80の敵へ実ダメージを与えることを確認。横方向の逃走経路がある場合は反撃を強制せず、出口開放後は反撃保持時間内に退避へ戻れることを確認。純粋ロジックで距離改善/圧力消失/継続失敗も検証。臆病モードの戦闘禁止は維持。
+
+## Broken stair ascent repair
+AC: interrupted ascent checks known missing treads promptly, repairs from below with actual materials, preserves intact treads; self-occupied gap can safely vacate or make one bounded lift-and-place attempt, permitted known headroom clearance only; crowd/no materials/protected ceiling causes bounded waiting or abort without endless hopping, no placement in bodies/liquids or item duplication; normal stair jumps/swimming and existing ore repair/shaft/combat regression checks remain.
+
+追加AC（ユーザー指定）: 回収/採掘の間の安全な障害物は有限範囲だけ除去し、既知階段や拠点の一時的損傷は作業後に実材料で補修。壁越しの音だけで到達不可な敵は無意味な警戒を繰り返さず、見える/被弾した際は再反応。自分を狙う認知済み敵を最短距離優先で切替（未被弾でも）。木/石のクワとシャベルはネザライト防具一式装備前には通常製作/更新/好奇心製作しない。
+
+検証完了: 単体75件成功。階段/共同資源/生存/地形戦闘/弓/装備/文明/地形差分/縦坑/鉱石学習のゲーム内122件成功（practical-fixes-complete.log）。追加の壁掘削→戦闘継続修正後、関連71件成功、ビルド成功（combat-access-final.log）。実コントローラで頭上障害物の除去→欠けた段の実材料補修→上昇、低い通路の障害物採掘→アイテム回収、一時的な段の作業後補修、壁越し敵への開通→実攻撃、未被弾の近い追跡敵への切替、木/石クワ・シャベルの装備段階制約を確認。途中の実戦試験で見つかった地形戦術による掘削進捗リセットと上半分だけの開口を修正済み。

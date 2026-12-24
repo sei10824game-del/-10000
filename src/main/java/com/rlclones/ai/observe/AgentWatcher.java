@@ -45,6 +45,7 @@ public final class AgentWatcher {
     private final Supplier<Brain> brain;
     private final ToLongFunction<Entity> sinceEnemyAttack;
     private final Map<UUID, Trace> traces = new HashMap<>();
+    private final Set<UUID> seen = new HashSet<>();
     public long observedTransitions;
 
     public AgentWatcher(ServerPlayer self, Perception perception, Supplier<Brain> brain, ToLongFunction<Entity> sinceEnemyAttack) {
@@ -58,12 +59,19 @@ public final class AgentWatcher {
         return traces.size();
     }
 
+    /** Most other players watched at once (imitation); a crowd of 200 clones would otherwise have each one tracing 60. */
+    private static final int MAX_WATCHED = 8;
+
     public void update(long now) {
-        Set<UUID> seen = new HashSet<>();
+        int watched = 0;
+        seen.clear();
         float weight = (float) Config.get(Config.IMITATION_WEIGHT, 0.8);
         for (Perception.Seen s : perception.visible()) {
             if (!(s.entity instanceof ServerPlayer agent) || agent == self || agent.isSpectator()) {
                 continue;
+            }
+            if (++watched > MAX_WATCHED) {
+                break; // (visible is nearest first: in a crowd of hundreds the nearest few are the ones worth learning from)
             }
             seen.add(agent.getUUID());
             Trace t = traces.get(agent.getUUID());
@@ -77,6 +85,7 @@ public final class AgentWatcher {
                 continue;
             }
             if (weight > 0) {
+                observeWork(agent,t.tick,now);
                 learnCombat(t, agent, now, weight);
                 if (now - t.stratTick >= 40 || !agent.isAlive()) {
                     learnStrategy(t, agent, now, weight);
@@ -88,6 +97,18 @@ public final class AgentWatcher {
             t.pos = agent.position();
         }
         traces.keySet().retainAll(seen);
+    }
+
+    private void observeWork(ServerPlayer agent,long from,long now) {
+        if(!com.rlclones.ai.civilization.CivicWork.team(agent).equals(com.rlclones.ai.civilization.CivicWork.team(self)))return;
+        if(agent instanceof com.rlclones.clone.ClonePlayer clone && clone.getCloneBrain()==brain.get())return;
+        // A success may be published after our previous update in the same tick.
+        // Hints are idempotent bits, so rereading that boundary cannot double-count experience.
+        for(var event:AgentEvents.sharedBetween(agent.getUUID(),from-1,now)) {
+            if(event.kind()!=AgentEvents.Kind.WORK_SUCCESS||event.amount()<=0)continue;
+            int domain=event.flags(),state=event.targetId()/4,method=event.targetId()%4;
+            brain.get().evidence.suggest(domain,state,method);
+        }
     }
 
     // ------------------------------------------------------------------ combat imitation
@@ -122,7 +143,7 @@ public final class AgentWatcher {
             t.combatState = -1;
             return;
         }
-        List<AgentEvents.Event> recent = AgentEvents.between(agent.getUUID(), now - 20, now);
+        List<AgentEvents.Event> recent = AgentEvents.sharedBetween(agent.getUUID(), now - 20, now);
         Entity enemy = focusEnemy(agent, recent);
         if (enemy == null) {
             t.combatState = -1;
@@ -139,7 +160,7 @@ public final class AgentWatcher {
             return;
         }
         Entity enemy = agent.level().getEntity(t.enemyId);
-        List<AgentEvents.Event> events = AgentEvents.between(agent.getUUID(), t.tick, now);
+        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.tick, now);
         int action = inferAction(agent, t, enemy, events);
         if (action < 0) {
             return;
@@ -254,7 +275,7 @@ public final class AgentWatcher {
         if (t.stratState < 0) {
             return;
         }
-        List<AgentEvents.Event> events = AgentEvents.between(agent.getUUID(), t.stratTick, now);
+        List<AgentEvents.Event> events = AgentEvents.sharedBetween(agent.getUUID(), t.stratTick, now);
         Option option = inferOption(agent, t, events, now);
         long dt = Math.max(1, now - t.stratTick);
         float reward = strategyReward(events) - 0.005f * dt;
@@ -268,8 +289,9 @@ public final class AgentWatcher {
         }
         boolean died = !agent.isAlive();
         Brain b = brain.get();
-        int s2 = died ? 0 : Senses.strategyState(perception, agent, self, b, now);
-        int mask2 = died ? 0 : Senses.strategyMask(perception, agent, self, now);
+        var decision = died ? null : Senses.strategyDecision(perception, agent, self, b, now);
+        int s2 = died ? 0 : decision.state();
+        int mask2 = died ? 0 : decision.mask();
         b.learn(Brain.STRATEGY, t.stratState, option.ordinal(), reward, s2, died, (float) Math.pow(0.995, dt), mask2, weight, true);
         observedTransitions++;
         if (reward >= 0) {
