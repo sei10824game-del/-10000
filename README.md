@@ -351,6 +351,14 @@
 ./gradlew build              # build/libs/rlclones-1.0.0.jar
 ./gradlew runGameTestServer  # 実サーバー上で受け入れテスト（GameTest）を実行
 ```
+GameTestは一部だけ・分割・繰り返しで実行できます（組み合わせ可）。
+```
+./gradlew runGameTestServer -Drlclones.gameTestFilter='penscows|boat'   # 名前の正規表現（小文字）
+./gradlew runGameTestServer -Drlclones.gameTestShard=0/4                # 4分割の1つ目だけ（CIはこれを4並列）
+./gradlew runGameTestServer -Drlclones.gameTestFilter=penscows -Drlclones.gameTestRepeat=20   # 不安定なテストを20回、1回ずつ独立させて実行
+```
+テスト用のコードとアリーナは配布jarには入りません。
+
 GitHub Actions でビルドとGameTestを自動で実行し、jarを成果物（artifact `rlclones-jar`）としてアップロードします。あわせて、仮想ディスプレイ上でクライアントを起動し、タイトル画面まで到達することとZ/X/P/L/Gキーが登録されていることも確認しています（`client-smoke` ジョブ）。
 
 GameTest（`src/main/java/com/rlclones/gametest/CloneGameTests.java`）で確認している内容：

@@ -1,3 +1,50 @@
+# 引き継ぎ(最新の状態だけ)— 2026-12-24
+下の「RLClones optimization continuation」以降は過去の記録。まずここを読む。
+
+## 今の本線
+`claude/relaxed-hawking-t0qpdb`。Codexの統合ライン3本をまとめ、軽量化とAIの不具合修正を加えたもの。既定ブランチ `claude/rl-clones-mod` は触っていない。
+
+| 取り込んだブランチ | 先頭 |
+|---|---|
+| feature/settlement-fission-recruitment-20261130 | ba43c51 |
+| feature/settlement-fission-route-retry-20261130 | abf19e7 |
+| feature/weakness-tactical-retreat-20261201 (adaptive-breeding a202718 を含む) | d489ce3 |
+
+**バックアップ**: 改変前は `claude/rl-clones-mod` = 3b89f57 と、上の3本を含むCodexの全ブランチ(どれも変更・削除していない)。戻すときは該当のSHAを取り出す。
+Codexの各ブランチ専用のworkflow 25本と `scripts/check-integrated-body-capability.py`・`isolate-ai-regression.py` は本線から外した。ba43c51 に残っている。
+
+## 今回の軽量化
+クローン200体、同じワールド、2 CPUずつで統合直後(ba43c51)と同時に実行。CPUを入れ替えて2組、t=800/1200/1600の平均。
+
+| 1tickあたり | 統合直後 | 今 | 差 |
+|---|---:|---:|---:|
+| サーバースレッドCPU | 73.9 ms | 51.2 ms | -31% |
+| 実時間 | 78.5 ms | 57.8 ms | -26% |
+| メモリ割り当て | 18.5 MB | 16.7 MB | -10% |
+
+AIの判断は乱数で変わるので、1%単位の差は読めない。両方ともエラー0・消えた個体0、木や作業台への到達数も同程度。今の値にはテストサーバー自体の負荷(約10%)も入っている。
+- クローンをエンティティ追跡・チャンク送信の「見る側」から外した(`CloneViewerMixin`, `TrackedEntityMixin`)。クローンの通信は音以外を捨てているので、計算がまるごと無駄だった。人間側の見え方は同じ
+- エンティティデータの読み取りロックを外した(`EntityDataReadMixin`)。サーバースレッドは待つ相手がいない。`require = 0` なので同じことをする他MODがあればそちらに任せる
+- 視線判定は `Sight.clip`(流体を調べず、空気を飛ばす)。バニラと同じ答えになることを `sightClipMatchesVanillaClip` で3000本照合
+- 脅威リスト・種類IDのキャッシュ、安い距離判定を先に、観察学習の状態計算の二重を1回に
+- 配布jarからテスト用のコードとアリーナを外した
+
+## 今回直した不具合
+- 壊し終えた障害物を壁の反対側から壊そうとして最大180tick固まる(`Motor.clearWorkObstruction`)
+- 家畜を柵へ入れられずに往復し続ける。原因は4つ: 角の柵を後から置いて動物を閉じ込める / 2頭が門に並んで詰まる / 門へ戻るときに押し出す / 抜けた柵の穴から逃がす(`Animals`)
+- 人間の画面で、止まっているクローンの頭が後ろを向いて見える(バニラの出現パケットに頭の向きが無い。`ClonePlayer.startSeenByPlayer`)
+
+## 確認したこと
+- JUnit 91件、GameTest 488件中487件が成功。残る1件 `realcopperbackportarmor…` はCopper Age Backportが要る(既定の対象外)
+- 不安定だった牛の柵24/24、低い障害物と回り道40/40、TNTとボート24/24(1回ずつ独立させて繰り返し)
+- 実クライアント(OpenGL 4.5 Core, Mesa llvmpipe): 召喚、装備、ボート、死亡と復活、600ブロック離れて戻る、ネザー往復、保存と再読み込み
+- **未確認**: 配布jarを開発環境の外のForgeサーバーで起動すること(EULAへの同意が要るため)。mixinの変換後の名前が本番のjarに実在することまでは確認した
+
+## 次にやるなら
+- `fix/water-source-resumption-20261129`(1コミット)は未評価・未統合
+- CPUの上位は `runStrategy` 10%、`AgentWatcher.update` 6〜9%、`Perception.update` 7%。突出した所は残っていない
+- 見送り(測って効果なし・小さい): 移動配信の変更 +0.1%、レシピとFOVの索引(400体で -2.5% / -7.5%)、ZGC、リプレイの遅延確保
+
 # RLClones optimization continuation / 統合引き継ぎ
 Updated 2026-11-29 JST.
 
