@@ -107,10 +107,15 @@ public final class ItemAid {
 
     private int fetched = -1;
 
-    /** Something we asked for that lies on the ground close by (tossed to us). Each is gone for once: a full pack must not hold us here. */
+    /** Something tossed to us, or of the kind we asked for, that lies on the ground close by. Each is gone for once: a full pack must not hold us here. */
     @Nullable
     public ItemEntity delivery() {
         long now = now();
+        for (Map.Entry<Integer, UUID> g : GIFTS.entrySet()) { // (food too, which is asked for elsewhere)
+            if (g.getValue().equals(self.getUUID()) && g.getKey() != fetched && self.level().getEntity(g.getKey()) instanceof ItemEntity e && e.distanceTo(self) < 6) {
+                return e;
+            }
+        }
         if (lastAsked.values().stream().noneMatch(t -> now - t < 2400)) {
             return null;
         }

@@ -68,6 +68,10 @@ public final class Expedition {
     private int calmTicks;
     /** Is something hostile still around this spot? (given by the controller: what the clone itself perceives) */
     public java.util.function.Predicate<BlockPos> foesNear = p -> false;
+
+    public String foe() {
+        return foe;
+    }
     public int hunts;
     private int need;
     private int phase;

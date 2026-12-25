@@ -534,6 +534,7 @@ public final class Motor {
         lastGoal = goal;
         lastGoalTick = self.level().getGameTime();
         if (boating.handle(goal, arrive)) {
+            clearPath(); // (the way from before the ride: it led back across the water once the boat was picked up, and over again)
             return false;
         }
         if (self.isInWater() && goal.y < self.getY() - 0.8) {

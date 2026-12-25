@@ -283,7 +283,8 @@ public final class CloneController {
         expedition.foesNear = p -> {
             long t = now();
             for (Perception.Seen s : perception.remembered()) {
-                if (s.alive() && t - s.lastSeen < 200 && Senses.isHostileTo(s.entity, self) && s.pos.distanceTo(Vec3.atCenterOf(p)) < 24) {
+                // (what we hunt, or what we see: some zombie heard in a cave below must not keep the party there for minutes)
+                if (s.alive() && (s.visible || s.typeId.equals(expedition.foe())) && t - s.lastSeen < 200 && Senses.isHostileTo(s.entity, self) && s.pos.distanceTo(Vec3.atCenterOf(p)) < 24) {
                     return true;
                 }
             }

@@ -3960,7 +3960,8 @@ public final class CloneGameTests {
             h.assertTrue(said(member.getGameProfile().getName(), "JOIN " + ln), "a clone joins");
             h.assertTrue(com.rlclones.ai.Chat.recent().stream().anyMatch(l -> l.startsWith(ln + ": EXPEDITION_END") && l.contains("kind=HUNT")),
                     "and the hunt is declared over once the enemy is gone (killed " + killed[0] + ", alive " + ravager.isAlive() + ", leading " + leader.controller().expedition().isLeading() + ", leader at "
-                            + h.relativeVec(leader.position()) + " " + com.rlclones.ai.Chat.recent() + ")");
+                            + h.relativeVec(leader.position()) + ", foes " + leader.controller().perception().remembered().stream().filter(x -> x.alive() && com.rlclones.ai.Senses.isHostileTo(x.entity, leader))
+                            .map(x -> x.typeId + "@" + h.relativeVec(x.pos) + (x.visible ? " seen" : " known") + " " + (h.getLevel().getGameTime() - x.lastSeen) + " ago").toList() + ")");
             finish(h, leader, member);
         });
     }
@@ -4947,6 +4948,41 @@ public final class CloneGameTests {
             board.cancel(key);
             finish(h, worker, recipient);
         }
+        h.succeed();
+    }
+
+    /** Food tossed to us is ours to pick up, whoever asked how; what was tossed to somebody else is not. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r8child")
+    public static void noticesFoodTossedToIt(GameTestHelper h) {
+        ClonePlayer giver = clone(h, 7.5, 3.5, 0f, false);
+        ClonePlayer hungry = clone(h, 7.5, 7.5, 0f, false);
+        var gift = giver.drop(new ItemStack(Items.BREAD, 2), false, true);
+        com.rlclones.ai.ItemAid.gift(gift, hungry.getUUID());
+        h.succeedWhen(() -> { // (the level may take some ticks to list it)
+            h.assertTrue(hungry.controller().itemAid().delivery() == gift, "sees the bread tossed to it (listed " + (h.getLevel().getEntity(gift.getId()) == gift)
+                    + ", " + gift.distanceTo(hungry) + " away, removed " + gift.isRemoved() + ")");
+            h.assertTrue(giver.controller().itemAid().delivery() == null, "leaves alone what is for another");
+            hungry.controller().itemAid().fetching(gift);
+            h.assertTrue(hungry.controller().itemAid().delivery() == null, "goes for each gift once");
+            finish(h, giver, hungry);
+        });
+    }
+
+    /** A hunt lasts while its prey is about, seen or heard; a zombie only heard behind the stone does not prolong it. */
+    @GameTest(template = ARENA, timeoutTicks = 40, batch = "r8child")
+    public static void aHuntIsNotKeptUpByANoiseBehindTheStone(GameTestHelper h) {
+        ClonePlayer c = clone(h, 3.5, 3.5, 0f, false);
+        BlockPos target = h.absolutePos(new BlockPos(7, 2, 7));
+        c.controller().expedition().leadHunt(target, 1, "minecraft:ravager");
+        var zombie = h.spawnWithNoFreeWill(EntityType.ZOMBIE, new Vec3(9.5, 2, 9.5));
+        c.controller().perception().hear(zombie, zombie.position(), h.getLevel().getGameTime());
+        h.assertTrue(!c.controller().expedition().foesNear.test(target), "a zombie heard only is not what we came for");
+        var ravager = h.spawnWithNoFreeWill(EntityType.RAVAGER, new Vec3(9.5, 2, 5.5));
+        c.controller().perception().hear(ravager, ravager.position(), h.getLevel().getGameTime());
+        h.assertTrue(c.controller().expedition().foesNear.test(target), "the prey is still about");
+        zombie.discard();
+        ravager.discard();
+        finish(h, c);
         h.succeed();
     }
 
