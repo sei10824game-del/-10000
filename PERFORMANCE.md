@@ -1,6 +1,6 @@
 # 性能の現状 (2026-12-24)
 
-クローン200体で、統合直後の版よりサーバースレッドのCPU時間が約31%減(73.9→51.2 ms/tick)。内訳・測り方・見送った案は `experiments/OPTIMIZATION-HANDOFF.md` の先頭。
+クローン200体で、統合直後の版よりサーバースレッドのCPU時間が約32%減(68.5→46.3 ms/tick)。内訳・測り方・見送った案は `experiments/OPTIMIZATION-HANDOFF.md` の先頭。
 測るには、実行ディレクトリに `soak.flag`(1行目にtick数、2行目に `clones 200`)を置いて `./gradlew runGameTestServer -Drlclones.gameTestFilter=soakhowfar`。400tickごとに `SOAK-TICK` 行(実時間・CPU時間・割り当て量)が出る。
 
 以下は個別の最適化の記録。
