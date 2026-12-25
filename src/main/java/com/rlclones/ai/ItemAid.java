@@ -105,17 +105,27 @@ public final class ItemAid {
         return t != null && now() - t < 900;
     }
 
-    /** Something we asked for lies on the ground close by (tossed to us): go and pick it up. */
-    public boolean deliveryNear() {
+    private int fetched = -1;
+
+    /** Something we asked for that lies on the ground close by (tossed to us). Each is gone for once: a full pack must not hold us here. */
+    @Nullable
+    public ItemEntity delivery() {
         long now = now();
+        if (lastAsked.values().stream().noneMatch(t -> now - t < 2400)) {
+            return null;
+        }
         for (ItemEntity e : self.level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(6))) {
             for (Map.Entry<String, Long> a : lastAsked.entrySet()) {
-                if (now - a.getValue() < 2400 && matches(e.getItem(), a.getKey())) {
-                    return true;
+                if (e.getId() != fetched && now - a.getValue() < 2400 && matches(e.getItem(), a.getKey()) && !giftForOther(e, self)) {
+                    return e;
                 }
             }
         }
-        return false;
+        return null;
+    }
+
+    public void fetching(ItemEntity e) {
+        fetched = e.getId();
     }
 
     /** "NEED item n x y z" / "GIVE name item". Returns true if it was such a line. */

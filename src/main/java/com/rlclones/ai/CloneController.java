@@ -2609,7 +2609,10 @@ public final class CloneController {
         }
         long popt = Prof.t();
         Option timed = option;
-        boolean done = switch (option) {
+        if ((optionTicks & 7) == 0) {
+            gift = option == Option.REST || option == Option.EXPLORE || option == Option.FOLLOW ? itemAid.delivery() : null;
+        }
+        boolean done = gift != null ? takeGift(now) : switch (option) {
             case FIGHT -> runFight(now, false);
             case HUNT -> runFight(now, true);
             case FLEE -> runFlee(now);
@@ -5971,11 +5974,23 @@ public final class CloneController {
         return true;
     }
 
-    private boolean runRest() {
-        if ((optionTicks & 7) == 0 && itemAid.deliveryNear()) {
-            nextOption = Option.COLLECT; // what a friend brought us lies right here
-            return true;
+    /** What a friend has just tossed to us at our asking: wait for it to land and pick it up, rather than wander off and leave it lying. */
+    private boolean takeGift(long now) {
+        motor.stop();
+        motor.lookAt(gift);
+        if (gift.hasPickUpDelay() && !gift.isRemoved()) {
+            return false;
         }
+        perception.hear(gift, gift.position(), now);
+        itemAid.fetching(gift);
+        gift = null;
+        nextOption = Option.COLLECT;
+        return true;
+    }
+
+    private net.minecraft.world.entity.item.ItemEntity gift;
+
+    private boolean runRest() {
         motor.stop();
         lookTick();
         return optionTicks >= 60;

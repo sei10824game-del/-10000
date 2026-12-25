@@ -537,6 +537,7 @@ public final class CloneGameTests {
         var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 2, 3.5)));
         ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
         var plain = h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE, new net.minecraft.world.phys.Vec3(8.5, 2, 3.5));
+        plain.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4)); // (the clone zombie keeps no peace, and must not have killed it by then)
         h.runAfterDelay(120, () -> {
             boolean left = plain.getTarget() != body && plain.getTarget() != soul;
             m.setMobPeace(false);
@@ -3958,7 +3959,8 @@ public final class CloneGameTests {
                     "the leader calls a hunting party in chat");
             h.assertTrue(said(member.getGameProfile().getName(), "JOIN " + ln), "a clone joins");
             h.assertTrue(com.rlclones.ai.Chat.recent().stream().anyMatch(l -> l.startsWith(ln + ": EXPEDITION_END") && l.contains("kind=HUNT")),
-                    "and the hunt is declared over once the enemy is gone");
+                    "and the hunt is declared over once the enemy is gone (killed " + killed[0] + ", alive " + ravager.isAlive() + ", leading " + leader.controller().expedition().isLeading() + ", leader at "
+                            + h.relativeVec(leader.position()) + " " + com.rlclones.ai.Chat.recent() + ")");
             finish(h, leader, member);
         });
     }
@@ -6324,7 +6326,7 @@ public final class CloneGameTests {
             var ia = a.controller().itemAid();
             var ib = b.controller().itemAid();
             h.assertTrue(ia.asked >= 1, "no pickaxe and nothing to make one from: it asks (" + a.controller().toolUpDebug + " " + ia.state() + ")");
-            h.assertTrue(ib.given >= 1, "the friend with a spare one brings it (" + ib.state() + " " + b.controller().optionLog + ")");
+            h.assertTrue(ib.given >= 1, "the friend with a spare one brings it (" + ib.state() + " " + b.controller().optionLog + " | asker " + ia.state() + " " + a.controller().optionLog + ")");
             h.assertTrue(hasPick(a) && hasPick(b), "now both have one (a " + hasPick(a) + " b " + hasPick(b) + " coal " + a.getInventory().countItem(Items.COAL)
                     + " " + a.controller().optionLog + " | " + b.controller().optionLog + ")");
             finish(h, a, b);
@@ -6751,11 +6753,15 @@ public final class CloneGameTests {
     @GameTest(template = ARENA, timeoutTicks = 3000, batch = "p2dig")
     public static void digsForIronEvenWhenOtherWorkIsAround(GameTestHelper h) {
         clearBases(h);
-        stoneMass(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 2, 1), new BlockPos(13, 7, 13))) {
+            h.setBlock(p, Blocks.STONE); // (ground from wall to wall: off a narrow block it could step over the side, three digs in a row for nothing)
+        }
         ClonePlayer friend = clone(h, 2.5, 3.5, 0f, false); // somebody to go on a trip with: a trip is always possible
+        Vec3 up = h.absoluteVec(new Vec3(2.5, 8, 3.5));
+        friend.teleportTo(h.getLevel(), up.x, up.y, up.z, 0f, 0f);
         ClonePlayer c = clone(h, 4.5, 7.5, -90f, false);
         c.controller().expedition().readyToLead();
-        Vec3 top = h.absoluteVec(new Vec3(4.5, 5, 7.5));
+        Vec3 top = h.absoluteVec(new Vec3(4.5, 8, 7.5));
         c.teleportTo(h.getLevel(), top.x, top.y, top.z, -90f, 0f);
         stairsKit(h, c);
         for (String b : List.of("minecraft:stone", "minecraft:deepslate", "minecraft:cobblestone", "minecraft:tuff", "minecraft:bedrock", "minecraft:furnace")) {
@@ -6768,8 +6774,8 @@ public final class CloneGameTests {
             var cc = c.controller();
             h.assertTrue(cc.digDrives >= 1 && cc.optionLog.stream().anyMatch(o -> o.startsWith("STAIRS")), "iron is what is missing: digging is pulled in ("
                     + cc.digDrives + " " + cc.optionLog + ")");
-            h.assertTrue(cc.optionLog.stream().noneMatch(o -> o.startsWith("EXPEDITION") || o.startsWith("JOIN")), "and no trip (" + cc.optionLog + ")");
-            h.assertTrue(cc.stairs().stepsDug >= 3, "dug down step by step: " + cc.stairs().stepsDug + " " + cc.stairs().debug);
+            h.assertTrue(cc.optionLog.stream().noneMatch(o -> o.startsWith("EXPEDITION") || o.startsWith("JOIN")), "and no trip (" + cc.optionLog + " steps " + cc.stairs().stepsDug + " " + cc.stairs().debug + ")");
+            h.assertTrue(cc.stairs().stepsDug >= 3, "dug down step by step: " + cc.stairs().stepsDug + " " + cc.stairs().debug + " " + cc.debugReport());
             finish(h, c, friend);
             clearBases(h);
         });

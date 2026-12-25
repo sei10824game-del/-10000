@@ -188,6 +188,7 @@ public final class StairMining {
         }
         if (motor.mine(p)) {
             BlockClaims.release(self.level(), p, self.getUUID());
+            stuck = 0; // (standing still to dig is not being stuck: with the side lane a step takes longer than the limit, and every staircase was given up at its second step)
         }
     }
 
