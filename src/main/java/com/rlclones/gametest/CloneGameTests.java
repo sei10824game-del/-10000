@@ -3195,7 +3195,7 @@ public final class CloneGameTests {
         });
     }
 
-    @GameTest(template = ARENA, timeoutTicks = 40, batch = "pen2")
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "pen2")
     public static void alwaysKeepsTwoChickens(GameTestHelper h) {
         clearBases(h);
         var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
@@ -3210,11 +3210,10 @@ public final class CloneGameTests {
             var c3 = h.spawn(EntityType.CHICKEN, new Vec3(6.5, 2, 7.5));
             c3.setNoAi(true);
         });
-        h.runAfterDelay(10, () -> {
+        h.succeedWhen(() -> { // (the level may take some ticks to list the third)
             h.assertFalse(com.rlclones.ai.Animals.protectedAnimal(c1), "a third one may be eaten when hungry");
             h.assertFalse(com.rlclones.ai.Senses.isFoodAnimal(c1) == false, "and counts as food again");
             clearBases(h);
-            h.succeed();
         });
     }
 
@@ -8189,6 +8188,7 @@ public final class CloneGameTests {
         com.rlclones.ai.Persona.forgetDeaths();
         com.rlclones.ai.Persona.noteDeath(h.absolutePos(new BlockPos(12, 2, 4)));
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        seen(h, c, new BlockPos(12, 2, 3), new BlockPos(12, 3, 3), new BlockPos(2, 2, 12), new BlockPos(2, 3, 12)); // it knows of both: the choice is what counts
         c.controller().forcedOption = opt("GATHER_WOOD");
         c.setAiEnabled(true);
         h.succeedWhen(() -> {
