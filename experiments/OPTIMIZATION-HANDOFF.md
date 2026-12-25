@@ -64,6 +64,7 @@ AIの判断は乱数で変わるので、1%単位の差は読めない。両方�
   - `plainmobsattackclonemobs…`: 和平中にクローンのゾンビが相手を倒していた。`digsforironeven…`: 細い石の塊から横へ落ちていた(上の階段掘りの修正と合わせて239/240。残りは「no progress digging」で、原因は未特定)
   - `fleestowardsthebase…`: 後ろの敵に気づくまでに自然回復で体力が半分を超え、「拠点へ逃げる」条件から外れていた
   - 全テスト共通: 終わったテストのクローンが20体近く残り、歩き回って拠点を作ったり応援に来たりしていた。グループの開始前に全員退場させる(`GameTestLeftoversMixin`)
+  - `handsabetterpickaxe…`: 今も約300回に1回、投げ渡したツルハシを相手が拾えないまま時間切れになる(相手はAIを切って立っているだけ)。原因は未確認。以前の版でも起きる
   - `plainmobsattackclonemobs…`: 今も数百回に1回、和平を解いた後に「見えているのに標的なし」のまま時間切れになる。原因は未特定。失敗時に標的選びの状態を出す
   - `gathersnothingwhere…`: 遠い木を探検で見つけるまで待っていた。両方の木を知った状態から始める。`alwayskeepstwochickens`・`noticesfoodtossed…`: 出したばかりの物や動物は、数tickの間は世界の一覧に載らないことがある。`nearbyentrancefinds…`は空の光、`usesexistingbrewing…`は醸造台に気づくのが遅れる場合がある。決まった時間ではなく、載るまで待つ
   - `climbsuptoshoot…`: 壁が立つ前に矢が当たるか、歩き出さないかで結果が変わっていた。定位置で弓を構えてから壁を立てる(200/200)
