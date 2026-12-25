@@ -2539,16 +2539,16 @@ public final class CloneGameTests {
         c.getInventory().add(new ItemStack(Items.COBBLESTONE, 3));
         c.getInventory().add(new ItemStack(Items.CRAFTING_TABLE));
         c.getInventory().add(new ItemStack(Items.WOODEN_SWORD));
-        long start = h.getLevel().getGameTime();
         h.onEachTick(() -> {
             c.controller().perception().update(h.getLevel().getGameTime());
-            if (h.getLevel().getGameTime() - start > 40) { // look around first, like arriving somewhere
+            if (com.rlclones.ai.Senses.nearestBlock(c.controller().perception(), c, com.rlclones.ai.Perception.BlockKind.BREWING, 24) != null) { // once it has noticed the stand
                 c.controller().crafting().tick();
             }
             c.controller().motor().tick();
         });
         h.succeedWhen(() -> {
-            h.assertTrue(c.getInventory().countItem(Items.BLAZE_POWDER) >= 1, "with a stand nearby the rod becomes fuel (blaze powder)");
+            h.assertTrue(c.getInventory().countItem(Items.BLAZE_POWDER) >= 1, "with a stand nearby the rod becomes fuel (blaze powder) (rods " + c.getInventory().countItem(Items.BLAZE_ROD) + ", stand " + h.getBlockState(new BlockPos(7, 2, 9)) + ", at "
+                    + h.relativeVec(c.position()) + ") " + c.controller().crafting().debug());
             h.assertTrue(c.getInventory().countItem(Items.BREWING_STAND) == 0, "and no second stand is crafted");
             finish(h, c);
         });
@@ -3747,19 +3747,15 @@ public final class CloneGameTests {
         set.accept(origin.east(),Blocks.AIR.defaultBlockState());
         set.accept(origin.east().above(),Blocks.AIR.defaultBlockState());
         c.teleportTo(level,origin.getX()+.5,origin.getY(),origin.getZ()+.5,0f,0f);
-        h.runAfterDelay(20,()->{
-            try {
-                var found=com.rlclones.ai.Caves.nearbyEntrance(c);
-                h.assertTrue(found!=null && BlockPos.containing(found).equals(origin.east()),
-                        "local open shaft finds the adjacent covered floor pocket: "+found);
-                set.accept(origin.above(3),Blocks.STONE.defaultBlockState());
-                h.assertTrue(com.rlclones.ai.Caves.nearbyEntrance(c)==null,
-                        "a sealed shaft must not count as an open entrance even in the same tick");
-            } finally {
-                saved.forEach((p,state)->level.setBlock(p,state,3));
-                finish(h,c);
-            }
-            h.succeed();
+        h.succeedWhen(()->{ // (the sky light comes down the new shaft when the light engine gets to it)
+            var found=com.rlclones.ai.Caves.nearbyEntrance(c);
+            h.assertTrue(found!=null && BlockPos.containing(found).equals(origin.east()),
+                    "local open shaft finds the adjacent covered floor pocket: "+found+" (sky "+level.canSeeSky(origin)+", clone at "+c.blockPosition().subtract(origin).toShortString()+")");
+            set.accept(origin.above(3),Blocks.STONE.defaultBlockState());
+            var sealed=com.rlclones.ai.Caves.nearbyEntrance(c);
+            saved.forEach((p,state)->level.setBlock(p,state,3));
+            finish(h,c);
+            if(sealed!=null)h.fail("a sealed shaft must not count as an open entrance even in the same tick");
         });
     }
 
