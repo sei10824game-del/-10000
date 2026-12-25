@@ -3557,7 +3557,7 @@ public final class CloneGameTests {
                 full.setItem(i, new ItemStack(Items.DIRT, 64)); // full: the clone has to put a new chest down
             }
         }
-        ClonePlayer c = clone(h, 6.5, 5.5, 0f, true);
+        ClonePlayer c = clone(h, 6.5, 5.5, 0f, false); // (its own mind off, or it wanders away from the storage work ticked here)
         c.getInventory().add(new ItemStack(Items.CHEST));
         c.getInventory().add(new ItemStack(Items.BONE, 3)); // something to put away (five kinds of loot)
         c.getInventory().add(new ItemStack(Items.STRING, 4));
@@ -4690,24 +4690,27 @@ public final class CloneGameTests {
     public static void learnsThatSnowballsDoNothingToAHusk(GameTestHelper h) {
         ClonePlayer c = clone(h, 4.5, 7.5, -90f, true);
         c.getInventory().add(new ItemStack(Items.SNOWBALL, 16));
+        c.getInventory().add(new ItemStack(Items.SNOWBALL, 16));
         c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
         c.controller().forcedOption = com.rlclones.ai.strategy.Option.FIGHT;
         c.controller().forcedAction = CombatAction.USE_ITEM;
         target(h, 9.5, 7.5, 1000f);
         int[] after = {-1};
+        // (thrown, not missing from the pack: it may make a snow block of four)
+        java.util.function.IntSupplier thrown = () -> c.getStats().getValue(net.minecraft.stats.Stats.ITEM_USED.get(Items.SNOWBALL));
         long[] learnedAt = {-1};
         h.onEachTick(() -> {
             EnemyKnowledge k = c.getCloneBrain().knowledgeIfPresent("minecraft:husk");
             if (learnedAt[0] < 0 && com.rlclones.ai.AttackLearning.useless(k, "thrown:minecraft:snowball")) {
                 learnedAt[0] = h.getTick();
-                after[0] = c.getInventory().countItem(Items.SNOWBALL);
+                after[0] = thrown.getAsInt();
             }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(learnedAt[0] >= 0, "snowballs hit but take no health: learned useless against husks (" + c.controller().attacks().debug + ")");
+            h.assertTrue(learnedAt[0] >= 0, "snowballs hit but take no health: learned useless against husks (" + c.controller().attacks().debug + ", thrown " + thrown.getAsInt() + ", left "
+                    + c.getInventory().countItem(Items.SNOWBALL) + ", " + (c.getCloneBrain().knowledgeIfPresent("minecraft:husk") == null ? "" : c.getCloneBrain().knowledgeIfPresent("minecraft:husk").traits) + ")");
             h.assertTrue(h.getTick() - learnedAt[0] >= 120, "watching what it does next");
-            h.assertTrue(c.getInventory().countItem(Items.SNOWBALL) >= after[0] - 1, "no more snowballs thrown at husks ("
-                    + c.getInventory().countItem(Items.SNOWBALL) + " left, " + after[0] + " when learned)");
+            h.assertTrue(after[0] >= 3 && thrown.getAsInt() <= after[0] + 1, "no more snowballs thrown at husks (" + thrown.getAsInt() + ", " + after[0] + " when learned)");
             finish(h, c);
         });
     }
@@ -6390,14 +6393,22 @@ public final class CloneGameTests {
         c.controller().forcedOption = opt("REST");
         ally.setAiEnabled(true);
         c.setAiEnabled(true);
+        int[] noticed = {-1}; // how many decisions it had made when it first saw the husk (before that it may well rest)
+        h.onEachTick(() -> {
+            if (noticed[0] < 0 && c.controller().perception().get(husk) != null) {
+                noticed[0] = c.controller().optionLog.size();
+            }
+        });
         h.runAfterDelay(200, () -> {
             var cc = c.controller();
             long now = h.getLevel().getGameTime();
             int mask = com.rlclones.ai.Senses.strategyMask(cc.perception(), c, c, now);
             h.assertTrue((mask & opt("REST").bit()) == 0 && (mask & opt("FOLLOW").bit()) == 0 && (mask & opt("FLEE").bit()) != 0,
                     "an enemy about: resting / tagging along are off the table");
-            h.assertTrue(cc.optionLog.stream().noneMatch(o -> o.startsWith("REST") || o.startsWith("FOLLOW")) && !cc.optionLog.isEmpty(),
-                    "it fights, flees or works - never just stands there: " + cc.optionLog);
+            h.assertTrue(noticed[0] >= 0 && !cc.optionLog.isEmpty(), "it noticed the husk");
+            // (what it was at when it noticed counts too, unless something else followed)
+            h.assertTrue(cc.optionLog.stream().skip(Math.min(noticed[0], cc.optionLog.size() - 1)).noneMatch(o -> o.startsWith("REST") || o.startsWith("FOLLOW")),
+                    "it fights, flees or works - never just stands there: " + cc.optionLog + " noticed at " + noticed[0]);
             h.assertTrue(ally.controller().holdBreaks >= 1, "and the one fighting does not just look on for long either");
             finish(h, ally, c);
             h.succeed();
@@ -7354,12 +7365,12 @@ public final class CloneGameTests {
     /** R-18: a 7-high trunk: the top logs are out of reach from the ground, so it pillars up beside it and cuts them all. */
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r11goods")
     public static void cutsATallTreeToTheTop(GameTestHelper h) {
-        for (int y = 2; y <= 8; y++) {
+        for (int y = 2; y <= 10; y++) { // (up to 8 could be reached from on top of the stump, with no scaffold at all)
             h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG);
         }
         for (int x = 8; x <= 10; x++) {
             for (int z = 6; z <= 8; z++) {
-                h.setBlock(new BlockPos(x, 9, z), Blocks.OAK_LEAVES);
+                h.setBlock(new BlockPos(x, 11, z), Blocks.OAK_LEAVES);
             }
         }
         ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
@@ -7448,12 +7459,12 @@ public final class CloneGameTests {
     /** The tall tree is cut with a scaffold of dirt beside it: once the wood is in, no pillar of dirt is left standing. */
     @GameTest(template = ARENA, timeoutTicks = 3000, batch = "r17scaffold")
     public static void leavesNoScaffoldBehindATallTree(GameTestHelper h) {
-        for (int y = 2; y <= 8; y++) {
+        for (int y = 2; y <= 10; y++) { // (up to 8 could be reached from on top of the stump, with no scaffold at all)
             h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG);
         }
         for (int x = 8; x <= 10; x++) {
             for (int z = 6; z <= 8; z++) {
-                h.setBlock(new BlockPos(x, 9, z), Blocks.OAK_LEAVES);
+                h.setBlock(new BlockPos(x, 11, z), Blocks.OAK_LEAVES);
             }
         }
         ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
@@ -7471,11 +7482,15 @@ public final class CloneGameTests {
         });
         h.succeedWhen(() -> {
             int dirt = 0;
-            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 2, 1)), h.absolutePos(new BlockPos(13, 9, 13)))) {
-                dirt += h.getLevel().getBlockState(p).is(Blocks.DIRT) ? 1 : 0;
+            StringBuilder at = new StringBuilder();
+            for (BlockPos p : BlockPos.betweenClosed(h.absolutePos(new BlockPos(1, 2, 1)), h.absolutePos(new BlockPos(13, 12, 13)))) {
+                if (h.getLevel().getBlockState(p).is(Blocks.DIRT)) {
+                    dirt++;
+                    at.append(' ').append(p.toShortString());
+                }
             }
-            h.assertTrue(over[0] && h.getLevel().getGameTime() - overAt[0] > 200 && dirt == 0, "no dirt left standing once the tree is done (dirt " + dirt + ", over " + over[0]
-                    + ", scaffolds " + c.controller().scaffoldsPlaced + " taken down later " + c.controller().scaffoldsTakenDown + ")");
+            h.assertTrue(over[0] && h.getLevel().getGameTime() - overAt[0] > 200 && dirt == 0, "no dirt left standing once the tree is done (dirt " + dirt + at + ", over " + over[0]
+                    + ", scaffolds " + c.controller().scaffoldsPlaced + " taken down " + c.controller().scaffoldsTakenDown + ", logs " + logsLeft(h) + "|" + c.controller().harvestTrace + " now " + c.position() + " " + c.controller().optionLog + ")");
             finish(h, c);
         });
     }

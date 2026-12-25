@@ -122,7 +122,7 @@ public final class SizeTactics {
         if(self.getY()>=origin.getY()-.05&&self.onGround()){reset();retryAt=now+80;return false;}
         if(now>until+160||!Config.get(Config.ALLOW_BLOCK_PLACING,true)||Equipment.pillarBlockSlot(self)<0){reset();return false;}
         motor.stop();
-        if(self.onGround()){hop=self.blockPosition();motor.jump();}
+        if(self.onGround()){hop=motor.pillarBase();motor.jump();}
         else if(hop!=null&&self.getY()>=hop.getY()+1&&level().getBlockState(hop).canBeReplaced()){
             Equipment.select(self,Equipment.pillarBlockSlot(self));motor.useOnTopFace(hop.below());hop=null;
         }

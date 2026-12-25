@@ -3773,7 +3773,7 @@ public final class CloneController {
                 }
             }
             case PILLAR -> {
-                pillarBase = self.blockPosition();
+                pillarBase = motor.pillarBase();
                 pillarPlaced = false;
                 Equipment.select(self, Equipment.pillarBlockSlot(self));
             }
@@ -4248,7 +4248,7 @@ public final class CloneController {
                 return true;
             }
             if (Config.get(Config.ALLOW_BLOCK_PLACING, true) && Equipment.pillarBlockSlot(self) >= 0 && self.onGround()) {
-                vantageBase = self.blockPosition(); // no ledge about: build one under our feet
+                vantageBase = motor.pillarBase(); // no ledge about: build one under our feet
             } else {
                 vantageTicks = 1000;
                 return false;
@@ -5661,7 +5661,10 @@ public final class CloneController {
     private boolean scaffoldStep() {
         ServerLevel level = self.serverLevel();
         if (scafBase == null) {
-            scafBase = self.blockPosition();
+            if (!self.onGround()) {
+                return true; // (measured in the air it is a block too high, and the next jump cannot clear it)
+            }
+            scafBase = motor.pillarBase();
             scafPlaced = false;
             scafTicks = 0;
         }
@@ -5713,52 +5716,29 @@ public final class CloneController {
     }
 
     /** Logs of the tree at or above where we stand (those below are cut after climbing down), not given up on. */
-    private boolean logsNear(BlockPos at) {
+    private boolean logsNear() {
         ServerLevel level = self.serverLevel();
         BlockPos from = self.blockPosition();
         return BlockPos.betweenClosedStream(from.offset(-3, 0, -3), from.offset(3, 6, 3))
                 .anyMatch(p -> level.getBlockState(p).is(net.minecraft.tags.BlockTags.LOGS) && !skipBlocks.containsKey(p));
     }
 
-    /** Take the scaffold down again, topmost first (the block under our feet; we drop onto the next one). True while at it. */
-    private boolean climbDown() {
-        BlockPos top = scaffold.peekLast();
-        ServerLevel level = self.serverLevel();
-        if (top == null) {
-            return false;
-        }
-        if(BlockClaims.takenByOther(level,top,self.getUUID(),now()))return false;
-        if (level.getBlockState(top).isAir() || level.getBlockState(top).canBeReplaced()) {
-            scaffold.pollLast();
-            return !scaffold.isEmpty();
-        }
-        if (self.blockPosition().getY() <= top.getY() || ++scafTicks > 400) {
-            scaffold.clear(); // not on it any more: leave it
-            motor.resetMining();
-            return false;
-        }
-        Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(top)));
-        if (motor.mine(top)) {
-            scaffold.pollLast();
-        }
-        return true;
-    }
-
     private int cleanupTicks;
 
-    /** Scaffold blocks left standing when the tree work ended: walk back, take them down topmost first; give up (and leave them) after 600 ticks. */
+    /** The tree is cut, or its work ended: take the scaffold down topmost first, from on top of it or beside it; give up (and leave it) after 600 ticks. True while at it. */
     private boolean scaffoldCleanup() {
-        BlockPos top = scaffold.peekLast();
+        BlockPos top = scaffold.stream().reduce((p, q) -> q.getY() >= p.getY() ? q : p).orElse(null); // (not the last one: it may be under the others)
         ServerLevel level = self.serverLevel();
         if (top == null) {
             return false;
         }
         if(BlockClaims.takenByOther(level,top,self.getUUID(),now()))return false;
         if (level.getBlockState(top).isAir() || level.getBlockState(top).canBeReplaced()) {
-            scaffold.pollLast();
-            return false;
+            scaffold.remove(top);
+            return !scaffold.isEmpty();
         }
         if (++cleanupTicks > 600 || top.distSqr(self.blockPosition()) > 40 * 40) {
+            traceHarvest("scaf-left" + top.toShortString());
             scaffold.clear();
             cleanupTicks = 0;
             motor.resetMining();
@@ -5771,7 +5751,7 @@ public final class CloneController {
         }
         Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(top)));
         if (motor.mine(top)) {
-            scaffold.pollLast();
+            scaffold.remove(top);
             cleanupTicks = 0;
             scaffoldsTakenDown++;
         }
@@ -5788,7 +5768,7 @@ public final class CloneController {
 
     private boolean runHarvest(Perception.BlockKind kind) {
         ServerLevel level = self.serverLevel();
-        if (kind == Perception.BlockKind.LOG && blockTarget == null && !scaffold.isEmpty() && !logsNear(scaffold.peekLast()) && climbDown()) {
+        if (kind == Perception.BlockKind.LOG && blockTarget == null && !scaffold.isEmpty() && !logsNear() && scaffoldCleanup()) {
             return false; // the tree is cut: take the scaffold down (not between two logs of it)
         }
         if (blockTarget != null && perception.kindAt(blockTarget) != (harvestKind != null ? harvestKind : kind)) {

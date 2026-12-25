@@ -37,7 +37,8 @@ public final class AttackLearning {
     /** Damage this clone dealt to each entity (by id), all causes together. */
     private final Int2DoubleOpenHashMap dealt = new Int2DoubleOpenHashMap();
 
-    private record Attempt(LivingEntity target, String type, String method, float health, double dealtBefore, long at) {
+    /** {@code done}: the damage this very hit did. An unfair hit is not judged, but its damage must not be taken for that of the hit before it. */
+    private record Attempt(LivingEntity target, String type, String method, boolean fair, float health, double dealtBefore, long at, double[] done) {
     }
 
     private record Trial(String item, int mode, LivingEntity target, double dealtBefore, long evalAt) {
@@ -60,6 +61,12 @@ public final class AttackLearning {
             dealt.clear();
         }
         dealt.addTo(victim.getId(), amount);
+        for (int i = attempts.size() - 1; i >= 0; i--) {
+            if (attempts.get(i).target == victim) { // (the last hit that landed: a punch right after a snowball is no proof that snowballs hurt)
+                attempts.get(i).done[0] += amount;
+                break;
+            }
+        }
     }
 
     public double dealtTo(Entity e) {
@@ -74,8 +81,9 @@ public final class AttackLearning {
 
     /** A hit that should hurt (a swing that connected, a projectile that struck): judged a few ticks later. */
     public void attempt(LivingEntity target, String method, long now) {
-        if (fair(target) && attempts.size() < 64) {
-            attempts.add(new Attempt(target, Perception.typeId(target), method, target.getHealth() + target.getAbsorptionAmount(), dealtTo(target), now));
+        if (attempts.size() < 64) {
+            attempts.add(new Attempt(target, Perception.typeId(target), method, fair(target), target.getHealth() + target.getAbsorptionAmount(), dealtTo(target), now,
+                    new double[1]));
         }
     }
 
@@ -94,8 +102,13 @@ public final class AttackLearning {
                 continue;
             }
             it.remove();
-            boolean hurt = dealtTo(a.target) - a.dealtBefore > 0.01 || !a.target.isAlive()
-                    || a.target.getHealth() + a.target.getAbsorptionAmount() < a.health - 0.01f;
+            if (!a.fair) {
+                continue;
+            }
+            // (health lost to nobody in particular counts too: the damage of some mods' weapons names no attacker)
+            var source = a.target.getLastDamageSource();
+            double lost = a.health - a.target.getHealth() - a.target.getAbsorptionAmount() - (dealtTo(a.target) - a.dealtBefore);
+            boolean hurt = a.done[0] > 0.01 || lost > 0.01 && (source == null || source.getEntity() == null);
             EnemyKnowledge k = b.knowledge(a.type);
             boolean before = useless(k, a.method);
             k.traits.mergeInt((hurt ? "effect:" : "noeffect:") + a.method, 1, Integer::sum);

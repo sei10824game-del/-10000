@@ -1307,8 +1307,17 @@ public final class Motor {
         return false;
     }
 
+    /** The cell a block goes into when pillaring up from here: above the block that holds us, which on an edge is not the one below the middle of our feet. */
+    public BlockPos pillarBase() {
+        BlockPos feet = self.blockPosition();
+        return self.level().getBlockState(feet.below()).isAir() ? self.getOnPos().above() : feet;
+    }
+
     /** Right-click the top face of {@code against} with the main hand item (e.g. placing a block on it). */
     public boolean useOnTopFace(BlockPos against) {
+        if (self.level().getBlockState(against).isAir()) {
+            return false; // (nobody can click on air: the game would put the block there instead of on top of it)
+        }
         ItemStack stack = self.getMainHandItem();
         BlockHitResult hit = new BlockHitResult(new Vec3(against.getX() + 0.5, against.getY() + 1.0, against.getZ() + 0.5), Direction.UP, against, false);
         self.resetLastActionTime();

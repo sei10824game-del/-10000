@@ -217,7 +217,7 @@ public final class Escape {
             if (!self.onGround()) {
                 return Status.WORKING;
             }
-            pillarBase = feet;
+            pillarBase = motor.pillarBase();
             pillarPlaced = false;
             pillarTicks = 0;
             Equipment.select(self, Equipment.pillarBlockSlot(self));

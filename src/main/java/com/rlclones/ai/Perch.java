@@ -131,7 +131,7 @@ public final class Perch {
         if (self.onGround()) {
             if(hopFrom!=null){abort("perch jump made no step");return;}
             motor.jump(); // hop...
-            hopFrom = self.blockPosition();
+            hopFrom = motor.pillarBase();
             return;
         }
         // ...and as soon as the feet are a block above where we jumped from, a block goes in under them

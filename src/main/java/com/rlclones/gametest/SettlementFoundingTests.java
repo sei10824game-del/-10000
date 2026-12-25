@@ -42,7 +42,10 @@ public final class SettlementFoundingTests {
         GearRecipeTests.cleanup(level);
         var data=com.rlclones.clone.Bases.get(level.getServer());
         data.bases.removeIf(b->PIONEER_BASES.contains(b)||b.team.equals("pioneer-e2e"));data.setDirty();PIONEER_BASES.clear();
-        PIONEER_TERRAIN.forEach((p,state)->level.setBlock(p,state,3));PIONEER_TERRAIN.clear();
+        PIONEER_TERRAIN.forEach((p,state)->{
+            if(level.getBlockEntity(p) instanceof net.minecraft.world.Container chest)chest.clearContent(); // (or the bread falls out, for the next pioneer to pick up)
+            level.setBlock(p,state,3);
+        });PIONEER_TERRAIN.clear();
         com.rlclones.ai.Motor.clearSharedPaths();
     }
     @GameTest(template="arena",batch="founding-real",timeoutTicks=4200)
@@ -92,7 +95,7 @@ public final class SettlementFoundingTests {
                 if(required)h.assertTrue(level.getBlockState(origin.offset(x,y,z)).is(Blocks.COBBLESTONE),"wall/roof cell actually constructed");
             }
             var chest=(net.minecraft.world.Container)level.getBlockEntity(dest.chests.get(0));
-            h.assertTrue(chest.countItem(net.minecraft.world.item.Items.BREAD)==8&&inv.countItem(net.minecraft.world.item.Items.BREAD)==8,"food conserved");
+            h.assertTrue(chest.countItem(net.minecraft.world.item.Items.BREAD)==8&&inv.countItem(net.minecraft.world.item.Items.BREAD)==8,"food conserved: chest "+chest.countItem(net.minecraft.world.item.Items.BREAD)+", pack "+inv.countItem(net.minecraft.world.item.Items.BREAD)+", food level "+pioneer.getFoodData().getFoodLevel());
             for(var resident:residents)h.assertTrue(data.homeOf(resident)==old,"five original residents remain");
         });
     }
