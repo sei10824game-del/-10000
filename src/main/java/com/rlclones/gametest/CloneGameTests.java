@@ -7461,6 +7461,7 @@ public final class CloneGameTests {
             }
         }
         ClonePlayer c = clone(h, 9.5, 2.5, 0f, false);
+        seen(h, c, new BlockPos(9, 5, 7), new BlockPos(9, 6, 7)); // the top logs, the ones that show
         c.controller().forcedOption = opt("GATHER_WOOD");
         c.setAiEnabled(true);
         h.succeedWhen(() -> {

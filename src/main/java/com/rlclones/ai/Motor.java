@@ -1133,10 +1133,16 @@ public final class Motor {
     @javax.annotation.Nullable
     public BlockPos blockingLeaf(BlockPos pos) {
         ServerLevel level = self.serverLevel();
-        BlockHitResult hit = level.clip(new ClipContext(self.getEyePosition(), Vec3.atCenterOf(pos), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
-        if (hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(pos)
-                && level.getBlockState(hit.getBlockPos()).getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) {
-            return hit.getBlockPos();
+        Vec3 eye = self.getEyePosition();
+        Vec3 to = Vec3.atCenterOf(pos);
+        Vec3 side = to.subtract(eye).cross(new Vec3(0, 1, 0)).normalize().scale(0.05);
+        // (a hair to either side as well: seen cornerwise the straight line runs along the edge between the log and a leaf, and the look ended on the leaf)
+        for (Vec3 p : new Vec3[]{to, to.add(side), to.subtract(side)}) {
+            BlockHitResult hit = level.clip(new ClipContext(eye, p, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+            if (hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(pos)
+                    && level.getBlockState(hit.getBlockPos()).getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) {
+                return hit.getBlockPos();
+            }
         }
         return null;
     }
