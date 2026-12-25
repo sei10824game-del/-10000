@@ -432,6 +432,7 @@ public final class Animals {
             job = Job.LIVESTOCK;
             penSize = LIVESTOCK_SIZE;
             livestock = stock;
+            strayTries = 0;
         } else if (eggsForPen()) {
             job = Job.EGGS;
             Bases.Pen pen = Bases.get(self.getServer()).nearestPen(self.level().dimension(), self.position(), 32);
@@ -791,6 +792,8 @@ public final class Animals {
     @Nullable
     private Livestock livestock;
     private int frontWait;
+    /** Times we went back for an animal that slipped out behind us. */
+    private int strayTries;
     private int frontStall;
     private double bestFront = Double.MAX_VALUE;
     private long hideUntil;
@@ -918,7 +921,7 @@ public final class Animals {
                 }
                 Animal far = null;
                 for (Animal a : ls.animals()) {
-                    if (a.isAlive() && a.distanceTo(self) > 4 && (far == null || a.distanceTo(self) > far.distanceTo(self))) {
+                    if (a.isAlive() && a.distanceTo(self) > 4 && (pen4 == null || !pen4.contains(a.position())) && (far == null || a.distanceTo(self) > far.distanceTo(self))) {
                         far = a;
                     }
                 }
@@ -972,7 +975,7 @@ public final class Animals {
                     }
                     Animal straggler = null;
                     for (Animal a : ls.animals()) {
-                        if (a.isAlive() && a.distanceTo(self) > 4.5) {
+                        if (a.isAlive() && a.distanceTo(self) > 4.5 && !leadPen.contains(a.position())) {
                             straggler = a;
                         }
                     }
@@ -984,6 +987,11 @@ public final class Animals {
                             frontWait = 0;
                         }
                         livestockDebug += " calling";
+                        return Status.WORKING;
+                    }
+                    BlockState shut = level.getBlockState(gate);
+                    if (shut.getBlock() instanceof FenceGateBlock && !shut.getValue(BlockStateProperties.OPEN)) {
+                        toggleGate(gate); // (back with one that had slipped out)
                         return Status.WORKING;
                     }
                     motor.moveToward(Vec3.atBottomCenterOf(gate.south(2))); // in through the gate
@@ -1072,6 +1080,11 @@ public final class Animals {
                         in += a.isAlive() && pen != null && pen.contains(a.position()) ? 1 : 0;
                     }
                     livestockDebug = "closed with " + in + " inside";
+                    if (st == Status.DONE && in < ls.animals().stream().filter(Animal::isAlive).count() && strayTries++ < 3) {
+                        stage = 4; // one slipped out through the gap while we left: fetch it
+                        ticks = 0;
+                        return Status.WORKING;
+                    }
                 }
                 return st;
             }

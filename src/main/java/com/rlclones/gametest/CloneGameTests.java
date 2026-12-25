@@ -544,7 +544,8 @@ public final class CloneGameTests {
             h.assertTrue(left, "at peace: a zombie leaves the clone zombie alone");
         });
         h.succeedWhen(() -> {
-            h.assertTrue(plain.getTarget() == body || plain.getTarget() == soul, "hostile again: it goes for the clone zombie");
+            h.assertTrue(plain.getTarget() == body || plain.getTarget() == soul, "hostile again: it goes for the clone zombie (target " + plain.getTarget() + ", " + plain.distanceTo(body) + " away, sees " + plain.hasLineOfSight(body)
+                    + ", body alive " + body.isAlive() + " " + body.getHealth() + ", plain alive " + plain.isAlive() + ", peace " + m.mobPeace() + ")");
         });
     }
 
@@ -4627,7 +4628,7 @@ public final class CloneGameTests {
         var a = target(h, 9.5, 7.0, 40f);
         var b = target(h, 9.5, 8.5, 40f);
         h.succeedWhen(() -> {
-            h.assertTrue(c.controller().explosives().tntUsed >= 1, "TNT placed and set off with the button (" + c.controller().explosives().debug + ")");
+            h.assertTrue(c.controller().explosives().tntUsed >= 1, "TNT placed and set off with the button (" + c.controller().explosives().debug + ") husks " + a.getHealth() + "/" + b.getHealth() + " " + c.controller().debugReport());
             h.assertTrue(a.getHealth() < 40f || !a.isAlive(), "the blast hurts the enemies (" + a.getHealth() + ", " + b.getHealth() + ")");
             finish(h, c);
         });
@@ -6035,6 +6036,26 @@ public final class CloneGameTests {
                 h.setBlock(new BlockPos(x + dx, 5, z + dz), Blocks.OAK_LEAVES);
             }
         }
+    }
+
+    /** An ore within reach but hidden by a crafting table: it walks round to where the ore shows instead of staring at the table. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r10tools")
+    public static void minesAnOreBehindACraftingTable(GameTestHelper h) {
+        clearBases(h);
+        h.setBlock(new BlockPos(7, 2, 9), Blocks.COAL_ORE);
+        h.setBlock(new BlockPos(7, 3, 9), Blocks.STONE);
+        h.setBlock(new BlockPos(7, 2, 8), Blocks.CRAFTING_TABLE);
+        h.setBlock(new BlockPos(7, 3, 8), Blocks.CRAFTING_TABLE);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        seen(h, c, new BlockPos(7, 2, 9));
+        c.controller().forcedOption = opt("MINE");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getBlockState(new BlockPos(7, 2, 9)).isAir() && h.getBlockState(new BlockPos(7, 2, 8)).is(Blocks.CRAFTING_TABLE), "the ore mined, the table left (" + c.controller().harvestTrace + " " + c.controller().harvestDebug + ")");
+            finish(h, c);
+        });
     }
 
     @GameTest(template = ARENA, timeoutTicks = 2400, batch = "r10tools")
@@ -8092,15 +8113,16 @@ public final class CloneGameTests {
     public static void fleesTowardsTheBaseWhenHurt(GameTestHelper h) {
         clearBases(h);
         baseAt(h, new BlockPos(13, 2, 7));
-        ClonePlayer c = clone(h, 6.5, 7.5, 0f, false);
+        ClonePlayer c = clone(h, 6.5, 7.5, 180f, false); // (facing the husk)
         c.setHealth(6f);
+        c.getFoodData().setFoodLevel(17); // (does not heal: with half its health back it need not run home)
         c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
         slowHusk(h, 6.5, 2, 2.5); // north of it: straight away would be south
         c.controller().forcedOption = com.rlclones.ai.strategy.Option.FLEE;
         h.runAfterDelay(10, () -> wake(h, c));
         double startX = c.getX();
         h.succeedWhen(() -> {
-            h.assertTrue(c.controller().fledHome >= 1 && c.getX() > startX + 2.5, "the flight bent east to the base (dx " + (c.getX() - startX) + ", fledHome " + c.controller().fledHome + ")");
+            h.assertTrue(c.controller().fledHome >= 1 && c.getX() > startX + 2.5, "the flight bent east to the base (dx " + (c.getX() - startX) + ", fledHome " + c.controller().fledHome + ") " + c.controller().debugReport());
             finish(h, c);
             clearBases(h);
         });

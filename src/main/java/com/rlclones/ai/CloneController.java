@@ -5920,6 +5920,12 @@ public final class CloneController {
                 return false;
             }
         }
+        if (kind != Perception.BlockKind.LOG && blockTicks > 20 && !motor.miningCommitted(blockTarget) && motor.obstruction(blockTarget) != null) {
+            BlockPos side = openSide(blockTarget); // within reach, but behind something we keep (a crafting table, a chest): round to where it shows
+            if (side != null && !motor.navigate(Vec3.atBottomCenterOf(side), 0.3, false)) {
+                return false;
+            }
+        }
         if (motor.mine(blockTarget)) {
             traceHarvest("mined");
             blocksDone++;
@@ -5943,6 +5949,21 @@ public final class CloneController {
             return blocksDone >= (moreTree ? 24 : 8); // R-18: a tree half cut is cut to the top
         }
         return false;
+    }
+
+    /** The nearest cell beside {@code p} we can stand in, or null. */
+    @Nullable
+    private BlockPos openSide(BlockPos p) {
+        BlockPos best = null;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos c = p.relative(d);
+            if (self.level().getBlockState(c).getCollisionShape(self.level(), c).isEmpty() && self.level().getBlockState(c.above()).getCollisionShape(self.level(), c.above()).isEmpty()
+                    && self.level().getBlockState(c.below()).isFaceSturdy(self.level(), c.below(), Direction.UP)
+                    && (best == null || c.distToCenterSqr(self.position()) < best.distToCenterSqr(self.position()))) {
+                best = c;
+            }
+        }
+        return best;
     }
 
     /** Blocks dug through to reach the ore being harvested (a limit per target). */

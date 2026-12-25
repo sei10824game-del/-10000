@@ -169,7 +169,8 @@ public final class Explosives {
     public boolean tick(long now, @Nullable net.minecraft.world.entity.Entity fight) {
         judge(now);
         if (stage < 0) {
-            if (now % 10 != 0 || slot(s -> s.is(Items.TNT)) < 0 || igniterSlot() < 0 || !self.onGround()) {
+            // (in a fight the right distance lasts less than ten ticks: we run at them)
+            if (now % (fight != null ? 2 : 10) != 0 || slot(s -> s.is(Items.TNT)) < 0 || igniterSlot() < 0 || !self.onGround()) {
                 return false;
             }
             Vec3 c = crowd(now);
