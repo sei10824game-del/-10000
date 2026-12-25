@@ -1,0 +1,34 @@
+package com.rlclones.gametest.mixin;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * Development only: the arenas lie deep in natural ground, and which ground depends on the order of the batches. Gravel over one and lava or water
+ * beside it are turned to stone before the test starts, so they cannot come down between a shooter and the target, or flood the floor.
+ */
+@Mixin(GameTestInfo.class)
+public abstract class GameTestSurroundingsMixin {
+    @Shadow @Final private ServerLevel level;
+
+    @Inject(method = "spawnStructure", at = @At("RETURN"))
+    private void rlclones$solidGround(CallbackInfo ci) {
+        BlockPos o = ((GameTestInfo) (Object) this).getStructureBlockPos();
+        for (BlockPos p : BlockPos.betweenClosed(o.offset(-3, 0, -3), o.offset(19, 44, 19))) {
+            var state = level.getBlockState(p);
+            if (state.getBlock() instanceof FallingBlock || !state.getFluidState().isEmpty()) {
+                level.setBlock(p, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+        }
+    }
+}

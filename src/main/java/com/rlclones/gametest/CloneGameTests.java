@@ -3690,33 +3690,40 @@ public final class CloneGameTests {
         });
     }
 
-    /** A hole in the ground that opens to the sky and goes down into a hollow: found as a cave to look in. */
-    @GameTest(template = ARENA, timeoutTicks = 60, batch = "r17cave")
+    /** A hole in the ground that opens to the sky and goes down into a hollow: found as a cave to look in, but not once a lid shuts it off. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r17cave")
     public static void findsACaveMouthToLookIn(GameTestHelper h) {
-        for (int x = 1; x <= 13; x++) {
-            for (int z = 1; z <= 13; z++) {
-                for (int y = 2; y <= 12; y++) {
-                    h.setBlock(new BlockPos(x, y, z), Blocks.STONE);
-                }
-            }
-        }
-        for (int y = 12; y >= 2; y--) {
-            h.setBlock(new BlockPos(7, y, 7), Blocks.AIR); // the shaft down
-        }
-        for (int x = 4; x <= 7; x++) {
-            h.setBlock(new BlockPos(x, 2, 7), Blocks.AIR); // a hollow at the bottom
-            h.setBlock(new BlockPos(x, 3, 7), Blocks.AIR);
-        }
+        // (up in the air: the arenas lie underground, where nothing opens to the sky and natural caves would be found instead)
+        var level = h.getLevel();
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
-        h.runAfterDelay(5, () -> {
-            var found = com.rlclones.ai.Caves.find(c, new java.util.Random(1));
-            boolean any = false;
-            for (int i = 0; i < 30 && !any; i++) {
-                any = com.rlclones.ai.Caves.find(c, new java.util.Random(i)) != null;
+        BlockPos arena = h.absolutePos(new BlockPos(7, 2, 7));
+        BlockPos room = new BlockPos(arena.getX(), level.getMaxBuildHeight() - 40, arena.getZ());
+        BlockPos stand = room.offset(0, 0, 20);
+        for (BlockPos p : BlockPos.betweenClosed(room.offset(-6, -1, -6), room.offset(6, 6, 6))) {
+            boolean hollow = p.getY() >= room.getY() && p.getY() <= room.getY() + 1 && Math.abs(p.getX() - room.getX()) < 6 && Math.abs(p.getZ() - room.getZ()) < 6;
+            boolean shaft = p.getX() == room.getX() && p.getZ() == room.getZ() && p.getY() >= room.getY();
+            level.setBlockAndUpdate(p, (hollow || shaft ? Blocks.AIR : Blocks.STONE).defaultBlockState());
+        }
+        level.setBlockAndUpdate(stand.below(), Blocks.STONE.defaultBlockState());
+        c.teleportTo(level, stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5, 0f, 0f);
+        int[] found = {0};
+        // (polled: the light down the shaft is worked out on another thread, in its own time)
+        h.succeedWhen(() -> {
+            Vec3 cave = null;
+            for (int i = 0; i < 60 && cave == null; i++) {
+                cave = com.rlclones.ai.Caves.find(c, new java.util.Random(i));
             }
-            h.assertTrue(any, "a cave was found (" + found + ")");
+            boolean ours = cave != null && cave.distanceTo(Vec3.atBottomCenterOf(room)) < 9;
+            if (found[0] == 0) {
+                h.assertTrue(ours, "the cave below the shaft was found (" + cave + ", sky seen from its floor: " + level.canSeeSky(room) + ")");
+                found[0]++;
+                level.setBlockAndUpdate(room.above(6), Blocks.STONE.defaultBlockState());
+            }
+            h.assertTrue(!ours, "nothing to look into once the shaft has a lid");
+            for (BlockPos p : BlockPos.betweenClosed(room.offset(-6, -1, -6), room.offset(6, 6, 20))) {
+                level.setBlockAndUpdate(p, Blocks.AIR.defaultBlockState());
+            }
             finish(h, c);
-            h.succeed();
         });
     }
 
@@ -6427,7 +6434,8 @@ public final class CloneGameTests {
     @GameTest(template = ARENA, timeoutTicks = 800, batch = "r10vantage")
     public static void climbsUpToShootAnEnemyHiddenBehindAWall(GameTestHelper h) {
         clearBases(h);
-        var husk = slowHusk(h, 11.5, 2, 7.5);
+        // (at the far end: from 11.5 the top of the wall is in the way even up on the ledge, unless an arrow had knocked it back before the wall was up)
+        var husk = slowHusk(h, 13.5, 2, 7.5);
         // steps up to a ledge two high, behind the clone
         h.setBlock(new BlockPos(3, 2, 9), Blocks.STONE);
         h.setBlock(new BlockPos(3, 2, 10), Blocks.STONE);
@@ -6439,7 +6447,14 @@ public final class CloneGameTests {
         c.controller().forcedAction = CombatAction.SHOOT;
         c.setAiEnabled(true);
         float[] start = {husk.getHealth()};
-        h.runAfterDelay(30, () -> {
+        boolean[] walled = {false};
+        h.onEachTick(() -> {
+            if (walled[0] || h.getTick() < 30 || c.controller().shootDebug.isEmpty()) {
+                return; // (it may wander off a little before it notices the husk)
+            }
+            walled[0] = true;
+            Vec3 post = h.absoluteVec(new Vec3(3.5, 2, 7.5));
+            c.teleportTo(post.x, post.y, post.z);
             for (int z = 4; z <= 11; z++) {
                 h.setBlock(new BlockPos(7, 2, z), Blocks.STONE); // a wall goes up between them
                 h.setBlock(new BlockPos(7, 3, z), Blocks.STONE);
@@ -6448,6 +6463,7 @@ public final class CloneGameTests {
         });
         h.succeedWhen(() -> {
             var cc = c.controller();
+            h.assertTrue(walled[0], "it noticed the husk and took up the bow");
             h.assertTrue(cc.vantageClimbs >= 1, "out of sight behind the wall: up the steps for a look (" + cc.vantageDebug + " " + cc.optionLog + ")");
             h.assertTrue(husk.getHealth() < start[0] || !husk.isAlive(), "and shot from up there (" + husk.getHealth() + " / " + start[0] + " arrows "
                     + cc.arrowsLoosed + " " + cc.vantageDebug + " | " + cc.shootDebug + ")");

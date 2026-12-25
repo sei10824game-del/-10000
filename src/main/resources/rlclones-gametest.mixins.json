@@ -9,6 +9,7 @@
   },
   "mixins": [
     "GameTestSelectionMixin",
-    "GameTestBatchHooksMixin"
+    "GameTestBatchHooksMixin",
+    "GameTestSurroundingsMixin"
   ]
 }
