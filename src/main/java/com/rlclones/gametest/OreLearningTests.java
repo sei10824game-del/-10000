@@ -86,7 +86,7 @@ public final class OreLearningTests {
         c.teleportTo(h.getLevel(),feet.getX()+.5,feet.getY(),feet.getZ()+.5,-90,0);
         c.setYHeadRot(-90);c.setOnGround(true);
         var local=new BlockPos(9,3,7);var log=h.absolutePos(local);
-        h.setBlock(local,Blocks.OAK_LOG);h.setBlock(local.above(),Blocks.OAK_LEAVES);
+        h.setBlock(local,Blocks.OAK_LOG);h.setBlock(local.above(),Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE,1)); // (next to a log: gone only when the test says so)
         c.getInventory().setItem(0,new ItemStack(Items.WOODEN_AXE));c.getInventory().selected=0;
         c.controller().perception().noteBlock(log);c.controller().forcedOption=Option.GATHER_WOOD;
         c.setAiEnabled(true);
@@ -95,6 +95,7 @@ public final class OreLearningTests {
             var ctrl=c.controller();
             if(!stressed[0]&&ctrl.option()==Option.GATHER_WOOD&&ctrl.motor().miningCommitted(log)){
                 setField(ctrl,"blockTicks",241);setField(ctrl,"optionTicks",Option.GATHER_WOOD.maxTicks);
+                h.setBlock(local.above(),Blocks.AIR); // its leaves have decayed
                 stressed[0]=true;
                 var item=new net.minecraft.world.entity.item.ItemEntity(h.getLevel(),c.getX()-2,c.getY()+.2,c.getZ(),new ItemStack(Items.COBBLESTONE));
                 h.getLevel().addFreshEntity(item);
@@ -103,7 +104,7 @@ public final class OreLearningTests {
         });
         h.succeedWhen(()->{
             h.assertTrue(stressed[0]&&continued[0],"committed logging outlasts routine timeout and nearby drops");
-            h.assertTrue(h.getLevel().getBlockState(log).isAir(),"actual log destroyed after commitment");
+            h.assertTrue(h.getLevel().getBlockState(log).isAir(),"actual log destroyed after commitment ("+c.controller().harvestTrace+" "+c.controller().harvestDebug+" committed "+c.controller().motor().miningCommitted(log)+" "+c.controller().debugReport()+")");
         });
     }
 

@@ -2716,8 +2716,8 @@ public final class CloneController {
         if ((mask & Option.BREED.bit()) != 0 && random.nextFloat() < breeding.priority()) {
             return Option.BREED;
         }
-        if ((mask & Option.ANIMALS.bit()) != 0 && (animals.tameCandidate() != null || animals.livestockPending()) && random.nextFloat() < 0.7f) {
-            return Option.ANIMALS; // it could be ours: tame it / pen it
+        if ((mask & Option.ANIMALS.bit()) != 0 && (animals.tameCandidate() != null || animals.sittingPet() != null || animals.livestockPending()) && random.nextFloat() < 0.7f) {
+            return Option.ANIMALS; // it could be ours: tame it / pen it; or it is, and was left sitting
         }
         if ((mask & Option.STORE.bit()) != 0 && storage.homeWanted() && structures.villageToVisit() != null && (mask & Option.EXPLORE.bit()) != 0 && random.nextFloat() < 0.7f) {
             return Option.EXPLORE; // a village is known: the home goes up near it (the walk there is the exploring: a village site is a place to visit)
@@ -5775,7 +5775,8 @@ public final class CloneController {
         if (kind == Perception.BlockKind.LOG && blockTarget == null && !scaffold.isEmpty() && !logsNear() && scaffoldCleanup()) {
             return false; // the tree is cut: take the scaffold down (not between two logs of it)
         }
-        if (blockTarget != null && perception.kindAt(blockTarget) != (harvestKind != null ? harvestKind : kind)) {
+        // (one already begun is finished whatever it counts as by now: a log whose leaves have just gone is no tree any more)
+        if (blockTarget != null && !motor.miningCommitted(blockTarget) && perception.kindAt(blockTarget) != (harvestKind != null ? harvestKind : kind)) {
             perception.forgetBlock(blockTarget);
             oreWorkLearning.cancel();
             releaseHarvestTarget();

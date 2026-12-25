@@ -545,7 +545,9 @@ public final class CloneGameTests {
         });
         h.succeedWhen(() -> {
             h.assertTrue(plain.getTarget() == body || plain.getTarget() == soul, "hostile again: it goes for the clone zombie (target " + plain.getTarget() + ", " + plain.distanceTo(body) + " away, sees " + plain.hasLineOfSight(body)
-                    + ", body alive " + body.isAlive() + " " + body.getHealth() + ", plain alive " + plain.isAlive() + ", peace " + m.mobPeace() + ")");
+                    + ", body alive " + body.isAlive() + " " + body.getHealth() + ", plain alive " + plain.isAlive() + ", peace " + m.mobPeace() + ", soul " + (com.rlclones.clone.CloneMobs.soulOf(body) == soul)
+                    + ", side " + com.rlclones.clone.CloneMobs.playerSide(body) + "/" + com.rlclones.clone.CloneMobs.playerSide(plain) + ", may attack " + plain.canAttack(body) + ", tick " + h.getTick() + ", target goals "
+                    + plain.targetSelector.getAvailableGoals().stream().map(g -> g.getPriority() + g.getGoal().getClass().getSimpleName() + (g.isRunning() ? "*" : "")).toList() + ")");
         });
     }
 
@@ -5683,7 +5685,7 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             var be = (net.minecraft.world.Container) h.getLevel().getBlockEntity(abs);
             h.assertTrue(be.hasAnyOf(java.util.Set.of(Items.BONE)), "the clone stores its surplus in the player's chest");
-            h.assertTrue(bases.bases.size() == 1, "and founds no base of its own");
+            h.assertTrue(bases.bases.size() == 1, "and founds no base of its own (" + bases.bases.stream().map(b -> b.founder + "@" + h.relativePos(b.center).toShortString()).toList() + " " + c.getGameProfile().getName() + ")");
             finish(h, c);
             clearBases(h);
         });

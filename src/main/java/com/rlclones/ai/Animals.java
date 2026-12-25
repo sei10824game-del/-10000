@@ -522,7 +522,7 @@ public final class Animals {
     public int stoodUp;
 
     @Nullable
-    private TamableAnimal sittingPet() {
+    public TamableAnimal sittingPet() {
         for (Perception.Seen s : perception.remembered()) {
             if (s.entity instanceof TamableAnimal t && t.isAlive() && t.isTame() && t.isOwnedBy(self) && t.isOrderedToSit()
                     && t.distanceTo(self) < 16 && !t.isInWater()) {
