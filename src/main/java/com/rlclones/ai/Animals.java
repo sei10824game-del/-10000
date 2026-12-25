@@ -724,7 +724,7 @@ public final class Animals {
             }
             Equipment.select(self, slot);
             if (!motor.placeBlockAt(gate)) {
-                return ++stage > 40 ? Status.FAILED : Status.WORKING;
+                return ++tries > 40 ? Status.FAILED : Status.WORKING; // (the stage must not move on: the next one is "done", with no gate)
             }
             st = level.getBlockState(gate);
         }

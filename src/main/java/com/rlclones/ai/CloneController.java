@@ -5673,6 +5673,7 @@ public final class CloneController {
             scafTicks = 0;
         }
         scafTicks++;
+        motor.movePrecisely(Vec3.atBottomCenterOf(scafBase)); // straight up: a jump with some way on it came down beside the pillar, again and again
         if (!scafPlaced) {
             if (self.onGround()) {
                 motor.jump(); // (a jump asked for on the first tick only was lost when we were not quite on the ground yet)
@@ -5690,7 +5691,8 @@ public final class CloneController {
                     return ++scafFails < 3;
                 }
             } else if (scafTicks > 14) {
-                traceHarvest("scaf-slow y" + String.format("%.2f", self.getY()));
+                traceHarvest("scaf-slow y" + String.format("%.2f", self.getY()) + " base " + scafBase.toShortString() + " " + level.getBlockState(scafBase).getBlock() + " on " + self.onGround()
+                        + "/" + level.getBlockState(self.getOnPos()).getBlock() + " over " + level.getBlockState(self.blockPosition().above(2)).getBlock() + (self.isInWater() ? " wet" : ""));
                 scafBase = null;
                 return ++scafFails < 6;
             }
@@ -5874,7 +5876,8 @@ public final class CloneController {
             return false;
         }
         Vec3 center = Vec3.atCenterOf(blockTarget);
-        if (!motor.miningCommitted(blockTarget) && (blockTicks > 10 || motor.committedWorkObstruction(blockTarget))
+        // (not in the middle of a pillar jump: what shows only from its peak took the place of the block to be laid, jump after jump)
+        if (scafBase == null && !motor.miningCommitted(blockTarget) && (blockTicks > 10 || motor.committedWorkObstruction(blockTarget))
                 && motor.clearWorkObstruction(center,blockTarget)) return false;
         // (a pillar jump under way is finished first: its peak brings the eye into reach, and switching to mining there lost every placement)
         if (self.getEyePosition().distanceTo(center) > Motor.BLOCK_REACH - 0.3 || kind == Perception.BlockKind.LOG && scafBase != null) {
