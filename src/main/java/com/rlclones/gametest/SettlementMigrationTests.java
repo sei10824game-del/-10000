@@ -54,7 +54,7 @@ public final class SettlementMigrationTests {
         Vec3 start=mover.position();
         h.onEachTick(()->{if(migration.active())migration.tick(h.getLevel().getGameTime());mover.controller().motor().tick();});
         h.succeedWhen(()->{
-            h.assertTrue(migration.completed==1,"real movement completes migration");
+            h.assertTrue(migration.completed==1,"real movement completes migration: "+migration.lastOutcome+" at "+h.relativeVec(mover.position()));
             h.assertTrue(mover.position().distanceTo(start)>30,"mover physically traveled");
             h.assertTrue(data.homeOf(mover)==dest,"membership changed on arrival");
             for(var resident:List.of(a,b,c))h.assertTrue(data.homeOf(resident)==home,"three residents remain");

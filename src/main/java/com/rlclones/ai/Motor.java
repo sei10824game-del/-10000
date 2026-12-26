@@ -320,6 +320,15 @@ public final class Motor {
         return false;
     }
 
+    /** A deadly drop ahead and firm ground still just behind (with none, on is as good as back). */
+    private boolean drifting(float yaw, float zza, float xxa) {
+        double rad = Math.toRadians(yaw);
+        double mx = Math.cos(rad) * xxa - Math.sin(rad) * zza;
+        double mz = Math.cos(rad) * zza + Math.sin(rad) * xxa;
+        double len = Math.sqrt(mx * mx + mz * mz);
+        return deadlyDropAhead(yaw, zza, xxa, 0.9) && dropAt(self.getX() - mx / len * 0.5, self.getZ() - mz / len * 0.5) < 4;
+    }
+
     private boolean deadlyDropAhead(float yaw, float zza, float xxa, double slide) {
         if (com.rlclones.clone.BodyTraits.of(self).fallImmune()) {
             return false;
@@ -1858,6 +1867,15 @@ public final class Motor {
             sneak = true;
             edgeSneaks++;
             atEdgeTicks = 30;
+        }
+        if (!daring && !self.onGround() && !self.isInWater() && !self.isInLava() && !self.onClimbable() && !self.isPassenger() && !self.isFallFlying()
+                && !self.getAbilities().flying && (Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f) && drifting(newYaw, zza, xxa)) {
+            // in the air crouching holds nobody: no steering over the edge the hop began beside, and against the swing that still carries us there
+            Vec3 v = self.getDeltaMovement();
+            double rad = Math.toRadians(newYaw);
+            float back = v.x * (Math.cos(rad) * xxa - Math.sin(rad) * zza) + v.z * (Math.cos(rad) * zza + Math.sin(rad) * xxa) > 0 ? -1f : 0f;
+            zza *= back;
+            xxa *= back;
         }
         atEdge = atEdgeTicks > 0;
         if (atEdgeTicks > 0) {

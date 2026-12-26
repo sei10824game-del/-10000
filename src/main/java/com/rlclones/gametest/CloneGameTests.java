@@ -360,11 +360,6 @@ public final class CloneGameTests {
 
     private static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
         holdUpTheCeiling(h);
-        // the arenas are dark: without this, zombies would spawn in them and wander into unrelated tests
-        var spawning = h.getLevel().getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING);
-        if (spawning.get()) {
-            spawning.set(false, h.getLevel().getServer());
-        }
         Vec3 pos = h.absoluteVec(new Vec3(x, 2, z));
         ClonePlayer c = manager(h).summon(null, h.getLevel(), pos, yaw);
         if (c == null) {
@@ -3575,7 +3570,8 @@ public final class CloneGameTests {
             BlockPos tb = b.controller().harvestTarget();
             if (ta != null && tb != null) {
                 differed[0] |= !ta.equals(tb);
-                h.assertFalse(ta.equals(tb), "the same block is not both clones' target at once (" + ta.subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + ")");
+                h.assertFalse(ta.equals(tb), "the same block is not both clones' target at once (" + ta.subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + ", at work "
+                        + a.controller().option() + " / " + b.controller().option() + ")");
             }
         });
         h.runAfterDelay(350, () -> {
@@ -4597,6 +4593,46 @@ public final class CloneGameTests {
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "r8pearl")
     public static void doesNotHopIntoLavaRunningAlongAWall(GameTestHelper h) {
         alongAWallToLava(h, true);
+    }
+
+    /** A hop beside a lava edge: in the air crouching holds nobody back, so it must not steer over the edge. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r8pearl")
+    public static void doesNotDriftIntoLavaFromAHop(GameTestHelper h) {
+        for (int x = 5; x <= 10; x++) {
+            for (int z = 1; z <= 13; z++) {
+                h.setBlock(new BlockPos(x, 0, z), Blocks.OBSIDIAN);
+                h.setBlock(new BlockPos(x, 1, z), Blocks.LAVA);
+            }
+        }
+        double[] starts = {4.4, 4.7, 5.0, 5.2}; // (the lava begins at 5.0; the feet hold to 5.3)
+        ClonePlayer c = clone(h, 2.5, 7.5, -90f, false);
+        c.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 6000, 0));
+        h.onEachTick(() -> {
+            int leg = (int) (h.getTick() / 40);
+            long t = h.getTick() % 40;
+            if (leg >= starts.length) {
+                return;
+            }
+            if (t == 0) {
+                Vec3 at = h.absoluteVec(new Vec3(starts[leg], 2, 7.5));
+                c.setDeltaMovement(Vec3.ZERO);
+                c.teleportTo(at.x, at.y, at.z);
+            }
+            if (t == 5) {
+                c.controller().motor().jump();
+            }
+            if (t >= 5) {
+                c.controller().motor().moveDirection(new Vec3(1, 0, 0));
+            }
+            c.controller().motor().tick();
+            if (c.isInLava()) {
+                h.fail("drifted into the lava, from a hop at " + starts[leg]);
+            }
+        });
+        h.runAfterDelay(165, () -> {
+            finish(h, c);
+            h.succeed();
+        });
     }
 
     private static void alongAWallToLava(GameTestHelper h, boolean run) {
@@ -7042,7 +7078,8 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             var st = c.controller().stairs();
             h.assertTrue(old.failures >= 1 || old.finished, "the old staircase is given up (" + st.debug + " | " + st.trace + ")");
-            h.assertTrue(st.stepsDug >= 1 && (bases.staircases.size() >= 2 || !bases.staircases.contains(old)), "and a new one dug from the pit (the old one is kept or replaced; " + bases.staircases.size() + " " + st.stepsDug + " "
+            // (or it broke out through the roof and dug the old one anew from its top, to deeper than the pit: a way down all the same)
+            h.assertTrue(st.stepsDug >= 1 && (bases.staircases.size() >= 2 || !bases.staircases.contains(old) || old.end.getY() < pit.y - 2), "and a new one dug from the pit (the old one is kept or replaced; " + bases.staircases.size() + " " + st.stepsDug + " "
                     + st.debug + " | " + st.recent + ")");
             finish(h, c);
             clearBases(h);

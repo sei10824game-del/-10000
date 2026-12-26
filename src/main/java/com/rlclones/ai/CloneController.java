@@ -886,6 +886,9 @@ public final class CloneController {
         } else if (itemBusy) {
             // drinking / scooping water / waiting for a pearl: nothing else this tick
             idleWhy = "item";
+            if (blockTarget != null) {
+                BlockClaims.claim(self.level(), blockTarget, self.getUUID(), now); // (picking up what fell can take a while: the block we come back to stays ours)
+            }
         } else if (escaping) {
             idleWhy = "escape";
             Escape.Status st = escape.tick();
@@ -3205,6 +3208,7 @@ public final class CloneController {
         motor.clearPath();
         motor.finishWorkAccess();
         BlockClaims.releaseOwner(self.level(),self.getUUID());
+        blockTarget = null; // (no claim on it any more: anybody may take it now)
         option = null;
     }
 
