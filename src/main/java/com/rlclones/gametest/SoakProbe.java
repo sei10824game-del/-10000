@@ -38,4 +38,55 @@ final class SoakProbe {
     private static double round(double v) {
         return Math.round(v * 100) / 100.0;
     }
+
+    private record Stood(net.minecraft.core.BlockPos at, int since, java.util.Set<Object> told) {
+    }
+
+    private static final java.util.Map<String, Stood> STOOD = new java.util.HashMap<>();
+    private static final java.util.Map<String, Integer> STOOD_TICKS = new java.util.TreeMap<>();
+
+    /** Every 200 ticks per clone: one that has not left a spot of 5 blocks for 2 minutes is logged once, with all that says why. */
+    static void stood(com.rlclones.clone.ClonePlayer c, int tick) {
+        String name = c.getGameProfile().getName();
+        var cc = c.controller();
+        net.minecraft.core.BlockPos at = c.blockPosition();
+        Stood s = STOOD.get(name);
+        if (s == null || !s.at.closerThan(at, 5.0) || tick < s.since) {
+            STOOD.put(name, new Stood(at, tick, new java.util.HashSet<>()));
+            return;
+        }
+        if (tick - s.since < 2400) {
+            return;
+        }
+        STOOD_TICKS.merge(cc.option() == null ? cc.idleWhy : cc.option().name(), 200, Integer::sum);
+        if (!s.told.add(cc.option() == null ? cc.idleWhy : cc.option())) {
+            return;
+        }
+        com.rlclones.RLClones.LOGGER.info("SOAK-STOOD t={} {} at {} opt={} idle={} esc={} | craft {} | trip {} | motor {} | mine {}\n{}", tick, name, at.toShortString(), cc.option(), cc.idleWhy, cc.escapeStarts,
+                cc.crafting().debug(), cc.expedition().debug(), cc.motor().debug(), cc.motor().mineDebug, around(c, at));
+    }
+
+    static void stoodSummary() {
+        com.rlclones.RLClones.LOGGER.info("SOAK-STOODTICKS (ticks spent on one spot beyond two minutes) {}", STOOD_TICKS);
+        STOOD.clear();
+        STOOD_TICKS.clear();
+    }
+
+    /** The blocks about a spot, a layer a line block from two above to two below: # full, . air, ~ water, ! lava, - anything else with a shape, , without. */
+    private static String around(com.rlclones.clone.ClonePlayer c, net.minecraft.core.BlockPos at) {
+        StringBuilder b = new StringBuilder();
+        for (int dz = -5; dz <= 5; dz++) {
+            for (int dy = 3; dy >= -2; dy--) {
+                for (int dx = -5; dx <= 5; dx++) {
+                    var p = at.offset(dx, dy, dz);
+                    var st = c.level().getBlockState(p);
+                    b.append(dx == 0 && dz == 0 && dy >= 0 && dy <= 1 ? '@' : !st.getFluidState().isEmpty() ? st.getFluidState().is(net.minecraft.tags.FluidTags.LAVA) ? '!' : '~' : st.isAir() ? '.'
+                            : st.isSolidRender(c.level(), p) ? '#' : st.getCollisionShape(c.level(), p).isEmpty() ? ',' : '-');
+                }
+                b.append(' ');
+            }
+            b.append('\n');
+        }
+        return b.toString();
+    }
 }

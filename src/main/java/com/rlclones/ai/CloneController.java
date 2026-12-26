@@ -1777,7 +1777,17 @@ public final class CloneController {
     private boolean villageScoutWanted(long now) {
         return scouts < 3 && persona.mayScout() && now >= scoutAfter && !expedition.isLeading() && !expedition.villageKnown && !structures.villageKnown && !trading.met
                 && Progression.need(self) != Progression.Need.WOOD && !hungryNoFood() && FoodAid.foodItems(self) >= 2
-                && self.getHealth() >= self.getMaxHealth() * 0.9f && ticksLived < 60000;
+                && self.getHealth() >= self.getMaxHealth() * 0.9f && ticksLived < 60000 && !deepDown();
+    }
+
+    /** Seven of the ten blocks above us are solid ground: no place to set out on a trip from. */
+    private boolean deepDown() {
+        int solid = 0;
+        for (int i = 2; i < 12; i++) {
+            BlockPos p = self.blockPosition().above(i);
+            solid += self.level().getBlockState(p).isCollisionShapeFullBlock(self.level(), p) ? 1 : 0;
+        }
+        return solid >= 7;
     }
 
     /** Under three food items and not full: the next dig or trip would start hungry. */
@@ -1857,6 +1867,10 @@ public final class CloneController {
             digGate.merge("wood", 1, Integer::sum);
             return Option.GATHER_WOOD; // a table, sticks, ladders: from wood
         }
+        if ((mask & Option.GATHER_WOOD.bit()) != 0 && crafting.lightFirst()) {
+            digGate.merge("light", 1, Integer::sum);
+            return Option.GATHER_WOOD; // charcoal for torches: without a light every dig turned back twelve steps down (half of all digs of the soak)
+        }
         digGate.merge("go", 1, Integer::sum);
         digDrives++;
         return stairsOk ? Option.STAIRS : Option.SHAFT;
@@ -1928,7 +1942,7 @@ public final class CloneController {
         }
         // iron / diamonds to dig for, a stone pickaxe still to make, or no food for a trip: no new trips
         boolean homeBody = digPending(now) || hungryNoFood() || leanOnFood() || Progression.need(self) == Progression.Need.STONE;
-        if ((expedition.isLeading() && !hungryNoFood()) || (!homeBody && persona.mayScout() && expedition.canLead(now) && othersOnline()) || villageScoutWanted(now)) {
+        if ((expedition.isLeading() && !hungryNoFood()) || (!homeBody && persona.mayScout() && expedition.canLead(now) && othersOnline() && !deepDown()) || villageScoutWanted(now)) {
             mask |= Option.EXPEDITION.bit();
         }
         if ((expedition.joinedOffer() != null && !hungryNoFood()) || (!homeBody && expedition.canJoin(now))) { // (soak: trips went on with food 0 and the party starved)
@@ -2379,6 +2393,11 @@ public final class CloneController {
         boolean inHead = suffocates(head);
         boolean inFeet = !head.equals(feet) && suffocates(feet);
         if (!inHead && !inFeet) {
+            if (self.isInWall()) {
+                // not in the block, only with the shoulder in the one beside us (gravel came down there, a tree grew): that chokes just as well. Back to the middle of our own cell
+                motor.moveToward(Vec3.atBottomCenterOf(feet));
+                return true;
+            }
             if (buried) {
                 buried = false;
                 digOuts++;
@@ -2399,7 +2418,8 @@ public final class CloneController {
         for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
             BlockPos f = feet.relative(d);
             if (level.getBlockState(f).getCollisionShape(level, f).isEmpty() && level.getBlockState(f.above()).getCollisionShape(level, f.above()).isEmpty()
-                    && !level.getBlockState(f.below()).getCollisionShape(level, f.below()).isEmpty()) {
+                    && !(level.getBlockState(f.below()).getCollisionShape(level, f.below()).isEmpty() && level.getBlockState(f.below(2)).getCollisionShape(level, f.below(2)).isEmpty()
+                    && level.getBlockState(f.below(3)).getCollisionShape(level, f.below(3)).isEmpty())) { // (a drop of two does no harm)
                 motor.moveToward(Vec3.atBottomCenterOf(f));
                 return true;
             }
@@ -2699,8 +2719,10 @@ public final class CloneController {
         Prof.addOption(timed.ordinal(), popt);
         optionTicks++;
         optionReward -= 0.005f;
+        // (20 ticks more than the limit: most of what an option runs has the same limit of its own and notes there what it could not reach. Cut off at the very same
+        // tick it never got to that, and the same walk to the same furnace was chosen again for hours.)
         if (option != null && (!motor.miningCommitted() || miningEmergency(now))
-                && (done || optionTicks >= (option == Option.EXPLORE && founding.active() ? 4200 : option == Option.EXPLORE && migration.active() ? 1000 : option.maxTicks) || shouldInterrupt(now))) {
+                && (done || optionTicks >= (option == Option.EXPLORE && founding.active() ? 4200 : option == Option.EXPLORE && migration.active() ? 1000 : option.maxTicks + 20) || shouldInterrupt(now))) {
             finishOption(false,done||optionTicks>=option.maxTicks);
         }
     }
@@ -3445,6 +3467,12 @@ public final class CloneController {
     /** Times the clone turned to a nearer enemy in the middle of a fight (tests, soak). */
     public int retargets;
 
+    /** Prey we did not get to lately. Unlike an enemy it stays given up while it is in sight. (Not fish: those are out of sight half the time, and marked for it by the fight.) */
+    public boolean preyGivenUp(Entity e, long now) {
+        Long until = unreachableMobs.get(e.getId());
+        return until != null && now < until && simplePrey(e);
+    }
+
     public boolean unreachable(Entity e, long now) {
         if (defense.rescueFor(e,now)) return false;
         Long t = unreachableMobs.get(e.getId());
@@ -3508,6 +3536,16 @@ public final class CloneController {
         if (hunt && target instanceof net.minecraft.world.entity.animal.Animal prey && prey.isAlive() && simplePrey(prey)) {
             lastFightId = prey.getId();
             lastFightAt = now;
+            double away = self.distanceTo(prey);
+            if (away < fightBest - 1.0) {
+                fightBest = away;
+                fightBestAt = now;
+            }
+            if (now - fightBestAt > 200) {
+                unreachableMobs.put(prey.getId(), now + 2400); // in reach behind a corner, or in a pit: another one (soak: 26000 ticks spent looking at one animal)
+                target = null;
+                return true;
+            }
             motor.lookAt(prey);
             if (!motor.withinReach(prey)) {
                 motor.navigate(prey.position(), 0.8, true);
@@ -3520,6 +3558,7 @@ public final class CloneController {
                 if (motor.canHit(prey) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
                     motor.attack(prey);
                     simpleHunts++;
+                    fightBestAt = now;
                 }
             }
             return false; // (a dead one ends the fight on the next look; the drops are picked up as usual)
@@ -4945,7 +4984,8 @@ public final class CloneController {
                             && level.getBlockState(tread.above(2)).getCollisionShape(level, tread.above(2)).isEmpty()
                             && (i > 0 && beforeSolid || i < s.steps() && afterSolid);
                     if ((st.isAir() || st.canBeReplaced()) && st.getFluidState().isEmpty() && (beforeSolid || afterSolid)
-                            && openLane && motor.repairs.size() < 6) {
+                            && openLane && motor.repairs.size() < 6 && now() >= hopelessRepairs.getOrDefault(tread, 0L)
+                            && !com.rlclones.clone.Bases.get(self.getServer()).inTheWayOfAnother(s, tread)) {
                         motor.repairs.add(tread.immutable());
                         added++;
                     }
@@ -4956,6 +4996,8 @@ public final class CloneController {
     }
 
     /** The holes this clone dug in a staircase's treads are filled with whatever block of no worth it has (cobblestone, dirt...). True while at it. */
+    private final java.util.Map<BlockPos, Long> hopelessRepairs = new java.util.HashMap<>();
+
     public boolean repairTreads(long now) {
         if (motor.repairs.isEmpty() && ((now + self.getId()) % 100 == 0 || motor.stuckCount()>0 && now-lastRepairScan>=10)
                 && option != Option.FIGHT && option != Option.FLEE && !escaping) {
@@ -4977,7 +5019,11 @@ public final class CloneController {
         if (!Config.get(Config.ALLOW_BLOCK_PLACING, true) || slot < 0 || now - repairSince > 200
                 || !level.getFluidState(hole).isEmpty()
                 || !level.getBlockState(hole).canBeReplaced() && !level.getBlockState(hole).isAir()) {
-            motor.repairs.poll(); // (no block to fill with, or it took too long, or it is already filled)
+            BlockPos left = motor.repairs.poll(); // (no block to fill with, or it took too long, or it is already filled)
+            if (now - repairSince > 200) {
+                hopelessRepairs.values().removeIf(t -> t < now);
+                hopelessRepairs.put(left, now + 2400); // not the same hole again at the next look
+            }
             repairSince = 0;
             return !motor.repairs.isEmpty();
         }

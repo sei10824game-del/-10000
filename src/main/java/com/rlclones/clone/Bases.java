@@ -298,6 +298,15 @@ public class Bases extends SavedData {
         return false;
     }
 
+    /** On the middle line of a staircase: a station in the wall beside a narrow one is in nobody's way. */
+    public boolean isStairLine(ResourceKey<Level> dim, BlockPos p) {
+        for (Staircase s : staircases) {
+            if (s.dimension.equals(dim) && com.rlclones.ai.util.StairFootprint.line(p.getX() - s.top.getX(), p.getY() - s.top.getY(),
+                    p.getZ() - s.top.getZ(), s.dir.getStepX(), s.dir.getStepZ(), s.steps(), s.finished)) return true;
+        }
+        return false;
+    }
+
     /**
      * A tread of a recorded staircase (the block each step is walked on, and the lanes dug beside it): taking it out cuts the way
      * (cobblestone gathering used to chew the stairs up, and the clones then stacked blocks to climb them).
@@ -308,7 +317,18 @@ public class Bases extends SavedData {
                 continue;
             }
             if (com.rlclones.ai.util.StairFootprint.tread(p.getX() - s.top.getX(), p.getY() - s.top.getY(),
-                    p.getZ() - s.top.getZ(), s.dir.getStepX(), s.dir.getStepZ(), s.steps())) return true;
+                    p.getZ() - s.top.getZ(), s.dir.getStepX(), s.dir.getStepZ(), s.steps())) return !inTheWayOfAnother(s, p);
+        }
+        return false;
+    }
+
+    /** Another staircase leads through this cell: a block there would shut that one (soak: a crowd at one entrance filled and dug the same cells for an hour). */
+    public boolean inTheWayOfAnother(Staircase s, BlockPos p) {
+        for (Staircase o : staircases) {
+            if (o != s && o.dimension.equals(s.dimension) && com.rlclones.ai.util.StairFootprint.space(p.getX() - o.top.getX(), p.getY() - o.top.getY(),
+                    p.getZ() - o.top.getZ(), o.dir.getStepX(), o.dir.getStepZ(), o.steps(), true, false)) {
+                return true;
+            }
         }
         return false;
     }

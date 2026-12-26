@@ -384,7 +384,7 @@ public final class Senses {
             if (s.entity.getType() == EntityType.CHICKEN && agent.getFoodData().getFoodLevel() > 10) {
                 continue; // (a chicken is worth little meat and lays eggs: not hunted unless hungry)
             }
-            if (agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().animals().keepAlive(s.entity)) {
+            if (agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && (c.controller().preyGivenUp(s.entity, now) || c.controller().animals().keepAlive(s.entity))) {
                 continue; // future livestock: we have their food in plenty and mean to pen them
             }
             if (canBreed(agent, s.entity) && lastPair(observer, s, now, agent.getFoodData().getFoodLevel() > 10 ? 4 : 2) && agent.getFoodData().getFoodLevel() > 4) {

@@ -363,12 +363,15 @@ public final class StairMining {
                     break;
                 }
             }
-            if (clear) {
+            if (clear && bases().nearest(level.dimension(), Vec3.atCenterOf(p), 12) == null) {
                 return p;
             }
         }
         return null;
     }
+
+    /** This dig has been to a fresh site already. */
+    private boolean movedOff;
 
     /** Where this clone walks to before it starts a staircase of its own (stage 4). */
     private BlockPos siteGoal;
@@ -479,7 +482,12 @@ public final class StairMining {
         toStage(2);
     }
 
+    /** How often this descent left the steps. */
+    private int offSteps;
+
     public void begin() {
+        offSteps = 0;
+        movedOff = false;
         trace("begin@" + self.blockPosition().toShortString());
         stairs = bases().nearestStaircase(self.level().dimension(), self.position(), 64, this::usable);
         siteGoal = null;
@@ -572,6 +580,9 @@ public final class StairMining {
         return true;
     }
 
+    /** The step being hopped onto. */
+    private BlockPos upStep;
+
     private Status digUpTick() {
         ServerLevel level = self.serverLevel();
         BlockPos feet = self.blockPosition();
@@ -581,6 +592,15 @@ public final class StairMining {
             debug = "dug up to the open";
             return Status.DONE; // out in the open again: food, rest
         }
+        if (!self.onGround() && !self.isInWater() && !self.onClimbable()) {
+            // in the middle of the hop up: on to the step chosen from the ground. (Judged from up here the step itself is air in front, "a gap": it turned
+            // at every hop, and hopped on the spot for the rest of the soak.)
+            if (upStep != null) {
+                motor.moveToward(Vec3.atBottomCenterOf(upStep));
+            }
+            return Status.WORKING;
+        }
+        upStep = null;
         if (feet.equals(lastFeet)) {
             upStuck++;
         } else {
@@ -609,7 +629,8 @@ public final class StairMining {
             upDir = upDir.getClockWise();
             return Status.WORKING;
         }
-        motor.moveToward(Vec3.atBottomCenterOf(fwd.above()));
+        upStep = fwd.above();
+        motor.moveToward(Vec3.atBottomCenterOf(upStep));
         return Status.WORKING;
     }
 
@@ -919,6 +940,9 @@ public final class StairMining {
                         }
                         return stuck > 80 ? failStairs("stuck by the top at " + feet.toShortString()) : Status.WORKING;
                     }
+                    if (++offSteps > 4) {
+                        return failStairs("the steps are gone at " + feet.toShortString()); // (built over, dug away: up and down between the top and there for minutes)
+                    }
                     toStage(0); // not on the stairs (any more): to the top first
                     return Status.WORKING;
                 }
@@ -941,7 +965,7 @@ public final class StairMining {
                 return tunnelTick(feet);
             }
             case 4 -> {
-                if (siteGoal == null || ticks > 900 || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(siteGoal)) < 3.0) {
+                if (siteGoal == null || stalled(900) || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(siteGoal)) < 3.0) {
                     siteGoal = null;
                     toStage(2);
                     motor.resetStuck();
@@ -962,6 +986,15 @@ public final class StairMining {
         return Status.WORKING;
     }
 
+    /** Below the recorded end, but one or two steps down the same staircase (on any of its lanes) with the middle of that step open: nobody fell off it. */
+    private boolean furtherDown(Bases.Staircase s, BlockPos feet) {
+        int k = s.top.getY() - feet.getY();
+        BlockPos middle = s.top.relative(s.dir, k).below(k);
+        BlockPos off = feet.subtract(middle);
+        return k > s.steps() && k <= s.steps() + 2 && off.getX() * s.dir.getStepX() + off.getZ() * s.dir.getStepZ() == 0 && Math.abs(off.getX()) + Math.abs(off.getZ()) <= 2
+                && !solid(middle) && !solid(middle.above()) && solid(middle.below());
+    }
+
     private Status digTick(BlockPos feet) {
         if (stairs == null) {
             Direction d = pickDirection(feet);
@@ -969,6 +1002,12 @@ public final class StairMining {
                 d = null; // a shaft goes down right here: a staircase beside it would cut into it
             }
             if (d == null) {
+                if (!movedOff && self.level().canSeeSky(feet.above()) && (siteGoal = freshSite()) != null) {
+                    movedOff = true; // beside a house, a shaft, the water...: a little way off, not another job for five minutes
+                    toStage(4);
+                    motor.resetStuck();
+                    return Status.WORKING;
+                }
                 ended("no way down");
                 noWayAt = feet;
                 noWayUntil = self.level().getGameTime() + 6000;
@@ -990,6 +1029,12 @@ public final class StairMining {
         } else if (!feet.equals(s.end) && !feet.equals(s.end.relative(s.dir))) { // (just past the end, level with it: on the way down onto the next step)
             if (!self.onGround()) {
                 return Status.WORKING; // in the air (stepping down): see where we land
+            }
+            if (self.onGround() && furtherDown(s, feet)) {
+                stepsDug++; // on the lane beside the new step, or a step another clone has dug already: the same staircase, further down
+                s.end = s.top.relative(s.dir, s.top.getY() - feet.getY()).atY(feet.getY());
+                bases().setDirty();
+                return Status.WORKING;
             }
             if (feet.getY() < s.end.getY()) {
                 abandonStairs("off the line below the end", true); // fell / was pushed down: the record no longer fits the stone
@@ -1225,7 +1270,8 @@ public final class StairMining {
     @Nullable
     private Direction pickDirection(BlockPos feet) {
         StringBuilder why = new StringBuilder();
-        for (Direction d : Direction.Plane.HORIZONTAL) {
+        for (int i = 0; i < 4; i++) { // (each clone its own way first: with north for everybody the staircases of a crowd ran into one another)
+            Direction d = Direction.from2DDataValue(self.getUUID().hashCode() + i & 3);
             BlockPos next = feet.relative(d).below();
             boolean floor = solid(next.below()) || Equipment.pillarBlockSlot(self) >= 0 && self.level().getFluidState(next.below()).isEmpty()
                     && solid(next.below(2));

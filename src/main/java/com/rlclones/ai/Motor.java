@@ -762,6 +762,12 @@ public final class Motor {
     }
 
     /** Number of consecutive "no progress" periods while trying to move; options use this to give up. */
+    /** For the soak log. */
+    public String debug() {
+        return "stuck=" + stuckCount + " goal=" + lastGoal + " path=" + (path == null ? null : path.getNextNodeIndex() + "/" + path.getNodeCount() + (path.canReach() ? "" : " partial") + " end="
+                + (path.getEndNode() == null ? null : path.getEndNode().asBlockPos().toShortString())) + " failed=" + failedPaths + " repath=" + repathTimer;
+    }
+
     public int stuckCount() {
         return stuckCount;
     }

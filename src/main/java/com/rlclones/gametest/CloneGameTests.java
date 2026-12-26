@@ -960,6 +960,13 @@ public final class CloneGameTests {
         h.assertTrue(!bases.isStairTread(level.dimension(), tread.above()) && !bases.isStairTread(level.dimension(), tread.relative(net.minecraft.core.Direction.EAST, 8)), "the air above and the rock far away are not");
         level.setBlock(tread, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
         h.assertTrue(!c.controller().motor().mine(tread) && !level.getBlockState(tread).isAir(), "mining refuses a tread");
+        // another staircase that leads through this block: no tread any more (a block there shuts that one), while its own steps are
+        var south = net.minecraft.core.Direction.SOUTH;
+        var top2 = tread.relative(south, -3).above(3);
+        var s2 = bases.addStaircase(level.dimension(), top2, south);
+        s2.end = top2.relative(south, 5).below(5);
+        h.assertTrue(!bases.isStairTread(level.dimension(), tread), "nobody puts a block back where another staircase leads through");
+        h.assertTrue(bases.isStairTread(level.dimension(), top2.relative(south, 1).below(2)), "the other staircase has treads of its own");
         clearBases(h);
         finish(h, c);
         h.succeed();
@@ -3587,6 +3594,261 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             h.assertTrue(h.getLevel().getChunkSource().getChunkNow(BlockPos.containing(goal).getX() >> 4, BlockPos.containing(goal).getZ() >> 4) == null, "the goal is not generated");
             h.assertTrue(c.getX() > start.x + 4, "it is on its way (" + (c.getX() - start.x) + ")");
+            finish(h, c);
+        });
+    }
+
+    /** In a narrow tunnel the table goes into the wall, wherever in the bag it is (soak: a table behind the ninth slot was never put down, for an hour). */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r19niche")
+    public static void setsTheTableFromTheBackOfTheBagIntoTheWall(GameTestHelper h) {
+        tableInATunnel(h, false);
+    }
+
+    /** The same on the steps of a staircase one block wide, whose walls are all "stair space". */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r19niche2")
+    public static void setsTheTableIntoTheWallOfANarrowStaircase(GameTestHelper h) {
+        tableInATunnel(h, true);
+    }
+
+    private static void tableInATunnel(GameTestHelper h, boolean stairs) {
+        clearBases(h);
+        if (stairs) {
+            BlockPos top = h.absolutePos(new BlockPos(7, 3, 8));
+            com.rlclones.clone.Bases.get(h.getLevel().getServer()).addStaircase(h.getLevel().dimension(), top, net.minecraft.core.Direction.NORTH).end = top.north(2).below(2);
+        }
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(4, 2, 4), new BlockPos(10, 5, 10))) {
+            h.setBlock(p, p.getX() == 7 && p.getY() <= 3 && p.getZ() >= 6 && p.getZ() <= 8 ? Blocks.AIR : Blocks.STONE);
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        for (int i = 0; i < 9; i++) {
+            c.getInventory().setItem(i, new ItemStack(i == 0 ? Items.WOODEN_PICKAXE : Items.DIRT));
+        }
+        c.getInventory().setItem(20, new ItemStack(Items.CRAFTING_TABLE));
+        c.getInventory().setItem(21, new ItemStack(Items.COBBLESTONE, 3));
+        c.getInventory().setItem(22, new ItemStack(Items.STICK, 2));
+        c.controller().crafting().forcedTarget = Items.STONE_PICKAXE;
+        h.onEachTick(() -> {
+            c.controller().perception().update(h.getLevel().getGameTime());
+            c.controller().crafting().tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.STONE_PICKAXE) == 1, "the stone pickaxe is made in the tunnel (" + c.controller().crafting().debug() + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** A staircase whose steps are gone (dug away to a room) is given up, not walked up and down for minutes. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "r19steps")
+    public static void givesUpAStaircaseWhoseStepsAreGone(GameTestHelper h) {
+        clearBases(h);
+        h.setBlock(new BlockPos(7, 2, 12), Blocks.STONE);
+        var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        BlockPos top = h.absolutePos(new BlockPos(7, 3, 12));
+        var s = bases.addStaircase(h.getLevel().dimension(), top, net.minecraft.core.Direction.NORTH);
+        s.end = top.relative(net.minecraft.core.Direction.NORTH, 6).below(6);
+        ClonePlayer c = clone(h, 7.5, 10.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        c.controller().stairs().begin();
+        h.onEachTick(() -> {
+            if (s.failures == 0 && !s.finished) {
+                c.controller().stairs().tick();
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(s.failures > 0 || s.finished, "it leaves that staircase alone (" + c.controller().stairs().debug + " | " + c.controller().stairs().recent + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** The goal of a trip into land not seen yet is a guess: it goes to the ground there once that is seen, and a trip that only swims is over. */
+    @GameTest(template = ARENA, timeoutTicks = 700, batch = "r19trip")
+    public static void aTripFindsTheGroundAtItsGoalAndDoesNotSwimForEver(GameTestHelper h) {
+        ClonePlayer walker = clone(h, 2.5, 2.5, 0f, false);
+        BlockPos guess = h.absolutePos(new BlockPos(12, -9, 2));
+        // (above whatever land there is up there, trees and all)
+        BlockPos hill = guess.atY(Math.max(90, h.getLevel().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, guess.getX(), guess.getZ()) + 3)); // (the arenas lie under an ordinary world, sea and all: the ground up there is what the height map knows)
+        h.getLevel().setBlock(hill, Blocks.STONE.defaultBlockState(), 2);
+        walker.controller().expedition().lead(guess, 0);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(3, 2, 7), new BlockPos(11, 5, 13))) {
+            boolean rim = p.getX() == 3 || p.getX() == 11 || p.getZ() == 7 || p.getZ() == 13;
+            h.setBlock(p, rim ? Blocks.BARRIER : p.getY() <= 3 ? Blocks.WATER : Blocks.AIR);
+        }
+        ClonePlayer swimmer = clone(h, 7.5, 10.5, 0f, false);
+        swimmer.controller().expedition().lead(h.absolutePos(new BlockPos(7, 2, 300)), 0);
+        boolean[] found = {false};
+        h.onEachTick(() -> {
+            for (ClonePlayer c : List.of(walker, swimmer)) {
+                c.controller().expedition().leadTick();
+                c.controller().motor().tick();
+            }
+            BlockPos t = walker.controller().expedition().target();
+            found[0] |= t != null && t.equals(hill.above());
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(found[0], "the goal is on the ground (" + walker.controller().expedition().target() + ")");
+            h.assertTrue(!swimmer.controller().expedition().isLeading(), "the swimmer's trip is over (" + swimmer.controller().expedition().debug() + ")");
+            h.getLevel().setBlock(hill, Blocks.AIR.defaultBlockState(), 2);
+            finish(h, walker, swimmer);
+        });
+    }
+
+    /** The chest is made outside the hut; with another house where the clone would stand for it, it is made all the same. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r19stepout")
+    public static void makesItsChestWithAnotherHouseInTheWay(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(4, 2, 4), new BlockPos(10, 4, 7))) {
+            h.setBlock(p, Blocks.OAK_PLANKS);
+        }
+        ClonePlayer c = clone(h, 7.5, 9.5, 0f, false);
+        com.rlclones.clone.Bases.get(h.getLevel().getServer()).addOwned(h.getLevel().dimension(), h.absolutePos(new BlockPos(7, 2, 10)), c);
+        c.getInventory().add(new ItemStack(Items.OAK_PLANKS, 24));
+        c.getInventory().add(new ItemStack(Items.CRAFTING_TABLE));
+        for (var junk : List.of(Items.BONE, Items.STRING, Items.GUNPOWDER, Items.FEATHER, Items.IRON_SWORD, Items.STONE_SWORD)) {
+            c.getInventory().add(new ItemStack(junk));
+        }
+        runStorage(h, c, com.rlclones.ai.Storage.Mode.STORE, new boolean[1]);
+        h.succeedWhen(() -> {
+            var base = com.rlclones.clone.Bases.get(h.getLevel().getServer()).nearest(h.getLevel().dimension(), c.position(), 32);
+            h.assertTrue(base != null && !base.chests.isEmpty(), "a chest stands (stage" + c.controller().storage().stageLog + " at " + h.relativePos(c.blockPosition()).toShortString() + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
+    /** A furnace no way leads to is given up, and the iron is smelted in one of our own (soak: clones stood above such a furnace for hours). */
+    @GameTest(template = ARENA, timeoutTicks = 3000, batch = "r19furnace")
+    public static void smeltsInItsOwnFurnaceWhenOneCannotBeReached(GameTestHelper h) {
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(3, 6, 3), new BlockPos(11, 9, 11))) {
+            boolean rim = p.getX() == 3 || p.getX() == 11 || p.getZ() == 3 || p.getZ() == 11 || p.getY() == 9;
+            h.setBlock(p, p.getY() == 6 ? Blocks.STONE : rim ? Blocks.BARRIER : Blocks.AIR);
+        }
+        BlockPos shut = new BlockPos(7, 2, 7); // four floors down
+        h.setBlock(shut, Blocks.FURNACE);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        Vec3 up = h.absoluteVec(new Vec3(7.5, 7, 7.5));
+        c.teleportTo(h.getLevel(), up.x, up.y, up.z, 0f, 0f);
+        c.controller().perception().noteBlock(h.absolutePos(shut));
+        for (var it : List.of(new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.RAW_IRON, 3), new ItemStack(Items.COAL, 4), new ItemStack(Items.COBBLESTONE, 24), new ItemStack(Items.CRAFTING_TABLE))) {
+            c.getInventory().add(it);
+        }
+        c.controller().forcedOption = opt("CRAFT");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.IRON_INGOT) > 0, "iron smelted (" + c.controller().crafting().debug() + " " + c.controller().crafting().trace() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Iron to dig for, no coal, no torch: some of the logs become charcoal and light the way. */
+    @GameTest(template = ARENA, timeoutTicks = 3000, batch = "r19light")
+    public static void makesCharcoalWhenThereIsNoLightToDigBy(GameTestHelper h) {
+        ClonePlayer c = clone(h, 5.5, 5.5, 0f, false);
+        stairsKit(h, c);
+        c.getInventory().add(new ItemStack(Items.OAK_LOG, 10));
+        c.controller().forcedOption = opt("CRAFT");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.TORCH) + c.getInventory().countItem(Items.CHARCOAL) > 0, "light to dig by (" + c.controller().crafting().debug() + " " + c.controller().crafting().trace() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Shut in between old stairs (two pockets from a soak, where clones hopped on the spot for 28000 ticks): it digs itself up and out. */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "r19pocket")
+    public static void digsItselfUpOutOfAPocket(GameTestHelper h) {
+        pocket(h, """
+                ########### ########### ########### ########### ########### #####..####
+                ########### ########### ########### ########### #####..#### #####..####
+                ########### ########### #####.##### ####...#### ###....#### ##.....####
+                #####..#### #####.##### #####..#### ####...#### ###..#.#### ##...######
+                #####.##### ####..##### #####.##### #####.##### ########### ###########
+                """);
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "r19pocket2")
+    public static void digsItselfUpOutOfAnotherPocket(GameTestHelper h) {
+        pocket(h, """
+                ########### ########### ########### ########### #####.##### #####.#####
+                ########### ########### ########### #####.##### #####.##### #####.#####
+                ########### ########### ########### #####.##### #####.##### #####.#####
+                ########### ######.#### ####...#### #####.##### #####.##### ###########
+                ########### ########### #####.##### #####.##### ########### ###########
+                ########### ########### #####.##### ########### ########### ###########
+                """);
+    }
+
+    /** Rows from four north of the clone on, columns from five west of it on; one block of text per layer, from three above its feet down to two below. */
+    private static void pocket(GameTestHelper h, String map) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(2, 2, 2), new BlockPos(12, 9, 12))) {
+            h.setBlock(p, Blocks.STONE);
+        }
+        String[] rows = map.strip().split("\n");
+        for (int r = 0; r < rows.length; r++) {
+            String[] layers = rows[r].strip().split(" ");
+            for (int l = 0; l < layers.length; l++) {
+                for (int x = 0; x < 11; x++) {
+                    if (layers[l].charAt(x) == '.') {
+                        h.setBlock(new BlockPos(2 + x, 7 - l, 3 + r), Blocks.AIR);
+                    }
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 4, 7.5));
+        c.teleportTo(h.getLevel(), at.x, at.y, at.z, 0f, 0f);
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 20));
+        var stairs = c.controller().stairs();
+        h.assertTrue(stairs.beginDigUp(), "it digs up");
+        h.onEachTick(() -> {
+            stairs.tick();
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getY() >= at.y + 3, "up by three (at " + h.relativePos(c.blockPosition()).toShortString() + " " + stairs.debug + " " + c.controller().motor().debug() + " " + c.controller().motor().mineDebug + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Gravel came down in the cell beside it and has its shoulder: it steps clear before it chokes (three of twelve died of that in one soak). */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r19shoulder")
+    public static void stepsClearOfABlockAtItsShoulder(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.05, 7.5, 0f, false);
+        h.setBlock(new BlockPos(6, 2, 7), Blocks.STONE);
+        h.setBlock(new BlockPos(6, 3, 7), Blocks.STONE);
+        h.assertTrue(c.isInWall(), "it stands in the wall");
+        c.controller().forcedOption = opt("REST");
+        c.setAiEnabled(true);
+        h.runAfterDelay(100, () -> {
+            h.assertTrue(!c.isInWall() && c.getHealth() > 15f, "clear of it (health " + c.getHealth() + " at " + h.relativeVec(c.position()) + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** An animal within arm's length that cannot be hit is not looked at for ever: the next one is hunted. */
+    @GameTest(template = ARENA, timeoutTicks = 1000, batch = "r19prey")
+    public static void huntsAnotherAnimalWhenOneCannotBeReached(GameTestHelper h) {
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(6, 2, 5), new BlockPos(8, 4, 7))) {
+            h.setBlock(p, Blocks.GLASS);
+        }
+        h.setBlock(new BlockPos(7, 2, 6), Blocks.AIR);
+        h.setBlock(new BlockPos(7, 3, 6), Blocks.AIR);
+        for (float[] at : new float[][]{{7.5f, 6.5f}, {11.5f, 5.5f}}) { // (both in front of it: one behind its back went unseen once in forty runs)
+            var pig = h.spawnWithNoFreeWill(EntityType.PIG, new Vec3(at[0], 2, at[1]));
+            pig.setPersistenceRequired();
+        }
+        ClonePlayer c = clone(h, 7.5, 8.6, 180f, false);
+        c.controller().forcedOption = opt("HUNT");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().simpleHunts > 0, "the other pig is hunted (at " + h.relativePos(c.blockPosition()).toShortString() + " " + c.controller().optionLog + ")");
             finish(h, c);
         });
     }
@@ -8498,6 +8760,7 @@ public final class CloneGameTests {
         java.util.Map<String, java.util.Map<String, Integer>> first = new java.util.LinkedHashMap<>();
         java.util.Map<String, Integer> gone = new java.util.LinkedHashMap<>();
         java.util.Map<String, Integer> opts = new java.util.TreeMap<>();
+        java.util.Map<String, StringBuilder> days = new java.util.LinkedHashMap<>(); // what each did and how high up, every 200 ticks
         java.util.Map<String, Integer> nones = new java.util.TreeMap<>();
         int[] tick = {0};
         SoakProbe probe = new SoakProbe();
@@ -8528,10 +8791,12 @@ public final class CloneGameTests {
                         var cc = live.controller();
                         var o = cc.option();
                         opts.merge(o == null ? "none" : o.name(), 1, Integer::sum);
+                        days.computeIfAbsent(n, k -> new StringBuilder()).append(' ').append(o == null ? "-" : o.name(), 0, o == null ? 1 : Math.min(4, o.name().length())).append(live.getBlockY());
                         if (o == null) {
                             nones.merge(live.level().getGameTime() - cc.idleWhyTick > 2 ? "skipped" : cc.idleWhy.equals("strategy")
                                     ? "strategy:" + cc.endedOption + (cc.endedAfter <= 1 ? "<=1" : cc.endedAfter < 20 ? "<20" : "long") : cc.idleWhy, 1, Integer::sum);
                         }
+                        SoakProbe.stood(live, tick[0]);
                         if (tick[0] % 2400 == 0) {
                             RLClones.LOGGER.info("SOAK-TRACE t={} {} opt={} {} | {} | esc={}[{}] cd={} dig={} stairs={}/{}/{} shaft={}/{} | {}", tick[0], n, o, Progression.describe(live), cc.crafting().trace(),
                                     cc.escapeStarts, cc.escapeWhy, cc.churnCooldowns, cc.digDrives, cc.stairs().stepsDug + "g" + cc.stairs().giveUps + "a" + cc.stairs().abandoned, cc.stairs().debug,
@@ -8606,6 +8871,8 @@ public final class CloneGameTests {
                     RLClones.LOGGER.info("SOAK-ANIMALS alive={} sheep={}", animals[0], animals[1]);
                     RLClones.LOGGER.info("SOAK-PATHS computed={} reused={}", com.rlclones.ai.Motor.pathsComputed, com.rlclones.ai.Motor.pathsReused);
                     RLClones.LOGGER.info("SOAK-FEATURES lavaBuckets={} bedsSet={} sitesFound={} oreTipsGiven={} oreTipsGot={} villageKnown={} lavaChecks={} lavaPools={} withBucket={}", feat[0], feat[1], feat[2], feat[3], feat[4], feat[5], feat[6], feat[7], feat[8]);
+                    SoakProbe.stoodSummary();
+                    days.forEach((k, v) -> RLClones.LOGGER.info("SOAK-DAY {}{}", k, v));
                     RLClones.LOGGER.info("SOAK-STAIRENDS (why staircases ended, by height) {}", stairEnds);
                     RLClones.LOGGER.info("SOAK-DIGGATE (why the dig drive did or did not send a clone digging) {}", gate);
                     RLClones.LOGGER.info("SOAK-ESCAPES (why escapes started: block under the feet, height band, option) {}", escapes);

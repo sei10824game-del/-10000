@@ -473,7 +473,7 @@ public final class Farming {
     public Status tick(int passed) {
         ServerLevel level = self.serverLevel();
         ticks += passed;
-        if (ticks > 2400) {
+        if (ticks > 1200) {
             reset();
             return Status.DONE;
         }

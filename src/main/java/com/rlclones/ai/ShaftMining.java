@@ -371,6 +371,9 @@ public final class ShaftMining {
         return bases().nearest(level.dimension(), Vec3.atCenterOf(p), 8) == null;
     }
 
+    private int deepest;
+    private int deepestAt;
+
     public Status tick() {
         if (++ticks > 4000) {
             return Status.DONE;
@@ -389,6 +392,15 @@ public final class ShaftMining {
         } else {
             stuck = 0;
             lastFeet = feet;
+        }
+        if (ticks == 1 || shaft == null || stage != 2 && stage != 3 || oreTarget != null || oreDrop != null || shaft.end.getY() != deepest) {
+            deepest = shaft == null ? Integer.MAX_VALUE : shaft.end.getY();
+            deepestAt = ticks;
+        } else if (ticks - deepestAt > 900) { // (water at the rim, a ladder that will not hold...: soak, minutes on end at the top of a shaft nobody could dig)
+            shaft.finished = true;
+            bases().setDirty();
+            debug = "no progress in the shaft at " + feet.toShortString();
+            return Status.FAILED;
         }
         if (ticks % 100 == 1) {
             trace("s" + stage + "@" + feet.toShortString() + " l" + ladders());

@@ -86,7 +86,7 @@ public final class Storage {
         return chestWoodShort && count(Items.CHEST) == 0 && !hasChestOrMaterial();
     }
     /** Chests that could not be reached / opened; not tried again for a while. */
-    private final com.rlclones.ai.util.UnreachableMemory unreachable = new com.rlclones.ai.util.UnreachableMemory();
+    private final com.rlclones.ai.util.Avoided unreachable = new com.rlclones.ai.util.Avoided();
 
     public int deposits;
     public int withdrawals;
@@ -453,7 +453,7 @@ public final class Storage {
     // ================================================================== execution
 
     private boolean blocked(BlockPos pos) {
-        return unreachable.blocked(self.level(), self.blockPosition(), pos, self.level().getGameTime());
+        return unreachable.contains(pos, self.level().getGameTime());
     }
 
     public void begin(Mode mode) {
@@ -495,6 +495,7 @@ public final class Storage {
         }
         crafting.forcedTarget = null;
         crafting.reset();
+        stepOut = 0;
         mode = null;
         supplyWanted = null;
         supplyRemaining = 0;
@@ -505,7 +506,10 @@ public final class Storage {
         if (mode == null) {
             return Status.DONE;
         }
-        if (++ticks > 4800) {
+        if (++ticks > (mode == Mode.STORE ? 4800 : mode == Mode.FETCH ? 1200 : 800)) { // (a chest is at most 128 blocks away; the walk to one no way leads to took four minutes, over and over)
+            if (chest != null) {
+                unreachable.add(chest, self.level().getGameTime());
+            }
             reset();
             return Status.FAILED;
         }
@@ -515,7 +519,7 @@ public final class Storage {
             case FETCH -> fetchTick();
         };
         if (s == Status.FAILED && chest != null) {
-            unreachable.remember(self.level(), self.blockPosition(), chest, self.level().getGameTime(), 240);
+            unreachable.add(chest, self.level().getGameTime());
         }
         if (s != Status.WORKING) {
             reset();
@@ -719,7 +723,8 @@ public final class Storage {
             case 2, 10 -> {
                 // get a chest (craft one through the crafting UI if needed) and put it down
                 if (count(Items.CHEST) == 0) {
-                    if (stage == 2 && Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(base.center)) < 4) {
+                    // (three blocks, not four: the walk is over 0.8 short of its goal, and there it stood until the job timed out. Nor for ever where another house is in the way.)
+                    if (stage == 2 && Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(base.center)) < 3 && ++stepOut < 100) {
                         // step out of the hut first so the crafting table does not end up in the doorway
                         motor.navigate(Vec3.atBottomCenterOf(base.center.offset(0, 0, -4)), 0.8, false);
                         return motor.stuckCount() > 6 ? Status.FAILED : Status.WORKING;
@@ -836,7 +841,7 @@ public final class Storage {
         return false;
     }
 
-    @Nullable
+    private int stepOut;
     private int mergeTries;
     private net.minecraft.core.Direction mergeFacing = net.minecraft.core.Direction.NORTH;
     /** Chests that went down beside another to make a large one (tests). */

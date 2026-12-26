@@ -61,6 +61,8 @@ public final class Expedition {
     /** A trip to find a village: on arrival it goes on in the same direction until a villager is about (a few legs at most). */
     private boolean villageSearch;
     private int legsLeft;
+    /** The last leg ended before its goal. */
+    private boolean turned;
     /** A village has been found by this clone on a trip (it stops going out to look for one). */
     public boolean villageKnown;
 
@@ -111,6 +113,11 @@ public final class Expedition {
     @Nullable
     public Offer offer() {
         return offer;
+    }
+
+    /** For the soak log. */
+    public String debug() {
+        return leading + " " + kind + (villageSearch ? " village" : "") + " phase=" + phase + "/" + phaseTicks + " total=" + totalTicks + " legs=" + legsLeft + " wait=" + waitTicks + " rally=" + rally + " target=" + target;
     }
 
     public BlockPos target() {
@@ -169,13 +176,35 @@ public final class Expedition {
             if (visited.test(ChunkPos.asLong(x >> 4, z >> 4))) {
                 continue;
             }
-            int y = self.serverLevel().getChunkSource().getChunkNow(x >> 4, z >> 4) != null ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) : self.getBlockY();
-            if (self.serverLevel().getChunkSource().getChunkNow(x >> 4, z >> 4) != null && !self.level().getFluidState(new BlockPos(x, y - 1, z)).isEmpty()) {
-                continue; // open water at the goal (a lake, the sea): nobody walks there
+            BlockPos p = ground(x, z);
+            if (openWater(p)) {
+                continue; // a lake, the sea at the goal: nobody walks there
             }
-            return new BlockPos(x, y, z);
+            return p;
         }
         return null;
+    }
+
+    /** Where one stands at x / z, or - in land not generated yet - our own height until we get near enough to see it. */
+    private BlockPos ground(int x, int z) {
+        boolean known = self.serverLevel().getChunkSource().getChunkNow(x >> 4, z >> 4) != null && !self.level().dimensionType().hasCeiling();
+        return new BlockPos(x, known ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) : self.getBlockY() + 2, z); // (above us: out of the ground, not through it)
+    }
+
+    private boolean openWater(BlockPos p) {
+        return self.serverLevel().getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) != null && !self.level().getFluidState(p.below()).isEmpty();
+    }
+
+    private double nearest;
+    private int nearestAt;
+
+    /** No nearer the goal of this leg for half a minute (the sea, a cliff), or the land there has turned out to be water. */
+    private boolean legStuck(double distance) {
+        if (distance < nearest - 4) {
+            nearest = distance;
+            nearestAt = phaseTicks;
+        }
+        return phaseTicks - nearestAt > 600 || openWater(target);
     }
 
     public boolean canLead(long now) {
@@ -299,7 +328,8 @@ public final class Expedition {
         }
         totalTicks++;
         phaseTicks++;
-        wetTicks = self.isInWater() ? wetTicks + 1 : 0;
+        // (bobbing at the surface leaves the water every few ticks: still swimming)
+        wetTicks = self.isInWater() || !self.onGround() && !self.level().getFluidState(self.blockPosition().below()).isEmpty() ? wetTicks + 1 : 0;
         if (phase >= 2 && wetTicks > 300) { // swimming for 15 seconds on a trip: the trip is over (the swimming / breath reflexes get the clone out)
             end();
             return Status.DONE;
@@ -353,6 +383,7 @@ public final class Expedition {
                     Chat.say(self, Component.translatable("rlclones.chat.depart", myJoiners().size(), target.getX(), target.getZ()),
                             "DEPART " + target.getX() + " " + target.getY() + " " + target.getZ());
                     phase = 2;
+                    nearest = Double.MAX_VALUE;
                     phaseTicks = 0;
                 }
             }
@@ -366,8 +397,16 @@ public final class Expedition {
                 if (allArrived(10)) {
                     waitTicks = 0;
                 }
+                if (!kind.equals("HUNT") && phaseTicks % 20 == 1) {
+                    target = ground(target.getX(), target.getZ()); // (soak: a goal inside a mountain, dug at for half an hour: its height was a guess)
+                }
                 Vec3 goal = Vec3.atBottomCenterOf(target);
-                if (Motor.horizontalDistance(self.position(), goal) < 8 || motor.stuckCount() > 10) {
+                double distance = Motor.horizontalDistance(self.position(), goal);
+                turned = distance >= 8 && (motor.stuckCount() > 10 || legStuck(distance));
+                if (distance < 8 || turned) {
+                    if (turned && !kind.equals("HUNT") && !(villageSearch && legsLeft > 0)) {
+                        target = self.blockPosition(); // as far as it goes: a look round here
+                    }
                     phase = 3;
                     phaseTicks = 0;
                     return Status.WORKING;
@@ -391,16 +430,13 @@ public final class Expedition {
                     return Status.WORKING;
                 }
                 if (villageSearch && legsLeft > 0) {
-                    // no village here: on in the same direction (the others follow the leader)
+                    // no village here: on in the same direction - along the shore / the cliff if that is what stopped us (the others follow the leader)
                     legsLeft--;
-                    double dx = target.getX() - rally.getX();
-                    double dz = target.getZ() - rally.getZ();
-                    double len = Math.max(1, Math.sqrt(dx * dx + dz * dz));
-                    int nx = Mth.floor(target.getX() + dx / len * 220);
-                    int nz = Mth.floor(target.getZ() + dz / len * 220);
-                    int ny = self.serverLevel().getChunkSource().getChunkNow(nx >> 4, nz >> 4) != null ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, nx, nz) : self.getBlockY();
-                    target = new BlockPos(nx, ny, nz);
+                    double dir = Math.atan2(target.getZ() - rally.getZ(), target.getX() - rally.getX()) + (turned ? random.nextBoolean() ? Math.PI / 2 : -Math.PI / 2 : 0);
+                    rally = self.blockPosition();
+                    target = ground(Mth.floor(self.getX() + Math.cos(dir) * 220), Mth.floor(self.getZ() + Math.sin(dir) * 220));
                     phase = 2;
+                    nearest = Double.MAX_VALUE;
                     phaseTicks = 0;
                     waitTicks = 0;
                     return Status.WORKING;

@@ -143,7 +143,7 @@ public final class Crafting {
     /** A furnace / brewing stand in the bag and none around: put it down so it can be used. */
     @Nullable
     private Item stationToPlace() {
-        if (!self.onGround() || self.isInWater() || self.level().getGameTime() < stationBlockedUntil) {
+        if (!self.onGround() || self.isInWater() || self.level().getGameTime() < stationBlockedUntil || noRoomHere()) {
             return null;
         }
         if (count(self, Items.FURNACE) > 0 && nearest(Perception.BlockKind.FURNACE, 24) == null) {
@@ -203,7 +203,13 @@ public final class Crafting {
 
     /** A smelt is waiting on us (ore and fuel and a furnace to hand, or a batch ready to take): long jobs break off for it (same pacing as {@link #urgent}). */
     public boolean smeltDue() {
-        return (smeltWork() || furnaceReady()) && self.level().getGameTime() - smeltUrgentAt >= 400;
+        return self.level().getGameTime() - smeltUrgentAt >= 400 && (furnaceReady() && worthStopping(new ItemStack(furnaceItem))
+                || smeltWork() && smeltables(self).stream().anyMatch(i -> worthStopping(self.getInventory().items.get(i))));
+    }
+
+    /** Not for copper, charcoal or meat with food in the bag: those wait until the dig is over (soak: a third of all digs were broken off after 200 ticks, mostly for copper). */
+    private boolean worthStopping(ItemStack raw) {
+        return !raw.is(ItemTags.LOGS) && !raw.is(ItemTags.COPPER_ORES) && !raw.is(Tags.Items.RAW_MATERIALS_COPPER) && !(raw.isEdible() && FoodAid.foodItems(self) >= 2);
     }
 
     /** The furnace a batch was left in is gone (broken, burnt away): forgotten, or it would stop every later smelting and the one in the bag from being put down. */
@@ -223,7 +229,7 @@ public final class Crafting {
                 continue;
             }
             double d = e.getKey().distSqr(self.blockPosition());
-            if (d < bestD && self.level().getBlockEntity(e.getKey()) instanceof AbstractFurnaceBlockEntity f && !f.getItem(2).isEmpty()) {
+            if (d < bestD && reachable(e.getKey()) && self.level().getBlockEntity(e.getKey()) instanceof AbstractFurnaceBlockEntity f && !f.getItem(2).isEmpty()) {
                 bestD = d;
                 best = e.getKey().immutable();
             }
@@ -262,8 +268,9 @@ public final class Crafting {
         return furnace != null && !furnaceFar() && self.level().getGameTime() >= furnaceReadyAt;
     }
 
-    @Nullable
-    /** Three or more other clones within 8 blocks: a walk that does not arrive is the crowd's doing, and no reason for yet another table. */
+    private int crowdedMisses;
+
+    /** Three or more other clones within 8 blocks: a walk that does not arrive is the crowd's doing (twice at most), and no reason for yet another table. */
     private boolean crowded() {
         int n = 0;
         for (Player p : self.level().players()) {
@@ -274,11 +281,24 @@ public final class Crafting {
         return n >= 3;
     }
 
-    /** Tables / furnaces a walk did not get to: left out until the time given. */
-    private final com.rlclones.ai.util.UnreachableMemory unreachable = new com.rlclones.ai.util.UnreachableMemory();
-
     private boolean reachable(@javax.annotation.Nullable BlockPos p) {
-        return p != null && !unreachable.blocked(self.level(),self.blockPosition(),p,self.level().getGameTime());
+        return p != null && !badStations.contains(p, self.level().getGameTime());
+    }
+
+    /** Stations no walk got to (soak: half an hour of walking at the same table on another level). */
+    private final com.rlclones.ai.util.Avoided badStations = new com.rlclones.ai.util.Avoided();
+
+    private void avoidStation(BlockPos p) {
+        badStations.add(p, self.level().getGameTime());
+        perception.forgetBlock(p);
+    }
+
+    private BlockPos noRoomAt;
+    private long noRoomUntil;
+
+    /** There was nowhere to put a table / furnace down right here a while ago: none is planned with until we are somewhere else (soak: a recipe a minute tried for half an hour in one hole). */
+    private boolean noRoomHere() {
+        return noRoomAt != null && self.level().getGameTime() < noRoomUntil && noRoomAt.closerThan(self.blockPosition(), 6);
     }
 
     private BlockPos nearest(Perception.BlockKind kind, double radius) {
@@ -629,7 +649,7 @@ public final class Crafting {
         if (count(p, Items.GUNPOWDER) >= 5 && countTag(p, ItemTags.SAND) >= 4) {
             out.add(Items.TNT);
         }
-        if (count(p, Items.TORCH) < 16 && count(p, Items.COAL) + count(p, Items.CHARCOAL) >= 2 && sticksAndPlanks >= 1) {
+        if (count(p, Items.TORCH) < 16 && count(p, Items.COAL) + count(p, Items.CHARCOAL) >= (hasItem(p, Items.TORCH) ? 2 : 1) && sticksAndPlanks >= 1) {
             out.add(Items.TORCH); // light for caves and around the base
         }
         if (!hasItem(p, Items.FLINT_AND_STEEL) && hasItem(p, Items.IRON_INGOT) && hasItem(p, Items.FLINT) && count(p, Items.OBSIDIAN) >= 10) {
@@ -915,7 +935,8 @@ public final class Crafting {
     public static CraftingRecipe plan(ServerPlayer p) {
         List<Item> wanted = wanted(p);
         boolean haveTable = count(p, Items.CRAFTING_TABLE) > 0;
-        boolean tableAccess = haveTable || tableNearby(p);
+        boolean noRoom = p instanceof com.rlclones.clone.ClonePlayer nc && nc.controller() != null && nc.controller().crafting().noRoomHere();
+        boolean tableAccess = haveTable && !noRoom || tableNearby(p);
         Item forced = p instanceof com.rlclones.clone.ClonePlayer fc && fc.controller() != null ? fc.controller().crafting().forcedTarget : null;
         if (satisfied(p, forced)) {
             forced = null;
@@ -1144,7 +1165,8 @@ public final class Crafting {
         boolean bag = count(self, Items.CRAFTING_TABLE) > 0;
         return "plan=" + (r == null ? "-" : r.getResultItem(self.level().registryAccess()).getItem()) + " up=" + (up == null ? "-" : up)
                 + " forced=" + forcedTarget + " table=" + (bag ? "bag" : tableNearby(self) ? "near" : "no") + " cobble=" + cobble(self)
-                + " giveUps=" + giveUps + " place=[" + placeDebug + "]" + " planks=" + countTag(self, ItemTags.PLANKS) + " logs=" + countTag(self, ItemTags.LOGS) + " sticks=" + count(self, Items.STICK);
+                + " giveUps=" + giveUps + " furnace=" + (furnace == null ? "-" : furnace.toShortString() + " ready in " + (furnaceReadyAt - self.level().getGameTime())) + " own=" + ownFurnace
+                + " done=" + doneFurnace() + " avoided=" + badStations + " place=[" + placeDebug + "]" + " planks=" + countTag(self, ItemTags.PLANKS) + " logs=" + countTag(self, ItemTags.LOGS) + " sticks=" + count(self, Items.STICK);
     }
 
     /** Coal or charcoal and a stick (or the wood for one): a torch can be made in the hand. */
@@ -1344,7 +1366,18 @@ public final class Crafting {
         if (count(p, Items.COAL) + count(p, Items.CHARCOAL) > 0) {
             return 0;
         }
-        return Math.min(32, countTag(p, ItemTags.LOGS) - 8);
+        return Math.min(32, countTag(p, ItemTags.LOGS) - (lightShort(p) ? 2 : 8));
+    }
+
+    /** Iron / diamonds to dig for and neither a torch nor anything to make one from: a few logs go into the furnace for charcoal. */
+    private static boolean lightShort(Player p) {
+        return count(p, Items.TORCH) + count(p, Items.SOUL_TORCH) + count(p, Items.COAL) + count(p, Items.CHARCOAL) == 0
+                && tierOf(p, PickaxeItem.class) >= 1 && Progression.digWanted(p);
+    }
+
+    /** No light for a dig, a furnace to make charcoal in (or the stone for one), and either the logs for it are still to be had or they are in the fire. */
+    public boolean lightFirst() {
+        return lightShort(self) && (furnaceBusy() || countTag(self, ItemTags.LOGS) < 7 && (furnaceNearby(self) || count(self, Items.FURNACE) > 0 || cobble(self) >= 8));
     }
 
     private static int fuelSlot(Player p) {
@@ -1399,7 +1432,7 @@ public final class Crafting {
             return true;
         }
         return self.level().getGameTime() >= stationBlockedUntil && (furnace == null || furnaceFar()) && !smeltables(self).isEmpty() && fuelSlot(self) >= 0
-                && (nearest(Perception.BlockKind.FURNACE, 24) != null || count(self, Items.FURNACE) > 0);
+                && (nearest(Perception.BlockKind.FURNACE, 24) != null || count(self, Items.FURNACE) > 0 && !noRoomHere());
     }
 
     // ================================================================== execution
@@ -1441,12 +1474,16 @@ public final class Crafting {
     public Status tick() {
         timer++;
         if (timer > 400 || actions > 12) {
-            if (stage == 2 && station != null && timer > 400 && !crowded()) {
+            if (stage == 2 && station != null && timer > 400 && (!crowded() || ++crowdedMisses > 2)) {
+                crowdedMisses = 0;
                 // walked the whole time and never got to the table / furnace (it is across a pit, on another level): not that one for a while, and this
                 // counts as a failure (it used to end quietly, and the same walk was chosen again for hours: soak, a clone with wood and stone and no pickaxe)
-                unreachable.remember(self.level(),self.blockPosition(),station,self.level().getGameTime(),240);
-                perception.forgetBlock(station);
+                avoidStation(station);
                 return giveUp();
+            }
+            if (stage == 1) {
+                noRoom();
+                return giveUp(); // the station would not go down here: not the same again at once
             }
             reset();
             return Status.DONE;
@@ -1501,7 +1538,7 @@ public final class Crafting {
         }
         if (smeltWork()) {
             smelting = true;
-            station = ownFurnace != null && self.level().getBlockState(ownFurnace).getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock ? ownFurnace : nearest(Perception.BlockKind.FURNACE, 24);
+            station = ownFurnace != null && reachable(ownFurnace) && self.level().getBlockState(ownFurnace).getBlock() instanceof net.minecraft.world.level.block.AbstractFurnaceBlock ? ownFurnace : nearest(Perception.BlockKind.FURNACE, 24);
             stage = station == null ? 1 : 2;
             return Status.WORKING;
         }
@@ -1581,6 +1618,9 @@ public final class Crafting {
             BlockPos away = awayTarget;
             if (away != null) {
                 motor.navigate(Vec3.atBottomCenterOf(away), 0.8, false); // at the mouth of a staircase: step off to where a station is no hindrance, then put it down
+                if (motor.noPath()) {
+                    awayTicks = 120; // no way there: into the wall here
+                }
                 return;
             }
         }
@@ -1617,7 +1657,13 @@ public final class Crafting {
             sb.append(' ').append(d.getName().charAt(0)).append('=').append(level.getBlockState(spot).getBlock()).append('/').append(level.getBlockState(spot.below()).getBlock());
         }
         placeDebug = sb.toString().replace("Block{minecraft:", "").replace("}", "");
+        noRoom();
         stage = -1;
+    }
+
+    private void noRoom() {
+        noRoomAt = self.blockPosition();
+        noRoomUntil = self.level().getGameTime() + 2400;
     }
 
     private int awayTicks;
@@ -1694,13 +1740,12 @@ public final class Crafting {
             if (walls < 2) {
                 return false; // open ground: the ordinary way
             }
-            for (Direction d : Direction.Plane.HORIZONTAL) {
-                BlockPos wall = feet.relative(d);
+            for (int i = 0; i < 8 && niche == null; i++) { // clear of the stairs and all about them; if there is no such wall (deep in a narrow staircase), just not in the way
+                BlockPos wall = feet.relative(Direction.from2DDataValue(i & 3));
                 BlockState st = level.getBlockState(wall);
-                if (solidFull(level, wall) && !stairSpaceWide(level, wall) && st.getDestroySpeed(level, wall) >= 0 && !st.hasBlockEntity() && quietBehind(level, wall)
+                if (solidFull(level, wall) && !(i < 4 ? stairSpaceWide(level, wall) : bases().isStairLine(level.dimension(), wall)) && !bases().isStairTread(level.dimension(), wall) && st.getDestroySpeed(level, wall) >= 0 && !st.hasBlockEntity() && quietBehind(level, wall)
                         && (!st.requiresCorrectToolForDrops() || Equipment.bestToolSlot(self, st) >= 0)) {
                     niche = wall.immutable();
-                    break;
                 }
             }
             if (niche == null) {
@@ -1714,13 +1759,17 @@ public final class Crafting {
             motor.mine(niche);
             return true;
         }
-        Equipment.select(self, slot);
+        // (the station is in the hand already: selecting its slot a second time put it back into the bag, and nothing was ever placed)
         motor.lookAt(Vec3.atCenterOf(niche));
         if (motor.placeBlockAt(niche)) {
             placed(niche);
             niche = null;
         }
         return true;
+    }
+
+    private com.rlclones.clone.Bases bases() {
+        return com.rlclones.clone.Bases.get(self.getServer());
     }
 
     private static boolean solidFull(ServerLevel level, BlockPos p) {
@@ -1797,7 +1846,7 @@ public final class Crafting {
         if (self.getEyePosition().distanceTo(center) > Motor.BLOCK_REACH - 0.5) {
             motor.navigate(center, 2.0, false);
             if (motor.stuckCount() > 3) {
-                perception.forgetBlock(station);
+                avoidStation(station);
                 stage = -1;
             }
             return;
@@ -1869,22 +1918,22 @@ public final class Crafting {
         if (!menu.getSlot(2).getItem().isEmpty()) {
             menu.clicked(2, 0, ClickType.QUICK_MOVE, self);
             smelted++;
+            if (!menu.getSlot(2).getItem().isEmpty()) {
+                avoidStation(station); // no room in the bag for it: not over and over
+            }
         }
         if (menu.getSlot(1).getItem().isEmpty() && !menu.getSlot(0).getItem().isEmpty() && fuelSlot(self) >= 0) {
             shiftClickInventorySlot(menu, fuelSlot(self)); // a batch cooking with nothing to burn (the fuel ran out): fuel first, whatever else is done
         }
         boolean inputEmpty = menu.getSlot(0).getItem().isEmpty();
-        int cooking = menu.getSlot(0).getItem().getCount();
         if (!inputEmpty && furnaceItem != null && menu.getSlot(0).getItem().is(furnaceItem) && !menu.getSlot(0).getItem().is(ItemTags.LOGS)) {
             for (int i = 0; i < self.getInventory().items.size(); i++) {
                 if (self.getInventory().items.get(i).is(furnaceItem)) {
                     shiftClickInventorySlot(menu, i); // top up the running batch
                 }
             }
-            int added = menu.getSlot(0).getItem().getCount() - cooking;
-            if (added > 0) {
-                furnaceReadyAt += 200L * added;
-            }
+            // (counted anew: with another clone's batch in it, or a fire that had gone out, it was "ready" and opened again at every tick)
+            furnaceReadyAt = self.level().getGameTime() + 200L * menu.getSlot(0).getItem().getCount() + 20;
             topUpAt = self.level().getGameTime() + 200;
             self.closeContainer();
             return;
