@@ -54,16 +54,16 @@ public final class Senses {
 
     /** Two players / clones that fight each other: different clone teams, or everybody during a battle royale. */
     public static boolean rivals(Entity a, Entity b) {
-        if (!(a instanceof Player pa) || !(b instanceof Player pb) || a == b || !pa.isAlive() || pa.isSpectator() || pb.isSpectator()) {
+        if (!(a instanceof Player pa) || !(b instanceof Player pb) || a == b) {
             return false;
         }
-        if (pa.isCreative() || pb.isCreative()) {
-            return false; // creative players / helpers are not part of the fight
+        if (!com.rlclones.clone.CloneManager.battleRoyaleOn() && (!com.rlclones.clone.ClonePlayer.teamsUsed || teamOf(pa).equals(teamOf(pb)))) {
+            return false; // (the usual answer, asked of everybody in sight every tick: before the slow reads of health and game mode)
         }
-        if (com.rlclones.clone.CloneManager.battleRoyaleOn()) {
-            return true;
+        if (!pa.isAlive() || pa.isSpectator() || pb.isSpectator()) {
+            return false;
         }
-        return !teamOf(pa).equals(teamOf(pb));
+        return !pa.isCreative() && !pb.isCreative(); // creative players / helpers are not part of the fight
     }
 
     /** Hostile = monster that is not neutral, or any mob currently targeting a player/clone or that hurt the agent. */
@@ -222,12 +222,13 @@ public final class Senses {
 
     private static List<Perception.Seen> computeThreats(Perception observer, Player agent, long now, double radius) {
         List<Perception.Seen> out = new ArrayList<>();
-        for (Perception.Seen s : observer.remembered()) {
+        // (players are foes only in a battle royale or when there are teams)
+        for (Perception.Seen s : com.rlclones.clone.CloneManager.battleRoyaleOn() || com.rlclones.clone.ClonePlayer.teamsUsed ? observer.remembered() : observer.rememberedOthers()) {
             // (the cheap checks first: in a crowd nearly everything remembered is a friend or far away)
-            if (now - s.lastSeen > 60 || s.entity == agent || s.pos.distanceTo(agent.position()) > radius || !s.alive()) {
+            if (now - s.lastSeen > 60 || s.entity == agent || s.pos.distanceTo(agent.position()) > radius) {
                 continue;
             }
-            if (isHostileTo(s.entity, agent)
+            if (isHostileTo(s.entity, agent) && s.alive()
                     && !(agent instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && (c.controller().unreachable(s.entity, now)||c.controller().ignoreBlockedSound(s,now)))) {
                 out.add(s);
             }
@@ -310,7 +311,7 @@ public final class Senses {
     public static Entity nearestItem(Perception observer, Player agent, long now, double radius) {
         Entity best = null;
         double bestD = radius;
-        for (Perception.Seen s : observer.remembered()) {
+        for (Perception.Seen s : observer.rememberedOthers()) {
             boolean pickable = s.entity instanceof ItemEntity item ? !item.hasPickUpDelay() && !ItemAid.giftForOther(item, agent) : Perception.isRetrievable(s.entity);
             if (pickable && !s.entity.isRemoved() && now - s.lastSeen <= 100) {
                 Entity item = s.entity;
@@ -346,7 +347,7 @@ public final class Senses {
             return false;
         }
         int n = 0;
-        for (Perception.Seen o : observer.remembered()) {
+        for (Perception.Seen o : observer.rememberedOthers()) {
             if (o.entity.getType() == prey.entity.getType() && o.entity.isAlive() && !(o.entity instanceof Mob m && m.isBaby())
                     && now - o.lastSeen <= 200 && o.pos.distanceTo(prey.pos) < 16) {
                 n++;
@@ -373,7 +374,7 @@ public final class Senses {
     public static Perception.Seen nearestAnimal(Perception observer, Player agent, long now, double radius) {
         Perception.Seen best = null;
         double bestD = radius;
-        for (Perception.Seen s : observer.remembered()) {
+        for (Perception.Seen s : observer.rememberedOthers()) {
             if (!isFoodAnimal(s.entity) || now - s.lastSeen > 60) {
                 continue;
             }

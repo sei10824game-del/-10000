@@ -684,7 +684,7 @@ public final class Crafting {
             return curiosityRecipe != null && canCraft(self, curiosityRecipe) && (tableAccess || curiosityRecipe.canCraftInDimensions(2, 2))
                     && !knows(curiosityRecipe) && !deferEarlyTool(self,curiosityRecipe.getResultItem(self.level().registryAccess()).getItem()) ? curiosityRecipe : null;
         }
-        curiosityAt = now;
+        curiosityAt = curiosityAt < 0 ? now - self.getRandom().nextInt(100) : now; // (each at a time of its own: see Achievements.hasGoal)
         curiosityRecipe = null;
         com.rlclones.ai.brain.Brain b = ((com.rlclones.clone.ClonePlayer) self).getCloneBrain();
         if (b == null) {
@@ -703,7 +703,7 @@ public final class Crafting {
         self.getInventory().fillStackedContents(contents);
         for (Entry e : index(self)) {
             ItemStack r = e.result();
-            if (deferEarlyTool(self,r.getItem()) || r.isEmpty() || r.is(Tags.Items.STORAGE_BLOCKS) || b.knowsItem(Discovery.keyOf(r))) {
+            if (deferEarlyTool(self,r.getItem()) || r.isEmpty() || r.is(Tags.Items.STORAGE_BLOCKS) || b.knowsItem(e.key())) {
                 continue;
             }
             if (!tableAccess && !e.recipe().canCraftInDimensions(2, 2)) {
@@ -772,7 +772,7 @@ public final class Crafting {
     }
     public static boolean armorWorkshop(Player p){return count(p,Items.CRAFTING_TABLE)>0||tableNearby(p)||woodUnits(p)>=4;}
 
-    private record Entry(CraftingRecipe recipe, ItemStack result) {
+    private record Entry(CraftingRecipe recipe, ItemStack result, String key) {
     }
 
     private static long recipeGeneration;
@@ -797,7 +797,8 @@ public final class Crafting {
             List<Entry> list = new ArrayList<>();
             for (CraftingRecipe r : manager.getAllRecipesFor(RecipeType.CRAFTING)) {
                 if (!r.isSpecial()) {
-                    list.add(new Entry(r, r.getResultItem(p.serverLevel().registryAccess())));
+                    ItemStack made = r.getResultItem(p.serverLevel().registryAccess());
+                    list.add(new Entry(r, made, Discovery.keyOf(made)));
                 }
             }
             var outputs=new java.util.IdentityHashMap<Item,List<Entry>>();

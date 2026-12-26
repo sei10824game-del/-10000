@@ -27,7 +27,7 @@ public final class TeamDefense {
     public Entity visible(long now){
         if(intentAt==now)return intent!=null&&self.controller().unreachable(intent,now)?null:intent;intentAt=now;
         Entity best=null;double distance=24*24;
-        for(var seen:perception.visible())if(seen.alive()&&now-seen.lastSeen<=10&&Senses.isHostileTo(seen.entity,self)){
+        for(var seen:perception.visible())if(now-seen.lastSeen<=10&&Senses.isHostileTo(seen.entity,self)&&seen.alive()){
             double d=seen.entity.distanceToSqr(self);if(d<distance){distance=d;best=seen.entity;}}
         if(marked(alerted,now)&&alerted.distanceToSqr(self)<24*24&&perception.canSee(alerted))best=alerted;
         return intent=best;

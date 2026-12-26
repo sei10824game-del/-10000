@@ -48,6 +48,8 @@ public class ClonePlayer extends ServerPlayer {
     /** Clones of different teams fight each other; players count as {@link #DEFAULT_TEAM}. */
     public static final String DEFAULT_TEAM = "default";
     private String cloneTeam = DEFAULT_TEAM;
+    /** Some clone was put in a team of its own since the game started: until then no two players can be rivals (outside a battle royale). */
+    public static boolean teamsUsed;
 
     public ClonePlayer(MinecraftServer server, ServerLevel level, GameProfile profile, Brain brain) {
         super(server, level, CloneProfiles.mark(profile));
@@ -62,6 +64,7 @@ public class ClonePlayer extends ServerPlayer {
 
     public void setCloneTeam(String team) {
         this.cloneTeam = team == null || team.isBlank() ? DEFAULT_TEAM : team;
+        teamsUsed |= !cloneTeam.equals(DEFAULT_TEAM);
     }
 
     public Brain getCloneBrain() {

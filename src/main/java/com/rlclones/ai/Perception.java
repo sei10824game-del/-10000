@@ -93,6 +93,8 @@ public final class Perception {
 
     private final ServerPlayer self;
     private final Int2ObjectOpenHashMap<Seen> memory = new Int2ObjectOpenHashMap<>();
+    /** Those of them that are no players: a crowd remembers little but its own members, and foes, prey and items are looked for every tick. */
+    private final List<Seen> others = new ArrayList<>();
     private final List<Seen> visible = new ArrayList<>();
     private long indexedVersion = -1;
     private final java.util.EnumMap<BlockKind, List<BlockPos>> blockIndex = new java.util.EnumMap<>(BlockKind.class);
@@ -224,12 +226,20 @@ public final class Perception {
             visible.add(s);
         }
         candidates.clear();
-        for (Seen s : memory.values()) {
+        others.clear();
+        for (var it = memory.values().iterator(); it.hasNext(); ) {
+            Seen s = it.next();
             if (s.lastSeen != now) {
                 s.visible = false;
+                if (now - s.lastSeen > MEMORY_TICKS || now - s.lastSeen > 20 && s.entity.isRemoved()) {
+                    it.remove();
+                    continue;
+                }
+            }
+            if (!(s.entity instanceof net.minecraft.world.entity.player.Player)) {
+                others.add(s);
             }
         }
-        memory.values().removeIf(s -> now - s.lastSeen > MEMORY_TICKS || (s.entity.isRemoved() && now - s.lastSeen > 20));
         if (now % 40 == 0) {
             lines.values().removeIf(l -> now - l.at > LINE_TTL);
         }
@@ -582,9 +592,14 @@ public final class Perception {
         Level level = self.level();
         Vec3 eye = self.getEyePosition();
         BlockPos feet = self.blockPosition();
+        BlockState harmless = null;
         for (BlockPos p : BlockPos.betweenClosed(feet.offset(-radius, -3, -radius), feet.offset(radius, 2, radius))) {
             BlockState st = level.getBlockState(p);
-            if (st.isAir() || !harmful.test(blockId(st))) {
+            if (st == harmless || st.isAir()) {
+                continue;
+            }
+            if (!harmful.test(blockId(st))) {
+                harmless = st; // (the next one is mostly more of the same)
                 continue;
             }
             Vec3 top = new Vec3(p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 0.5);
@@ -705,10 +720,14 @@ public final class Perception {
     public Seen hear(Entity e, Vec3 pos, long now) {
         Seen s = memory.get(e.getId());
         if (s == null || s.entity != e) {
+            others.remove(s);
             s = new Seen(e, now);
             s.pos = pos;
             s.prevPos = pos;
             memory.put(e.getId(), s);
+            if (!(e instanceof net.minecraft.world.entity.player.Player)) {
+                others.add(s);
+            }
         } else if (!s.visible) {
             s.prevPos = pos;
             s.prevSeen = now;
@@ -746,6 +765,11 @@ public final class Perception {
 
     public Collection<Seen> remembered() {
         return memory.values();
+    }
+
+    /** Everything remembered except players and clones. */
+    public Collection<Seen> rememberedOthers() {
+        return others;
     }
 
     public Seen get(Entity e) {

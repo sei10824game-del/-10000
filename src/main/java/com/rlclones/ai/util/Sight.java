@@ -8,8 +8,13 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.List;
 
 /**
  * {@code level.clip(... Fluid.NONE ...)} with the same answer for less: no fluid is looked up (NONE never hits one), air is passed without building
@@ -35,10 +40,32 @@ public final class Sight {
                 walk.z = z;
             }
             BlockState state = walk.chunk.getBlockState(pos);
-            return state.isAir() ? null : level.clipWithInteractionOverride(from, to, pos, ctx.getBlockShape(state, level, pos), state);
+            if (state.isAir()) {
+                return null;
+            }
+            VoxelShape body = ctx.getBlockShape(state, level, pos);
+            // (a whole block, which is what most rays end on: the shape would build a new list of boxes to say so. The override only turns the face of a hit)
+            return body == Shapes.block() && state.getInteractionShape(level, pos).isEmpty() ? clipCube(from, to, pos)
+                    : level.clipWithInteractionOverride(from, to, pos, body, state);
         }, ctx -> {
             Vec3 d = from.subtract(to);
             return BlockHitResult.miss(to, Direction.getNearest(d.x, d.y, d.z), BlockPos.containing(to));
         });
+    }
+
+    private static final List<AABB> CUBE = List.of(new AABB(0, 0, 0, 1, 1, 1));
+
+    /** What {@code Shapes.block().clip(from, to, pos)} answers. */
+    private static BlockHitResult clipCube(Vec3 from, Vec3 to, BlockPos pos) {
+        Vec3 d = to.subtract(from);
+        if (d.lengthSqr() < 1.0E-7) {
+            return null;
+        }
+        Vec3 in = from.add(d.scale(0.001));
+        double x = in.x - pos.getX(), y = in.y - pos.getY(), z = in.z - pos.getZ();
+        if (x >= 0 && x < 1 && y >= 0 && y < 1 && z >= 0 && z < 1) {
+            return new BlockHitResult(in, Direction.getNearest(d.x, d.y, d.z).getOpposite(), pos, true);
+        }
+        return AABB.clip(CUBE, from, to, pos);
     }
 }

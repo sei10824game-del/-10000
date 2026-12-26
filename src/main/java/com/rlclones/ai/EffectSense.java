@@ -107,7 +107,7 @@ public final class EffectSense {
 
     @Nullable
     private AreaEffectCloud cloudHere() {
-        for (Perception.Seen s : perception.remembered()) {
+        for (Perception.Seen s : perception.rememberedOthers()) {
             if (s.entity instanceof AreaEffectCloud c && inside(c)) {
                 return c;
             }
@@ -213,7 +213,7 @@ public final class EffectSense {
         }
         Set<AreaEffectCloud> known = new HashSet<>();
         Set<AreaEffectCloud> seen = new HashSet<>();
-        for (Perception.Seen s : perception.remembered()) {
+        for (Perception.Seen s : perception.rememberedOthers()) {
             if (s.entity instanceof AreaEffectCloud c && c.isAlive()) {
                 known.add(c);
                 if (s.visible) {

@@ -353,7 +353,7 @@ public final class Achievements {
     /** Something to aim for (scanned at most every 30 s). */
     public boolean hasGoal(long now) {
         if (now - lastScan > 600) {
-            lastScan = now;
+            lastScan = lastScan < 0 ? now - self.getRandom().nextInt(600) : now; // (clones summoned together must not all look on the same tick ever after)
             planned = scan();
         }
         return planned != null;

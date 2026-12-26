@@ -21,6 +21,8 @@
     "TrackedEntityMixin",
     "TrackedEntityInvoker",
     "CloneViewerMixin",
-    "EntityDataReadMixin"
+    "EntityDataReadMixin",
+    "InventoryReadMixin",
+    "CloneMenuMixin"
   ]
 }
