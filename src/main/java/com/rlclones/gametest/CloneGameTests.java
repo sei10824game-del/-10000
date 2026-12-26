@@ -4309,8 +4309,25 @@ public final class CloneGameTests {
     /** R-60: 4 cows already (the target): wheat in the bag, but no breeding. */
     @GameTest(template = ARENA, timeoutTicks = 400, batch = "r16herd")
     public static void doesNotBreedPastTheTarget(GameTestHelper h) {
+        fullHerd(h, 4);
+    }
+
+    /** The fourth cow is only seen when the clone is already on its way with the wheat. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "r19herd")
+    public static void countsTheHerdAgainOnTheWay(GameTestHelper h) {
+        fullHerd(h, 3);
+    }
+
+    private static void fullHerd(GameTestHelper h, int atFirst) {
         clearBases(h);
-        var cows = cowsInPen(h, 4);
+        var cows = cowsInPen(h, atFirst);
+        h.runAfterDelay(2, () -> {
+            for (int i = atFirst; i < 4; i++) {
+                var late = h.spawn(EntityType.COW, new Vec3(6.5, 2, 7.7));
+                late.setNoAi(true);
+                cows.add(late);
+            }
+        });
         ClonePlayer c = clone(h, 7.5, 3.5, 0f, false); // (facing the pen: the cows must be in its view)
         c.getInventory().add(new ItemStack(Items.WHEAT, 8));
         animalLoop(h, c);
@@ -8840,6 +8857,9 @@ public final class CloneGameTests {
         if (spawning.get()) {
             spawning.set(false, level.getServer()); // (the other tests rely on dark arenas staying free of monsters)
         }
+        // The game test server leaves both at 0: only the chunk a clone stands in would be alive (a boat in the next one stood still for good). 10 is what a real server has.
+        level.getServer().getPlayerList().setViewDistance(10);
+        level.getServer().getPlayerList().setSimulationDistance(10);
         final int total = soakTicks();
         com.rlclones.ai.Prof.reset();
         com.rlclones.ai.Prof.on = true; // (SOAK-PROF: where a clone's time goes over the whole soak)

@@ -124,6 +124,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb libgl1-mesa-dri > /dev/null
 
+      # Not part of the timed launch below: without a cache this alone took its ten minutes.
+      - name: Set up Minecraft
+        run: ./gradlew --no-daemon classes prepareRunClient
+
       - name: Launch client to the title screen
         env:
           RLCLONES_SMOKE: 'true'

@@ -548,6 +548,9 @@ public final class Animals {
         if (target == null || mate == null || !target.isAlive() || !mate.isAlive()) {
             return Status.FAILED;
         }
+        if (!target.isInLove() && !mate.isInLove() && ours(target) && tally(target.getType()) >= targetFor(target.getType())) {
+            return Status.DONE; // more of them have come into view on the way over: enough already
+        }
         Animal next = !target.isInLove() ? target : !mate.isInLove() ? mate : null;
         if (next == null) {
             fed += 2;
