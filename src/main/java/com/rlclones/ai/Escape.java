@@ -1,5 +1,6 @@
 package com.rlclones.ai;
 
+import com.rlclones.clone.Bases;
 import com.rlclones.Config;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -68,8 +69,8 @@ public final class Escape {
     }
 
     /**
-     * True when the set of places reachable by walking / 1-block jumps / safe drops is tiny: we are in a pit or
-     * walled in. Water counts as a way up (we can swim).
+     * True when fewer than ten places can be reached by walking / 1-block jumps / safe drops: we are in a pit or
+     * walled in. (However far off they are: with only those within six blocks counted, the foot of any narrow staircase was a pit, and no crafting there got done.) Water counts as a way up (we can swim).
      */
     public boolean isTrapped() {
         if (self.isInWater() || self.isFallFlying() || !self.onGround()) {
@@ -80,7 +81,7 @@ public final class Escape {
         Set<BlockPos> seen = new HashSet<>();
         queue.add(start);
         seen.add(start);
-        while (!queue.isEmpty() && seen.size() < 40) {
+        while (!queue.isEmpty() && seen.size() < 10) {
             BlockPos c = queue.poll();
             for (Direction d : Direction.Plane.HORIZONTAL) {
                 BlockPos n = c.relative(d);
@@ -93,7 +94,7 @@ public final class Escape {
                         break; // can't step off that side
                     }
                     if (standable(m)) {
-                        if (seen.add(m.immutable()) && Math.abs(m.getX() - start.getX()) <= 6 && Math.abs(m.getZ() - start.getZ()) <= 6) {
+                        if (seen.add(m.immutable())) {
                             queue.add(m.immutable());
                         }
                         break;
@@ -275,6 +276,9 @@ public final class Escape {
                 if (dangerAround(p)) {
                     score += 500;
                 }
+                if (Bases.get(self.getServer()).isStairTread(self.level().dimension(), p)) {
+                    score += 50; // somebody's stairs: only when there is no other way out
+                }
             }
             if (goal != null) {
                 Vec3 to = goal.subtract(Vec3.atBottomCenterOf(feet));
@@ -356,7 +360,10 @@ public final class Escape {
             Equipment.select(self, Equipment.bestToolSlot(self, st));
         }
         motor.stop();
-        if (motor.mine(p)) {
+        motor.stairWork = true; // (shut in: a step of the stairs may go as well. Refused, it stood before it until the time was up, over and over.)
+        boolean out = motor.mine(p);
+        motor.stairWork = false;
+        if (out) {
             blocksMined++;
             mining = null;
         } else if (++miningTicks > 400) {

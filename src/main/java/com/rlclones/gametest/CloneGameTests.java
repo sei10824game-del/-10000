@@ -3816,6 +3816,54 @@ public final class CloneGameTests {
         });
     }
 
+    /** The foot of a long narrow staircase is no pit; a cell with one step of it is. And out of that it digs, through somebody's stairs if need be. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r19foot")
+    public static void theFootOfAStaircaseIsNoPit(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 2, 5), new BlockPos(13, 9, 9))) {
+            h.setBlock(p, Blocks.STONE);
+        }
+        for (int x = 2; x <= 12; x++) { // a level tunnel, one wide, eleven long
+            h.setBlock(new BlockPos(x, 4, 7), Blocks.AIR);
+            h.setBlock(new BlockPos(x, 5, 7), Blocks.AIR);
+        }
+        ClonePlayer c = clone(h, 2.5, 7.5, -90f, false);
+        Vec3 at = h.absoluteVec(new Vec3(2.5, 4, 7.5));
+        c.teleportTo(h.getLevel(), at.x, at.y, at.z, -90f, 0f);
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        var escape = new com.rlclones.ai.Escape(c, c.controller().motor());
+        boolean[] shut = {false};
+        h.runAfterDelay(5, () -> {
+            h.assertTrue(!escape.isTrapped(), "eleven cells to walk in: no pit");
+            for (int x = 3; x <= 12; x++) {
+                h.setBlock(new BlockPos(x, 4, 7), Blocks.STONE);
+                h.setBlock(new BlockPos(x, 5, 7), Blocks.STONE);
+            }
+            h.assertTrue(escape.isTrapped(), "one cell: shut in");
+            // steps of old stairs on every side of it
+            var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+            for (var d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                BlockPos step = h.absolutePos(new BlockPos(2, 5, 7)).relative(d); // the block at its head, that way
+                var s = bases.addStaircase(h.getLevel().dimension(), step.relative(d, -2).above(3), d);
+                s.end = s.top.relative(d, 6).below(6);
+                h.assertTrue(bases.isStairTread(h.getLevel().dimension(), step), "a tread " + d);
+            }
+            escape.start(null);
+            shut[0] = true;
+        });
+        h.onEachTick(() -> {
+            if (shut[0]) {
+                escape.tick();
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(shut[0] && c.getY() >= at.y + 2, "up and out (at " + h.relativePos(c.blockPosition()).toShortString() + " " + c.controller().motor().mineDebug + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
     /** Gravel came down in the cell beside it and has its shoulder: it steps clear before it chokes (three of twelve died of that in one soak). */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "r19shoulder")
     public static void stepsClearOfABlockAtItsShoulder(GameTestHelper h) {
@@ -7024,6 +7072,16 @@ public final class CloneGameTests {
 
     @GameTest(template = ARENA, timeoutTicks = 3600, batch = "r10spring")
     public static void bringsWaterHomeAndMakesASpring(GameTestHelper h) {
+        spring(h, false);
+    }
+
+    /** A block gets into the hole while it fills: it is taken out again. */
+    @GameTest(template = ARENA, timeoutTicks = 3600, batch = "r19spring")
+    public static void clearsABlockOutOfTheSpringHole(GameTestHelper h) {
+        spring(h, true);
+    }
+
+    private static void spring(GameTestHelper h, boolean spoil) {
         clearBases(h);
         for (int x = 1; x <= 13; x++) {
             for (int z = 1; z <= 13; z++) {
@@ -7041,8 +7099,24 @@ public final class CloneGameTests {
         c.getInventory().add(new ItemStack(Items.BUCKET));
         c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
         c.setAiEnabled(true);
+        boolean[] spoiled = {!spoil};
+        h.onEachTick(() -> {
+            if (!spoiled[0] && c.controller().water().trace.indexOf("pour3") >= 0) {
+                List<BlockPos> in = new java.util.ArrayList<>();
+                for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 1, 1), new BlockPos(10, 1, 10))) {
+                    if (h.getLevel().getFluidState(h.absolutePos(p)).isSource()) {
+                        in.add(p.immutable());
+                    }
+                }
+                if (in.size() >= 2) {
+                    h.setBlock(new BlockPos(in.get(0).getX(), 1, in.get(in.size() - 1).getZ()), Blocks.COBBLESTONE);
+                    spoiled[0] = true;
+                }
+            }
+        });
         h.succeedWhen(() -> {
             var w = c.controller().water();
+            h.assertTrue(spoiled[0], "a block was put in the hole (" + w.trace + ")");
             int sources = 0;
             for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 1, 1), new BlockPos(10, 1, 10))) {
                 if (h.getLevel().getFluidState(h.absolutePos(p)).isSource()) {

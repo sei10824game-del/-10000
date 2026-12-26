@@ -440,7 +440,7 @@ public final class WaterSource {
                         return Status.WORKING; // the other two corners fill in a moment
                     }
                     if (ticks < 2900) {
-                        stage = 2; // not yet: another bucket
+                        stage = 1; // not yet: out with whatever has got into the hole, and another bucket (a block in one corner: it filled and waited there until the time was up)
                         return Status.WORKING;
                     }
                 }

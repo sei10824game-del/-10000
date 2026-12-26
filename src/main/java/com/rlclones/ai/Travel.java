@@ -663,6 +663,9 @@ public final class Travel {
                 || st.is(net.minecraft.tags.BlockTags.DOORS) || st.is(net.minecraft.tags.BlockTags.BEDS)) {
             return false; // somebody built that
         }
+        if (com.rlclones.clone.Bases.get(self.getServer()).isStairTread(level.dimension(), p)) {
+            return false; // the motor leaves the steps of a staircase alone: it stood before one for 400 ticks at a time
+        }
         for (Direction f : Direction.values()) {
             if (f != Direction.DOWN && !level.getFluidState(p.relative(f)).isEmpty()) {
                 return false;
