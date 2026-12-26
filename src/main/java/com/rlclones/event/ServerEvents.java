@@ -117,7 +117,7 @@ public final class ServerEvents {
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        com.rlclones.ai.BlockClaims.forgetAll();com.rlclones.ai.Motor.clearSharedPaths();com.rlclones.ai.util.TerrainSections.clear();CloneManager.shutdown();com.rlclones.ai.TeamDefense.clear();com.rlclones.ai.ArmorCoop.clear();com.rlclones.ai.WorkReservations.clear();com.rlclones.clone.CloneMobs.forgetBodies();
+        com.rlclones.ai.BlockClaims.forgetAll();com.rlclones.ai.RareThings.forget();com.rlclones.ai.Motor.clearSharedPaths();com.rlclones.ai.util.TerrainSections.clear();CloneManager.shutdown();com.rlclones.ai.TeamDefense.clear();com.rlclones.ai.ArmorCoop.clear();com.rlclones.ai.WorkReservations.clear();com.rlclones.clone.CloneMobs.forgetBodies();
         com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();com.rlclones.ai.Achievements.forgetAdvancements();
         DAMAGE_TAKEN.clear();
         SHIELD_CHECKS.clear();
@@ -128,7 +128,7 @@ public final class ServerEvents {
         if (event.getLevel() instanceof ServerLevel level && level == level.getServer().overworld()) {
             CloneManager m = CloneManager.peek();
             if (m != null && m.server() == level.getServer()) {
-                m.saveAll();
+                m.onWorldSave();
             }
         }
     }

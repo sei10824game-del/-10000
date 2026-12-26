@@ -72,6 +72,9 @@ public final class AgentWatcher {
             if (!(s.entity instanceof ServerPlayer agent) || agent == self || agent.isSpectator()) {
                 continue;
             }
+            if (agent instanceof com.rlclones.clone.ClonePlayer mate && mate.getCloneBrain() == brain.get()) {
+                continue; // the learning link: what it does, it has taught our common brain itself (each onlooker would teach it the same thing once more)
+            }
             // (visible is nearest first: in a crowd of hundreds the nearest few are the ones worth learning from. A human is watched wherever he stands)
             if (agent instanceof com.rlclones.clone.ClonePlayer && ++watched > most) {
                 continue;
@@ -103,7 +106,6 @@ public final class AgentWatcher {
 
     private void observeWork(ServerPlayer agent,long from,long now) {
         if(!com.rlclones.ai.civilization.CivicWork.team(agent).equals(com.rlclones.ai.civilization.CivicWork.team(self)))return;
-        if(agent instanceof com.rlclones.clone.ClonePlayer clone && clone.getCloneBrain()==brain.get())return;
         // A success may be published after our previous update in the same tick.
         // Hints are idempotent bits, so rereading that boundary cannot double-count experience.
         for(var event:AgentEvents.sharedBetween(agent.getUUID(),from-1,now)) {

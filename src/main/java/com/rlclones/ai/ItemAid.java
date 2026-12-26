@@ -41,6 +41,9 @@ public final class ItemAid {
 
     private static final List<TagKey<Item>> SAME_USE = List.of(ItemTags.LOGS, ItemTags.PLANKS, ItemTags.COALS, ItemTags.STONE_CRAFTING_MATERIALS);
 
+    /** The items asked for by name: every open request is held against every slot of every bag. */
+    private static final Map<String, Item> ASKED = new HashMap<>();
+
     private final ClonePlayer self;
     private final Motor motor;
     private final List<Ask> asks = new ArrayList<>();
@@ -226,8 +229,18 @@ public final class ItemAid {
         if (have.isEmpty()) {
             return false;
         }
-        Item w = ForgeRegistries.ITEMS.getValue(new ResourceLocation(want));
-        if (w == null || w == Items.AIR) {
+        Item w = ASKED.get(want);
+        if (w == null) {
+            w = ForgeRegistries.ITEMS.getValue(new ResourceLocation(want));
+            if (w == null) {
+                w = Items.AIR;
+            }
+            if (ASKED.size() > 1000) {
+                ASKED.clear(); // (anything can be asked for in chat)
+            }
+            ASKED.put(want, w);
+        }
+        if (w == Items.AIR) {
             return false;
         }
         if (have.is(w)) {
@@ -236,9 +249,8 @@ public final class ItemAid {
         if (w instanceof TieredItem wt && have.getItem() instanceof TieredItem ht && sameToolClass(w, have.getItem())) {
             return ht.getTier().getLevel() >= wt.getTier().getLevel();
         }
-        ItemStack ws = new ItemStack(w);
         for (TagKey<Item> tag : SAME_USE) {
-            if (ws.is(tag) && have.is(tag)) {
+            if (have.is(tag) && w.builtInRegistryHolder().is(tag)) {
                 return true;
             }
         }

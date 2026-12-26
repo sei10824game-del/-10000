@@ -489,6 +489,7 @@ public final class CloneManager {
 
     @Nullable
     private Brain loadBrain(String name) {
+        writing.join();
         Path file = brainDir().resolve(name + ".dat");
         if (!Files.isRegularFile(file)) {
             return null;
@@ -502,12 +503,17 @@ public final class CloneManager {
     }
 
     private void saveBrain(String name, Brain brain) {
+        writing.join();
+        writeBrain(name, brain.save());
+    }
+
+    private void writeBrain(String name, net.minecraft.nbt.CompoundTag brain) {
         try {
             Path dir = brainDir();
             Files.createDirectories(dir);
             Path tmp = dir.resolve(name + ".tmp");
             try (OutputStream out = Files.newOutputStream(tmp)) {
-                NbtIo.writeCompressed(brain.save(), out);
+                NbtIo.writeCompressed(brain, out);
             }
             Files.move(tmp, dir.resolve(name + ".dat"), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException e) {
@@ -516,6 +522,7 @@ public final class CloneManager {
     }
 
     private void deleteBrain(String name) {
+        writing.join();
         try {
             Files.deleteIfExists(brainDir().resolve(name + ".dat"));
         } catch (IOException ignored) {
@@ -541,8 +548,64 @@ public final class CloneManager {
         return b != null ? b : new Brain();
     }
 
+    /** Clones whose files are due since the last automatic save. */
+    private final java.util.LinkedHashSet<UUID> toSave = new java.util.LinkedHashSet<>();
+    /** The brain files being written away from the server thread, one after the other; done before anybody else touches a brain file. */
+    private java.util.concurrent.CompletableFuture<Void> writing = java.util.concurrent.CompletableFuture.completedFuture(null);
+
+    /**
+     * The save the server makes by itself every five minutes: with 400 clones it held everybody up for over a second. Their files are written a few a tick
+     * after it instead. Any other save (a command, a paused game, the end of the server) writes everything at once.
+     */
+    private boolean savingByItself() {
+        return server.isRunning() && !server.isStopped() && server.getTickCount() > 0 && server.getTickCount() % 6000 == 0;
+    }
+
+    /** True: this clone's files are written in the next seconds; false: write them now. */
+    public boolean saveLater(ClonePlayer clone) {
+        if (!savingByItself() || clones.get(clone.getUUID()) != clone) {
+            return false;
+        }
+        toSave.add(clone.getUUID());
+        return true;
+    }
+
+    /** The world is being saved. */
+    public void onWorldSave() {
+        if (!savingByItself()) {
+            saveAll();
+            return;
+        }
+        toSave.addAll(clones.keySet());
+        if (isLinked() && shared != null) {
+            writeBrainLater("shared", shared);
+        }
+        roster().setDirty();
+    }
+
+    private void writeBrainLater(String name, Brain brain) {
+        var snapshot = brain.save().copy(); // (nested arrays too: the brain goes on learning meanwhile)
+        writing = writing.thenRunAsync(() -> writeBrain(name, snapshot), net.minecraft.Util.ioPool());
+    }
+
+    /** Everybody's turn comes within 20 seconds. */
+    private void saveSome() {
+        var it = toSave.iterator();
+        for (int i = clones.size() / 400; i >= 0 && it.hasNext(); i--) {
+            ClonePlayer c = clones.get(it.next());
+            it.remove();
+            if (c != null) {
+                ((com.rlclones.mixin.PlayerSaving) server.getPlayerList()).rlclones$save(c);
+                if (!isLinked()) {
+                    writeBrainLater(c.getUUID().toString(), c.getCloneBrain());
+                }
+            }
+        }
+    }
+
     /** Only detached snapshots enter the workers. All game/learning state and final file commits remain here. */
     private void saveBrainsParallel() {
+        writing.join();
         int workers=Math.min(4,Math.max(1,Runtime.getRuntime().availableProcessors()-1));
         if(workers<2||clones.size()<2){
             for(ClonePlayer c:clones.values())saveBrain(c.getUUID().toString(),c.getCloneBrain());
@@ -1134,9 +1197,7 @@ public final class CloneManager {
         if (ticks % 200 == 0) {
             AgentEvents.prune(server.overworld().getGameTime());
         }
-        if (ticks % 6000 == 0) {
-            saveAll();
-        }
+        saveSome();
         if (!clones.isEmpty() && !Config.get(Config.CLONES_BLOCK_NIGHT_SKIP, false)) {
             for (ServerLevel level : server.getAllLevels()) {
                 skipNightIfRealPlayersSleep(level);

@@ -3543,6 +3543,54 @@ public final class CloneGameTests {
         });
     }
 
+    /** The server's own save every five minutes writes the clones' files one after the other in the ticks after it, not all at once. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r18autosave")
+    public static void theAutomaticSaveIsSpreadOut(GameTestHelper h) throws ReflectiveOperationException {
+        ClonePlayer a = clone(h, 6.5, 6.5, 0f, false);
+        ClonePlayer b = clone(h, 6.5, 8.5, 0f, false);
+        var server = h.getLevel().getServer();
+        List<java.io.File> players = new ArrayList<>();
+        List<java.io.File> brains = new ArrayList<>();
+        for (ClonePlayer c : List.of(a, b)) {
+            c.getCloneBrain().learnItem("rlclones:saved", "", true);
+            players.add(server.getWorldPath(net.minecraft.world.level.storage.LevelResource.PLAYER_DATA_DIR).resolve(c.getUUID() + ".dat").toFile());
+            brains.add(server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("rlclones/brains/" + c.getUUID() + ".dat").toFile());
+        }
+        h.assertTrue(players.stream().noneMatch(java.io.File::exists) && brains.stream().noneMatch(java.io.File::exists), "nothing saved yet");
+        var count = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        count.setAccessible(true);
+        count.setInt(server, (server.getTickCount() / 6000 + 1) * 6000); // the save comes at the end of this tick
+        h.runAfterDelay(1, () -> h.assertTrue(players.stream().filter(java.io.File::exists).count() == 1, "one a tick, not all at once: " + players.stream().filter(java.io.File::exists).count()));
+        h.runAfterDelay(5, () -> h.succeedWhen(() -> {
+            h.assertTrue(players.stream().allMatch(java.io.File::exists), "both players saved");
+            for (java.io.File f : brains) {
+                try {
+                    h.assertTrue(f.exists() && com.rlclones.ai.brain.Brain.load(net.minecraft.nbt.NbtIo.readCompressed(f)).knowsItem("rlclones:saved"), "both brains saved, with what they know");
+                } catch (java.io.IOException e) {
+                    throw new net.minecraft.gametest.framework.GameTestAssertException("unreadable brain file: " + e);
+                }
+            }
+            finish(h, a, b);
+        }));
+    }
+
+    /** A clone that sets out for land nobody has seen yet walks towards it; the server does not stop to generate the goal for it. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "r18unseen")
+    public static void walksTowardsLandNotGeneratedYet(GameTestHelper h) {
+        ClonePlayer c = clone(h, 4.5, 7.5, 0f, false);
+        Vec3 start = c.position();
+        Vec3 goal = start.add(3000, 0, 0);
+        h.onEachTick(() -> {
+            c.controller().motor().navigate(goal, 2, false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getLevel().getChunkSource().getChunkNow(BlockPos.containing(goal).getX() >> 4, BlockPos.containing(goal).getZ() >> 4) == null, "the goal is not generated");
+            h.assertTrue(c.getX() > start.x + 4, "it is on its way (" + (c.getX() - start.x) + ")");
+            finish(h, c);
+        });
+    }
+
     /** Two clones sent to the same rock do not go for the same block: each takes one nobody else has. */
     @GameTest(template = ARENA, timeoutTicks = 400, batch = "r17claims")
     public static void twoClonesTakeDifferentBlocks(GameTestHelper h) {
@@ -7293,8 +7341,8 @@ public final class CloneGameTests {
         return java.nio.file.Files.exists(game.resolve("soak.flag")) || game.getParent() != null && java.nio.file.Files.exists(game.getParent().resolve("soak.flag"));
     }
 
-    /** A line "clones N" in soak.flag sets how many clones the soak starts (default SOAK_CLONES, at most 400). */
-    private static int soakClones() {
+    /** The first line of soak.flag that has this form: "clones N" (how many the soak starts), N (ticks), "linked" (the learning link on); null = none. */
+    private static String soakLine(String form) {
         java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
         for (java.nio.file.Path dir : new java.nio.file.Path[]{game, game.getParent()}) {
             if (dir == null || !java.nio.file.Files.exists(dir.resolve("soak.flag"))) {
@@ -7302,32 +7350,24 @@ public final class CloneGameTests {
             }
             try {
                 for (String line : java.nio.file.Files.readAllLines(dir.resolve("soak.flag"))) {
-                    if (line.trim().matches("clones \\d{1,4}")) {
-                        return Math.max(1, Math.min(2000, Integer.parseInt(line.trim().substring(7))));
+                    if (line.trim().matches(form)) {
+                        return line.trim();
                     }
                 }
             } catch (java.io.IOException | RuntimeException ignored) {
             }
         }
-        return SOAK_CLONES;
+        return null;
+    }
+
+    private static int soakClones() {
+        String line = soakLine("clones \\d{1,4}");
+        return line == null ? SOAK_CLONES : Math.max(1, Math.min(2000, Integer.parseInt(line.substring(7))));
     }
 
     private static int soakTicks() {
-        java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
-        for (java.nio.file.Path dir : new java.nio.file.Path[]{game, game.getParent()}) {
-            if (dir == null || !java.nio.file.Files.exists(dir.resolve("soak.flag"))) {
-                continue;
-            }
-            try {
-                for (String line : java.nio.file.Files.readAllLines(dir.resolve("soak.flag"))) {
-                    if (line.trim().matches("\\d{3,7}")) {
-                        return Math.max(600, Math.min(SOAK_MAX_TICKS, Integer.parseInt(line.trim())));
-                    }
-                }
-            } catch (java.io.IOException | RuntimeException ignored) {
-            }
-        }
-        return SOAK_TICKS;
+        String line = soakLine("\\d{3,7}");
+        return line == null ? SOAK_TICKS : Math.max(600, Math.min(SOAK_MAX_TICKS, Integer.parseInt(line)));
     }
 
     /** Mob spawning is off for the arenas' sake, which also stops the animals coming back: one grazing animal near each clone now and then. */
@@ -8432,6 +8472,7 @@ public final class CloneGameTests {
         final int total = soakTicks();
         com.rlclones.ai.Prof.reset();
         com.rlclones.ai.Prof.on = true; // (SOAK-PROF: where a clone's time goes over the whole soak)
+        manager(h).setLinked(soakLine("linked") != null);
         BlockPos site = soakSite(h);
         List<String> names = new ArrayList<>();
         final int soakClones = soakClones();
@@ -8531,10 +8572,12 @@ public final class CloneGameTests {
                         }
                     }
                     java.util.Map<String, Integer> gate = new java.util.TreeMap<>();
+                    java.util.Map<String, Integer> stairEnds = new java.util.TreeMap<>();
                     for (String n : names) {
                         ClonePlayer live = manager(h).byName(n);
                         if (live != null) {
                             live.controller().digGate.forEach((k, v) -> gate.merge(k, v, Integer::sum));
+                            live.controller().stairs().ends.forEach((k, v) -> stairEnds.merge(k, v, Integer::sum));
                         }
                     }
                     int[] feat = new int[9]; // lava buckets, beds set, sites found, ore tips given/got, clones knowing a village
@@ -8563,6 +8606,7 @@ public final class CloneGameTests {
                     RLClones.LOGGER.info("SOAK-ANIMALS alive={} sheep={}", animals[0], animals[1]);
                     RLClones.LOGGER.info("SOAK-PATHS computed={} reused={}", com.rlclones.ai.Motor.pathsComputed, com.rlclones.ai.Motor.pathsReused);
                     RLClones.LOGGER.info("SOAK-FEATURES lavaBuckets={} bedsSet={} sitesFound={} oreTipsGiven={} oreTipsGot={} villageKnown={} lavaChecks={} lavaPools={} withBucket={}", feat[0], feat[1], feat[2], feat[3], feat[4], feat[5], feat[6], feat[7], feat[8]);
+                    RLClones.LOGGER.info("SOAK-STAIRENDS (why staircases ended, by height) {}", stairEnds);
                     RLClones.LOGGER.info("SOAK-DIGGATE (why the dig drive did or did not send a clone digging) {}", gate);
                     RLClones.LOGGER.info("SOAK-ESCAPES (why escapes started: block under the feet, height band, option) {}", escapes);
                     RLClones.LOGGER.info("SOAK-OPTIONS (samples every 200 ticks) {}", opts);
@@ -8579,6 +8623,11 @@ public final class CloneGameTests {
                         }
                         reached.put(step, n);
                     }
+                    long saving = System.nanoTime();
+                    manager(h).saveAll();
+                    long saved = System.nanoTime();
+                    h.getLevel().getServer().getPlayerList().saveAll();
+                    RLClones.LOGGER.info("SOAK-SAVE all brains to disk in {} ms, all players in {} ms", (saved - saving) / 1_000_000, (System.nanoTime() - saved) / 1_000_000);
                     com.rlclones.ai.Prof.on = false;
                     RLClones.LOGGER.info("SOAK-PROF {}", com.rlclones.ai.Prof.report());
                     RLClones.LOGGER.info("SOAK-SUMMARY ticks={} clones={} gone={} full_diamond_armor={}/{} errors={} reached={}", total, names.size(), gone.size(), full, names.size(),
@@ -8589,6 +8638,7 @@ public final class CloneGameTests {
                             manager(h).remove(live, true, Component.literal("soak finished"));
                         }
                     }
+                    manager(h).setLinked(false);
                     h.succeed();
                 }
             } catch (RuntimeException e) {

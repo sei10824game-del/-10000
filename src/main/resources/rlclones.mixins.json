@@ -25,6 +25,13 @@
     "InventoryReadMixin",
     "CloneMenuMixin",
     "PathNeighbourMixin",
-    "TargetingRangeMixin"
+    "TargetingRangeMixin",
+    "ChunkLookupMixin",
+    "CloneStatisticsMixin",
+    "PlayerSaving",
+    "CloneSavingMixin",
+    "LocalMobCapMixin",
+    "MobDespawnMixin",
+    "CloneRecipeAdvancementMixin"
   ]
 }

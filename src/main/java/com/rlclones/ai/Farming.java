@@ -318,6 +318,7 @@ public final class Farming {
                 lot.poll(); // done (sown) or no longer fit
             }
         }
+        boolean wantsSeeds = breaking && seedCount() < 4;
         for (BlockPos p : BlockPos.betweenClosed(feet.offset(-RADIUS, -2, -RADIUS), feet.offset(RADIUS, 1, RADIUS))) {
             BlockState st = level.getBlockState(p);
             Job j = null;
@@ -327,7 +328,7 @@ public final class Farming {
                 j = Job.PLANT;
             } else if (seeds && hoe && tillable(level, p)) {
                 j = Job.TILL;
-            } else if (breaking && seedCount() < 4 && isGrass(st)) {
+            } else if (wantsSeeds && isGrass(st)) {
                 j = Job.SEEDS; // cut grass: wheat seeds drop from it
             }
             if (j == null) {

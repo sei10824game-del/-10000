@@ -776,11 +776,32 @@ public final class Motor {
         failedProbes.forget(target);return p;
     }
 
+    /**
+     * The goal, or - where the land is not loaded that far - the last loaded spot on the way there. The path finder looks at the ground of its goal first:
+     * on a trip into the unknown the whole server stood still until that chunk was generated (a tenth of a second and more, at every new search).
+     */
+    private BlockPos withinLoaded(ServerLevel level, BlockPos goal) {
+        if (level.getChunkSource().getChunkNow(goal.getX() >> 4, goal.getZ() >> 4) != null) {
+            return goal;
+        }
+        double dx = goal.getX() + 0.5 - self.getX();
+        double dz = goal.getZ() + 0.5 - self.getZ();
+        double all = Math.sqrt(dx * dx + dz * dz);
+        for (double d = Math.min(all, 96); d > 0; d -= 8) { // (a search does not get further than 64 blocks anyway)
+            int x = Mth.floor(self.getX() + dx * d / all);
+            int z = Mth.floor(self.getZ() + dz * d / all);
+            if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) != null) {
+                return new BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+            }
+        }
+        return self.blockPosition();
+    }
+
     private Path computePath(Vec3 goal, double arrive) {
         if (!(self.level() instanceof ServerLevel level)) {
             return null;
         }
-        BlockPos goalPos = BlockPos.containing(goal);
+        BlockPos goalPos = withinLoaded(level, BlockPos.containing(goal));
         int accuracy = Math.max(0, (int) Math.floor(arrive));
         if(accuracy!=failedAccuracy){failedRoutes.clear();failedAccuracy=accuracy;}
         if(failedRoutes.blocked(level,self.blockPosition(),goalPos,level.getGameTime())){pathsSkipped++;return null;}
@@ -1086,6 +1107,20 @@ public final class Motor {
     /** Set while the stair work runs (it digs the stairs; every other mining leaves their treads alone). */
     public boolean stairWork;
 
+    private BlockPos treadAsked;
+    private long treadAskedAt;
+    private boolean treadAnswer;
+
+    /** Is this block a step of one of the stairs? (Asked every tick while digging, and there can be hundreds of stairs: the answer holds for half a second.) */
+    private boolean isTread(BlockPos pos) {
+        if (!pos.equals(treadAsked) || lastMineCall - treadAskedAt >= 10) {
+            treadAsked = pos.immutable();
+            treadAskedAt = lastMineCall;
+            treadAnswer = com.rlclones.clone.Bases.get(self.getServer()).isStairTread(self.level().dimension(), pos);
+        }
+        return treadAnswer;
+    }
+
     public boolean mine(BlockPos pos) {
         if (!com.rlclones.clone.CloneMobs.canUseHands(self)) {
             mineDebug = "no hands";
@@ -1097,8 +1132,7 @@ public final class Motor {
         }
         ServerLevel level = self.serverLevel();
         BlockState state = level.getBlockState(pos);
-        boolean repairingTread = !stairWork && self.getServer() != null
-                && com.rlclones.clone.Bases.get(self.getServer()).isStairTread(self.level().dimension(), pos);
+        boolean repairingTread = !stairWork && self.getServer() != null && isTread(pos);
         if (repairingTread && (!clearingWork && !state.is(net.minecraftforge.common.Tags.Blocks.ORES)
                 || !Config.get(Config.ALLOW_BLOCK_PLACING, true) || Equipment.pillarBlockSlot(self) < 0
                 || !repairs.isEmpty())) {

@@ -68,6 +68,13 @@ public final class StairMining {
     /** The last events only (soak diagnostics: {@link #trace} stops filling up after the first 500 characters). */
     public String recent = "";
 
+    /** Why staircases came to an end, by height (soak). */
+    public final java.util.Map<String, Integer> ends = new java.util.TreeMap<>();
+
+    private void ended(String why) {
+        ends.merge("y" + Math.floorDiv(self.getBlockY(), 16) * 16 + " " + why.replaceAll("-?\\d+, -?\\d+, -?\\d+", "#").replaceAll("\\d+", "n"), 1, Integer::sum);
+    }
+
     private void trace(String what) {
         if (trace.length() < 500) {
             trace += " " + what;
@@ -436,6 +443,7 @@ public final class StairMining {
     private Status failStairs(String why) {
         debug = why;
         trace("fail:" + why);
+        ended(why);
         giveUps++;
         Bases.Staircase s = stairs;
         if (s != null) {
@@ -457,6 +465,7 @@ public final class StairMining {
         BlockPos feet = self.blockPosition();
         debug = "abandon " + why + " at " + feet.toShortString();
         trace("abandon:" + why);
+        ended("abandoned " + why);
         abandoned++;
         Bases.Staircase s = stairs;
         if (s != null) {
@@ -746,6 +755,20 @@ public final class StairMining {
         return bases().nearest(level.dimension(), Vec3.atCenterOf(p), 8) == null;
     }
 
+    /** What keeps this block from being dug out (soak). */
+    private String whyNot(BlockPos p) {
+        ServerLevel level = self.serverLevel();
+        BlockState st = level.getBlockState(p);
+        for (Direction f : Direction.values()) {
+            if (!level.getFluidState(p.relative(f)).isEmpty()) {
+                return level.getFluidState(p.relative(f)).is(net.minecraft.tags.FluidTags.LAVA) ? "lava" : "water";
+            }
+        }
+        return level.getBlockState(p.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock ? "falling block above"
+                : Motor.leftAlone(p, level.getGameTime()) ? "a block a player put there"
+                : bases().nearest(level.dimension(), Vec3.atCenterOf(p), 8) != null ? "a base" : st.getBlock().toString();
+    }
+
     /** Tests: could this block be dug out for the stairs / tunnel? */
     public boolean canDigOut(BlockPos p) {
         return diggable(p);
@@ -946,6 +969,7 @@ public final class StairMining {
                 d = null; // a shaft goes down right here: a staircase beside it would cut into it
             }
             if (d == null) {
+                ended("no way down");
                 noWayAt = feet;
                 noWayUntil = self.level().getGameTime() + 6000;
                 return Status.FAILED;
@@ -998,6 +1022,7 @@ public final class StairMining {
                     s.finished = true; // water, lava, bedrock...: this staircase ends here
                     bases().setDirty();
                     debug = "stopped at " + p.toShortString() + " " + self.level().getBlockState(p);
+                    ended("stopped by " + whyNot(p));
                     return Status.DONE;
                 }
                 motor.stop();
@@ -1013,6 +1038,7 @@ public final class StairMining {
                 s.finished = true;
                 bases().setDirty();
                 debug = "nothing to stand on at " + floor.toShortString();
+                ended("nothing to stand on" + (self.level().getFluidState(floor).isEmpty() ? "" : " (liquid)"));
                 return Status.DONE;
             }
             Equipment.select(self, slot);
@@ -1110,6 +1136,7 @@ public final class StairMining {
         s.finished = true;
         bases().setDirty();
         debug = "tunnel ends at " + tip.toShortString() + ": " + why;
+        ended("tunnel ends: " + why);
         return Status.DONE;
     }
 

@@ -169,9 +169,8 @@ public final class Expedition {
             if (visited.test(ChunkPos.asLong(x >> 4, z >> 4))) {
                 continue;
             }
-            int y = self.level().hasChunk(x >> 4, z >> 4)
-                    ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) : self.getBlockY();
-            if (self.level().hasChunk(x >> 4, z >> 4) && !self.level().getFluidState(new BlockPos(x, y - 1, z)).isEmpty()) {
+            int y = self.serverLevel().getChunkSource().getChunkNow(x >> 4, z >> 4) != null ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) : self.getBlockY();
+            if (self.serverLevel().getChunkSource().getChunkNow(x >> 4, z >> 4) != null && !self.level().getFluidState(new BlockPos(x, y - 1, z)).isEmpty()) {
                 continue; // open water at the goal (a lake, the sea): nobody walks there
             }
             return new BlockPos(x, y, z);
@@ -399,7 +398,7 @@ public final class Expedition {
                     double len = Math.max(1, Math.sqrt(dx * dx + dz * dz));
                     int nx = Mth.floor(target.getX() + dx / len * 220);
                     int nz = Mth.floor(target.getZ() + dz / len * 220);
-                    int ny = self.level().hasChunk(nx >> 4, nz >> 4) ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, nx, nz) : self.getBlockY();
+                    int ny = self.serverLevel().getChunkSource().getChunkNow(nx >> 4, nz >> 4) != null ? self.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, nx, nz) : self.getBlockY();
                     target = new BlockPos(nx, ny, nz);
                     phase = 2;
                     phaseTicks = 0;

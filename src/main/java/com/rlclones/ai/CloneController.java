@@ -1295,11 +1295,8 @@ public final class CloneController {
         if (foodAid.onChat(sender, t, now)) {
             return;
         }
-        if (discovery.onChat(t) || t.startsWith("DISCOVER ")) {
+        if (discovery.onChat(t)) {
             return;
-        }
-        if (t.startsWith("DEPOSIT ") || t.startsWith("WITHDRAW ") || t.startsWith("LOOT ") || t.startsWith("BASE ") || t.startsWith("HAZARD_LEARNED")) {
-            return; // bases and their contents are shared knowledge already
         }
         if (delivery.resolved()) {
             requests.removeIf(q -> q.from().equals(sender.getUUID()));
@@ -1903,6 +1900,11 @@ public final class CloneController {
         extraInv = inv;
         extraSeen = perception.lastUpdate();
         return extraCached;
+    }
+
+    /** For the clones that watch this one: they ask at any moment, several of them, and what it could have done a second ago will do. */
+    public int extraOptionsSeen(long now) {
+        return extraTick > 0 && now - extraTick < 20 ? extraCached : extraOptions(now);
     }
 
     private int computeExtraOptions(long now) {
@@ -5052,8 +5054,8 @@ public final class CloneController {
      */
     private boolean blastReflex(long now) {
         Creeper fuse = null;
-        for (Creeper c : self.level().getEntitiesOfClass(Creeper.class, self.getBoundingBox().inflate(9), c -> c.isAlive() && (c.getSwellDir() > 0 || c.isIgnited()))) {
-            if (Senses.isHostileTo(c, self) && (fuse == null || c.distanceTo(self) < fuse.distanceTo(self))) {
+        for (Creeper c : RareThings.of(self.serverLevel()).fuses()) {
+            if (c.isAlive() && (c.getSwellDir() > 0 || c.isIgnited()) && c.getBoundingBox().intersects(self.getBoundingBox().inflate(9)) && Senses.isHostileTo(c, self) && (fuse == null || c.distanceTo(self) < fuse.distanceTo(self))) {
                 fuse = c;
             }
         }

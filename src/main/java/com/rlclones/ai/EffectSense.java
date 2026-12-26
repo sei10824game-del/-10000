@@ -112,7 +112,7 @@ public final class EffectSense {
                 return c;
             }
         }
-        for (AreaEffectCloud c : self.level().getEntitiesOfClass(AreaEffectCloud.class, self.getBoundingBox().inflate(1))) {
+        for (AreaEffectCloud c : RareThings.of(self.serverLevel()).clouds()) {
             if (inside(c)) {
                 return c; // standing in it: felt even if not looked at
             }

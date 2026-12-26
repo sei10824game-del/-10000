@@ -531,7 +531,7 @@ public final class Senses {
             mask |= Option.CRAFT.bit();
         }
         if (agent instanceof com.rlclones.clone.ClonePlayer c) {
-            mask |= c.controller().extraOptions(now);
+            mask |= agent == observerSelf ? c.controller().extraOptions(now) : c.controller().extraOptionsSeen(now);
             if (com.rlclones.clone.CloneManager.coward()) {
                 mask &= ~Option.FIGHT.bit(); // /rlclone coward: run and hide, never fight
                 if ((mask & Option.FLEE.bit()) != 0 && !threats(observer, agent, now, 16).isEmpty()) {

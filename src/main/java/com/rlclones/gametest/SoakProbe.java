@@ -21,7 +21,8 @@ final class SoakProbe {
         }
         long w = System.nanoTime(), c = THREADS.getCurrentThreadCpuTime(), b = THREADS.getThreadAllocatedBytes(Thread.currentThread().getId());
         if (wall != 0) {
-            RLClones.LOGGER.info("SOAK-TICK t={} clones={} wallMs={} cpuMs={} allocKB={} p95Ms={} worst={}", tick, clones, round((w - wall) / 1e6 / WINDOW), round((c - cpu) / 1e6 / WINDOW), (b - bytes) / 1024 / WINDOW, round(slowest(WINDOW / 20)[0] / 1e6),
+            RLClones.LOGGER.info("SOAK-TICK t={} clones={} wallMs={} cpuMs={} allocKB={} p95Ms={} chunks={} worst={}", tick, clones, round((w - wall) / 1e6 / WINDOW), round((c - cpu) / 1e6 / WINDOW), (b - bytes) / 1024 / WINDOW, round(slowest(WINDOW / 20)[0] / 1e6),
+                    net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer().overworld().getChunkSource().getLoadedChunksCount(),
                     java.util.stream.IntStream.range(0, 6).mapToObj(i -> slowest(i)[1] + ":" + Math.round(slowest(i)[0] / 1e6)).toList());
         }
         wall = w;

@@ -88,15 +88,25 @@ public final class Chat {
         }
     }
 
+    /** Lines for humans to read: no clone does anything on hearing them (what they tell is on record elsewhere). In a crowd they are most of what is said. */
+    private static final java.util.Set<String> NEWS = java.util.Set.of("DISCOVER", "HAZARD_LEARNED", "DEPOSIT", "WITHDRAW", "LOOT", "BASE");
+
     /** Let every clone (except the speaker) read a chat line. Also called for real players' chat. */
     public static void deliver(ServerPlayer sender, String text) {
         CloneManager m = CloneManager.peek();
         if (m == null) {
             return;
         }
+        int word = text.indexOf(' ');
+        if (NEWS.contains(word < 0 ? text : text.substring(0, word))) {
+            return;
+        }
+        int to = text.startsWith("INFO ") ? text.indexOf(" to=") : -1;
+        int facts = to < 0 ? -1 : text.indexOf(" facts=", to);
+        java.util.Set<String> names = facts < 0 ? null : java.util.Set.copyOf(java.util.List.of(text.substring(to + 4, facts).split(","))); // (told to these alone)
         Delivery delivery = new Delivery(text);
         for (ClonePlayer c : new ArrayList<>(m.clones())) {
-            if (c != sender && c.isAlive()) {
+            if (c != sender && c.isAlive() && (names == null || names.contains(c.getGameProfile().getName()))) {
                 try {
                     c.controller().onChat(sender, delivery);
                 } catch (RuntimeException e) {

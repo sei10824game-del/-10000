@@ -457,12 +457,15 @@ public class Bases extends SavedData {
         Staircase best = null;
         double bestD = radius;
         for (Staircase s : staircases) {
-            double d = Vec3.atCenterOf(s.top).distanceTo(pos);
-            d = Math.min(d, Vec3.atCenterOf(s.end).distanceTo(pos));
-            if (s.tunnelEnd != null) {
-                d = Math.min(d, Vec3.atCenterOf(s.tunnelEnd).distanceTo(pos)); // down in the tunnel: it is the tip that is near
+            if (s.dimension != dim || s.finished) {
+                continue;
             }
-            if (s.dimension == dim && !s.finished && d < bestD && ok.test(s)) {
+            double d = Math.min(s.top.distToCenterSqr(pos), s.end.distToCenterSqr(pos));
+            if (s.tunnelEnd != null) {
+                d = Math.min(d, s.tunnelEnd.distToCenterSqr(pos)); // down in the tunnel: it is the tip that is near
+            }
+            d = Math.sqrt(d);
+            if (d < bestD && ok.test(s)) {
                 bestD = d;
                 best = s;
             }
