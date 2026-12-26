@@ -36,7 +36,7 @@ public final class CloneMobs {
     private static final String DUG = "rlclones_dug";
 
     /** Soul -> body (rebuilt after a restart from the soul UUID kept in each body's own saved data). */
-    private static final java.util.Map<UUID, UUID> BODY = new java.util.HashMap<>();
+    private static final java.util.Map<UUID, Mob> BODY = new java.util.HashMap<>();
     /** The other bodies of a chimera (cross-bred clone mob): soul -> bodies stacked on the main one. */
     private static final java.util.Map<UUID, java.util.List<UUID>> EXTRAS = new java.util.HashMap<>();
     /** Persistent-data key on a chimera's extra bodies (the main body holds the health). */
@@ -139,7 +139,7 @@ public final class CloneMobs {
         if (soul.getServer() != null) {
             noPush(soul.getServer(), soul, body);
         }
-        BODY.put(soul.getUUID(), body.getUUID());
+        BODY.put(soul.getUUID(), body);
     }
 
     /** A chimera's further body: stacked on the main one, no AI, its blows and damage go through the main one. */
@@ -201,11 +201,7 @@ public final class CloneMobs {
         CloneManager m = CloneManager.get(server);
         for (UUID soulId : new java.util.ArrayList<>(BODY.keySet())) {
             ClonePlayer soul = m.byId(soulId);
-            for (ServerLevel l : server.getAllLevels()) {
-                if (l.getEntity(BODY.get(soulId)) instanceof Mob b) {
-                    b.discard();
-                }
-            }
+            BODY.get(soulId).discard();
             if (soul != null) {
                 m.remove(soul, true, Component.literal("test over"));
             }
@@ -228,6 +224,11 @@ public final class CloneMobs {
                 m.remove(c, true, Component.literal("test over"));
             }
         }
+    }
+
+    /** The world is closed: keep none of its bodies in memory. */
+    public static void forgetBodies() {
+        BODY.clear();
     }
 
     /** Tests: what a restart does. */
@@ -317,8 +318,8 @@ public final class CloneMobs {
                 continue;
             }
             long nowT = soul.level().getGameTime();
-            Entity raw = soul.level() instanceof ServerLevel rl ? rl.getEntity(e.getValue()) : null;
-            if (soul.isAlive() && raw instanceof Mob rm && !rm.isRemoved() && rm.isDeadOrDying()) {
+            Mob raw = rawBody(soul);
+            if (soul.isAlive() && raw != null && raw.isDeadOrDying()) {
                 // the body is dead or dying (it may rise again: a mutant zombie...): the soul waits for it
                 if (nowT - DYING.computeIfAbsent(soul.getUUID(), k -> nowT) > REVIVE_WAIT) {
                     soulDies(soul);
@@ -326,7 +327,7 @@ public final class CloneMobs {
                 }
                 continue;
             }
-            if (raw instanceof Mob rm2 && rm2.isAlive()) {
+            if (raw != null && raw.isAlive()) {
                 DYING.remove(soul.getUUID()); // (it rose again)
                 DYING_SRC.remove(soul.getUUID());
             } else if (soul.isAlive() && DYING.containsKey(soul.getUUID())) { // died and is gone
@@ -344,12 +345,12 @@ public final class CloneMobs {
                 continue;
             }
             if (body == null) {
-                if (soul.level() instanceof ServerLevel l && l.getEntity(e.getValue()) == null && !l.isLoaded(soul.blockPosition())) {
+                if (soul.level() instanceof ServerLevel l && raw == null && !l.isPositionEntityTicking(soul.blockPosition())) {
                     continue; // (the body's chunk is not loaded: wait)
                 }
                 it.remove();
                 com.rlclones.RLClones.LOGGER.info("CLONE-MOB body gone for {}: {} at {}", soul.getGameProfile().getName(),
-                        soul.level() instanceof ServerLevel gl && gl.getEntity(e.getValue()) != null ? "dead" : "not found", soul.blockPosition().toShortString());
+                        raw != null ? "dead" : "not found", soul.blockPosition().toShortString());
                 soul.kill(); // (the body died or was removed)
                 continue;
             }
@@ -478,8 +479,22 @@ public final class CloneMobs {
     /** The body of this soul (null = a plain clone, or its body is not loaded). */
     @javax.annotation.Nullable
     public static Mob bodyOf(net.minecraft.world.entity.player.Player p) {
-        UUID id = BODY.get(p.getUUID());
-        return id != null && p.level() instanceof ServerLevel l && l.getEntity(id) instanceof Mob m && m.isAlive() ? m : null;
+        Mob m = rawBody(p);
+        return m != null && m.isAlive() ? m : null;
+    }
+
+    /**
+     * The body, alive or dying. The entity itself is remembered: the level's own list leaves it out while its chunk is only just being loaded (a soul
+     * whose body was "not found" there died of it). Looked up anew only when it is another object by now (loaded again, another dimension).
+     */
+    @javax.annotation.Nullable
+    private static Mob rawBody(net.minecraft.world.entity.player.Player p) {
+        Mob m = BODY.get(p.getUUID());
+        if (m != null && m.isRemoved() && p.level() instanceof ServerLevel l && l.getEntity(m.getUUID()) instanceof Mob again) {
+            BODY.put(p.getUUID(), again);
+            return again;
+        }
+        return m == null || m.isRemoved() || m.level() != p.level() ? null : m;
     }
 
     /** A chimera's extra body takes no harm of its own: what the surroundings do it, the main body feels; what hits it goes to the main body. */
@@ -865,12 +880,11 @@ public final class CloneMobs {
         if (!(soul.level() instanceof ServerLevel l)) {
             return out;
         }
-        java.util.List<UUID> ids = new java.util.ArrayList<>();
-        if (BODY.containsKey(soul.getUUID())) {
-            ids.add(BODY.get(soul.getUUID()));
+        Mob main = rawBody(soul);
+        if (main != null) {
+            out.add(main);
         }
-        ids.addAll(EXTRAS.getOrDefault(soul.getUUID(), java.util.List.of()));
-        for (UUID id : ids) {
+        for (UUID id : EXTRAS.getOrDefault(soul.getUUID(), java.util.List.of())) {
             if (l.getEntity(id) instanceof Mob m) {
                 out.add(m);
             }

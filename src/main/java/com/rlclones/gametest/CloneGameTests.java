@@ -529,6 +529,20 @@ public final class CloneGameTests {
         h.succeedWhen(() -> h.assertTrue(body.position().distanceTo(soul.position()) < 1.0, "the body is where the soul is"));
     }
 
+    /** Summoned where nothing is loaded yet: the level does not list the body for a while, which is not the same as the body being gone. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "clonemobs")
+    public static void aCloneMobSummonedFarAwayKeepsItsSoul(GameTestHelper h) {
+        var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.COW, h.absoluteVec(new net.minecraft.world.phys.Vec3(7.5, 0, 3000.5)).with(net.minecraft.core.Direction.Axis.Y, 310)); // (high in the air: still falling when the test ends)
+        ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
+        soul.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 6000, 0));
+        h.succeedWhen(() -> {
+            h.assertTrue(soul.isAlive() && !soul.isRemoved() && h.getTick() > 60, "the soul lives on");
+            h.assertTrue(com.rlclones.clone.CloneMobs.bodyOf(soul) == body && body.isAlive(), "and has its body");
+            CloneManager.get(h.getLevel().getServer()).remove(soul, true, net.minecraft.network.chat.Component.literal("test finished"));
+            body.discard();
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 400, batch = "clonemobs")
     public static void plainMobsAttackCloneMobsUnlessAtPeace(GameTestHelper h) {
         var server = h.getLevel().getServer();
@@ -4552,14 +4566,57 @@ public final class CloneGameTests {
         });
     }
 
+    /** Walking askew along a wall up to a lava edge: every touch of the wall made it hop, and the last hop carried it over the edge. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r8pearl")
+    public static void doesNotHopIntoLavaAlongAWall(GameTestHelper h) {
+        alongAWallToLava(h, false);
+    }
+
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r8pearl")
+    public static void doesNotHopIntoLavaRunningAlongAWall(GameTestHelper h) {
+        alongAWallToLava(h, true);
+    }
+
+    private static void alongAWallToLava(GameTestHelper h, boolean run) {
+        for (int x = 5; x <= 10; x++) {
+            for (int z = 1; z <= 13; z++) {
+                h.setBlock(new BlockPos(x, 0, z), Blocks.OBSIDIAN);
+                h.setBlock(new BlockPos(x, 1, z), Blocks.LAVA);
+            }
+        }
+        double[] steep = {0.3, 0.5, 1, 2}; // (how far along the wall for each step into it, one after the other)
+        ClonePlayer c = clone(h, 1.5, 1.5, -90f, false);
+        c.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 6000, 0));
+        Vec3 from = c.position();
+        h.onEachTick(() -> {
+            int leg = (int) (h.getTick() / 45);
+            if (leg >= steep.length) {
+                return;
+            }
+            if (h.getTick() % 45 == 0) {
+                c.teleportTo(from.x, from.y, from.z);
+            }
+            c.controller().motor().moveDirection(new Vec3(steep[leg], 0, -1));
+            c.controller().motor().sprint(run);
+            c.controller().motor().tick();
+            if (c.isInLava()) {
+                h.fail("went into the lava at " + h.relativeVec(c.position()) + ", heading " + steep[leg]);
+            }
+        });
+        h.runAfterDelay(185, () -> {
+            h.assertTrue(c.getX() - h.absoluteVec(Vec3.ZERO).x > 4.5, "it did come to the edge (" + h.relativeVec(c.position()) + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8pearl")
     public static void pearlsOverALavaMoatWhenThatIsTheOnlyWay(GameTestHelper h) {
         for (int x = 1; x <= 13; x++) {
             for (int z = 1; z <= 13; z++) {
-                for (int y = 2; y <= 64; y++) {
-                    if (!h.getBlockState(new BlockPos(x, y, z)).isAir()) {
-                        h.setBlock(new BlockPos(x, y, z), Blocks.AIR); // nothing left from an earlier test (gravel up there would fall into the moat)
-                    }
+                h.setBlock(new BlockPos(x, 12, z), Blocks.BARRIER); // a roof first: the ground above is full of gravel, which fell in and bridged the moat
+                for (int y = 2; y <= 11; y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.AIR);
                 }
             }
         }
@@ -7670,7 +7727,8 @@ public final class CloneGameTests {
         b.setAiEnabled(true);
         h.succeedWhen(() -> {
             h.assertTrue(b.controller().itemAid().given >= 1, "the friend brought it (" + b.controller().itemAid().state() + " " + b.controller().optionLog + ")");
-            h.assertTrue(a.getInventory().countItem(Items.IRON_PICKAXE) >= 1, "and the digger holds the iron pickaxe now");
+            a.setAiEnabled(true); // (the friend, off to its next job, may shove it away from the gift: awake, it goes back for it)
+            h.assertTrue(a.getInventory().countItem(Items.IRON_PICKAXE) >= 1, "and the digger holds the iron pickaxe now (" + a.distanceTo(b) + " from the friend, " + a.controller().optionLog + ")");
             finish(h, a, b);
         });
     }

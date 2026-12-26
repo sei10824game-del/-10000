@@ -320,7 +320,7 @@ public final class Motor {
         return false;
     }
 
-    private boolean deadlyDropAhead(float yaw, float zza, float xxa) {
+    private boolean deadlyDropAhead(float yaw, float zza, float xxa, double slide) {
         if (com.rlclones.clone.BodyTraits.of(self).fallImmune()) {
             return false;
         }
@@ -340,6 +340,17 @@ public final class Motor {
         for (double ahead : new double[]{0.5, 0.9}) {
             if (dropAt(self.getX() + mx * ahead, self.getZ() + mz * ahead) >= 4 + (self.getHealth() > 10 ? 1 : 0)) {
                 return true;
+            }
+        }
+        // brushing along a wall: the way the wall lets us slide counts too, slide blocks of it
+        Vec3 v = self.getDeltaMovement();
+        if (self.horizontalCollision && (v.x == 0) != (v.z == 0)) {
+            double sx = v.x == 0 ? 0 : mx;
+            double sz = v.z == 0 ? 0 : mz;
+            for (double ahead = 0.5; ahead <= slide; ahead += 0.4) {
+                if (dropAt(self.getX() + sx * ahead, self.getZ() + sz * ahead) >= 4 + (self.getHealth() > 10 ? 1 : 0)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -1790,7 +1801,7 @@ public final class Motor {
             hazardBrakes++;
         }
         if (!sneak && !daring && self.onGround() && !self.isInWater() && (Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f)
-                && deadlyDropAhead(newYaw, zza, xxa)) {
+                && deadlyDropAhead(newYaw, zza, xxa, 0.9)) {
             // a deadly drop right in front: crouch like a careful player, so the feet cannot slip over the edge
             sneak = true;
             edgeSneaks++;
@@ -1820,7 +1831,10 @@ public final class Motor {
         boolean moving = Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f;
         if (moving && self.horizontalCollision && self.onGround() && !noHop) {
             openDoorAhead();
-            jump = true;
+            if (daring || !deadlyDropAhead(newYaw, zza, xxa, self.isSprinting() ? 4.6 : 1.3)) { // (as far as a hop carries)
+                // (brushing along a wall at a deadly edge: in the air crouching holds nobody back)
+                jump = true;
+            }
         }
         if (self.isInLava()) {
             jump = true;
