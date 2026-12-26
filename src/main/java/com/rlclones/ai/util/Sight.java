@@ -35,9 +35,12 @@ public final class Sight {
             }
             int x = pos.getX() >> 4, z = pos.getZ() >> 4;
             if (walk.chunk == null || walk.x != x || walk.z != z) {
-                walk.chunk = level.getChunk(x, z);
+                walk.chunk = level.getChunkSource().getChunkNow(x, z);
                 walk.x = x;
                 walk.z = z;
+            }
+            if (walk.chunk == null) {
+                return null; // not made yet: nothing to be seen there (asking for it would stop the server until it is)
             }
             BlockState state = walk.chunk.getBlockState(pos);
             if (state.isAir()) {

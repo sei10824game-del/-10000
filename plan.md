@@ -814,7 +814,7 @@ R-60(小さく独立)→ R-59(土台)→ R-54 → R-58(縦坑・松明)→ R-55 
   3. run ごとに入れ替わって落ちるテスト(最近: `clonesraiseshields`、`usesexistingbrewingstand`、`setstntoffwithflintandsteel`、`huntsfishinthewater`、`buildsachickenpenandthrowseggsin`、`cullsthesurplusbutnotapet`、`cutsthefootofatreehiddenbyleaves`)。今回の変更との関係は未確認。軽量化(知覚の間引き)の副作用が疑わしければ `Perception.FAR_EVERY` を 1 にして比べる。
   4. 軽量化の続き: 戦略(経路探索 14〜30µs)、知覚の探索と視線判定。12体で `SOAK-PROF` が出る。
   5. 未実装: 村での拠点づくりの先。
-- 注意: ソークは `soak.flag` があると push のたびに走る(12体・72000tick、約25分)。人数や tick を変えて測るときは、測定後に必ず元(1行目の文のみ+空)へ戻す。
+- 注意: ソークは `soak.flag` があると push のたびに走る(12体・24000tick・実時間と同じ速さで約20分)。人数や tick を変えて測るときは、測定後に必ず元(1行目の文のみ+空)へ戻す。
 - サブエージェント(Agent ツール)がこのセッションの途中から使えなくなった。使えるなら設計・難デバッグは Opus に委任(`CLAUDE.md`)。
 
 ### 68. 引き継ぎ(2026-10-22 後半、run 39849029483 時点)

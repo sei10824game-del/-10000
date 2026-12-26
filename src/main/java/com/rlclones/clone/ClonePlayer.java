@@ -126,6 +126,33 @@ public class ClonePlayer extends ServerPlayer {
         restsOn = under;
     }
 
+    /** Chunks around this clone kept alive while it stands in one, -1 = in none (CloneTicketMixin). */
+    public int chunkTicket = -1;
+
+    private long madeAround;
+    private net.minecraft.world.level.Level madeIn;
+
+    /**
+     * A human who comes to new country waits behind "Loading terrain". A clone began to think at once, and each look at a chunk that was still being made
+     * stopped the whole server until it was. Two chunks around it have to be there (they stay: its ticket moves with it, so this is asked once a chunk).
+     */
+    private boolean landIsThere() {
+        var here = chunkPosition();
+        if (chunkTicket < 1 || madeIn == level() && madeAround == here.toLong()) {
+            return true;
+        }
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (serverLevel().getChunkSource().getChunkNow(here.x + dx, here.z + dz) == null) {
+                    return false;
+                }
+            }
+        }
+        madeIn = level();
+        madeAround = here.toLong();
+        return true;
+    }
+
     private int poseInputs = -1;
 
     /** Two collision checks every tick to see whether the body still fits: for a clone only when it moved to another block or does something else (and every fourth tick). */
@@ -163,7 +190,11 @@ public class ClonePlayer extends ServerPlayer {
         super.tick();
         if (this.isAlive() && !this.isRemoved()) {
             try {
-                if (aiEnabled) {
+                if (aiEnabled && !landIsThere()) {
+                    this.zza = 0;
+                    this.xxa = 0;
+                    this.setJumping(isInWater() || isInLava()); // (it can take half a minute: head above water)
+                } else if (aiEnabled) {
                     controller.tick();
                 } else {
                     controller.passiveTick();

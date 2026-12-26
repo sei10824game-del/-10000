@@ -30,7 +30,10 @@ public final class SectionPresence {
             return target.test(level.getBlockState(pos));
         int index = (z * height + y) * width + x;
         if (presence[index] == 0) {
-            var chunk = level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+            var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+            if (chunk == null) {
+                return false; // not made yet: asking for it would stop the server until it is
+            }
             var section = chunk.getSection(chunk.getSectionIndex(pos.getY()));
             presence[index] = (byte) (section.maybeHas(target) ? 2 : 1);
             sectionChecks++;

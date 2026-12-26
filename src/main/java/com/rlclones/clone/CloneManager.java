@@ -1117,7 +1117,7 @@ public final class CloneManager {
                 double d = 24 + rnd.nextDouble() * 24;
                 int x = c.getBlockX() + (int) (Math.cos(a) * d);
                 int z = c.getBlockZ() + (int) (Math.sin(a) * d);
-                if (!level.hasChunk(x >> 4, z >> 4)) {
+                if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) {
                     continue;
                 }
                 var pos = new net.minecraft.core.BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);

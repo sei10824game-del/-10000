@@ -86,7 +86,7 @@ public final class TerrainSections {
         int lowY=Math.max(min.getY(),level.getMinBuildHeight()),highY=Math.min(max.getY(),level.getMaxBuildHeight()-1);
         if(lowY>highY)return List.of();
         for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++) {
-            var chunk=level.getChunk(sx,sz,ChunkStatus.FULL,false);
+            var chunk=level.getChunkSource().getChunkNow(sx,sz);
             if(chunk==null)continue;
             for(int sy=lowY>>4;sy<=highY>>4;sy++) {
                 var section=chunk.getSection(chunk.getSectionIndex(sy<<4));
@@ -104,17 +104,14 @@ public final class TerrainSections {
             state -> state.getBlock() instanceof LeavesBlock && state.hasProperty(LeavesBlock.PERSISTENT)
                     && !state.getValue(LeavesBlock.PERSISTENT);
 
-    /** Null means use the original world traversal (e.g. an unloaded column).
+    /** A column that is not there yet counts as bare: asking the world for it would stop the server until it is made, and the question comes again anyway.
      * No long-lived cache: consult the live section palette on every query. */
-    public static Boolean naturalLeavesInLoadedBox(Level level,BlockPos min,BlockPos max) {
+    public static boolean naturalLeavesInLoadedBox(Level level,BlockPos min,BlockPos max) {
         int lowY=Math.max(min.getY(),level.getMinBuildHeight()),highY=Math.min(max.getY(),level.getMaxBuildHeight()-1);
         if(lowY>highY)return false;
-        // Never replace a potentially loading world lookup with a missing-chunk assumption.
-        for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++)
-            if(!(level.getChunk(sx,sz,ChunkStatus.FULL,false) instanceof LevelChunk))return null;
         for(int sx=min.getX()>>4;sx<=max.getX()>>4;sx++)for(int sz=min.getZ()>>4;sz<=max.getZ()>>4;sz++) {
-            var chunk=level.getChunk(sx,sz,ChunkStatus.FULL,false);
-            if(!(chunk instanceof LevelChunk))return null;
+            var chunk=level.getChunkSource().getChunkNow(sx,sz); // (getChunk(..., false) waits as well, when the chunk is on its way)
+            if(chunk==null)continue;
             int ox=sx<<4,oz=sz<<4;
             int minX=Math.max(min.getX(),ox),maxX=Math.min(max.getX(),ox+15);
             int minZ=Math.max(min.getZ(),oz),maxZ=Math.min(max.getZ(),oz+15);

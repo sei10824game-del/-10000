@@ -641,6 +641,10 @@ public final class CloneController {
     /** Ticks this clone's mind has run (since it was summoned / respawned). */
     private long ticksLived;
 
+    public long ticksLived() {
+        return ticksLived;
+    }
+
     private long lastThought = Long.MIN_VALUE;
     /** Ticks this thought answers for: 1, and one more for each it went on without. */
     private int passed = 1;
@@ -5535,7 +5539,8 @@ public final class CloneController {
             double dist = hungry ? 60 + random.nextDouble() * 70 : 24 + random.nextDouble() * 40;
             double x = self.getX() + Math.cos(angle) * dist;
             double z = self.getZ() + Math.sin(angle) * dist;
-            int surface = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(x), Mth.floor(z));
+            boolean made = level.getChunkSource().getChunkNow(Mth.floor(x) >> 4, Mth.floor(z) >> 4) != null; // (asking a chunk that is not would stop the server until it is)
+            double surface = made ? level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(x), Mth.floor(z)) : self.getY();
             double y = Math.abs(surface - self.getY()) > 12 ? self.getY() : surface;
             long chunk = ChunkPos.asLong(Mth.floor(x) >> 4, Mth.floor(z) >> 4);
             double score = (visitedChunks.contains(chunk) ? 0 : 1) + (WORLD_VISITED.contains(chunk) ? 0 : 1.5) + random.nextDouble() * 0.5 - (persona.avoids(new Vec3(x, y, z)) ? 2 : 0);

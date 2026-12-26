@@ -27,6 +27,7 @@ public final class Config {
     public static final ForgeConfigSpec.DoubleValue ANIMAL_CAP_PER_CLONE;
     public static final ForgeConfigSpec.BooleanValue ALLOW_BLOCK_PLACING;
     public static final ForgeConfigSpec.BooleanValue CLONES_BLOCK_NIGHT_SKIP;
+    public static final ForgeConfigSpec.IntValue CLONE_SIMULATION;
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
@@ -62,6 +63,7 @@ public final class Config {
         b.pop();
 
         b.push("performance");
+        CLONE_SIMULATION = b.comment("Chunks around a clone in which the world goes on (mobs, growth), at most the server's simulation distance. Two more are loaded: with 6 that is as far as a clone sees (128 blocks). Humans keep the server's distance. Most of what a clone costs is this.").defineInRange("cloneSimulationDistance", 6, 2, 32);
         PARALLEL_BRAIN_SAVE = b.comment("Compress detached brain snapshots on up to four workers. World and learning updates stay on the server thread.").define("parallelBrainSave", true);
         b.pop();
         SPEC = b.build();

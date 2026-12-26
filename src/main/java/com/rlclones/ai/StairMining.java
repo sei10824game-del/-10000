@@ -348,7 +348,7 @@ public final class StairMining {
             double r = 14 + self.getRandom().nextDouble() * 14;
             int x = from.getX() + (int) Math.round(Math.cos(a) * r);
             int z = from.getZ() + (int) Math.round(Math.sin(a) * r);
-            if (!level.hasChunk(x >> 4, z >> 4)) {
+            if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) {
                 continue;
             }
             int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);

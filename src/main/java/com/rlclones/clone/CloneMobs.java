@@ -345,7 +345,7 @@ public final class CloneMobs {
                 continue;
             }
             if (body == null) {
-                if (soul.level() instanceof ServerLevel l && raw == null && !l.isPositionEntityTicking(soul.blockPosition())) {
+                if (soul.level() instanceof ServerLevel l && raw == null && (!l.isPositionEntityTicking(soul.blockPosition()) || putAway(e.getValue(), soul, l))) {
                     continue; // (the body's chunk is not loaded: wait)
                 }
                 it.remove();
@@ -481,6 +481,13 @@ public final class CloneMobs {
     public static Mob bodyOf(net.minecraft.world.entity.player.Player p) {
         Mob m = rawBody(p);
         return m != null && m.isAlive() ? m : null;
+    }
+
+    /** Not dead: saved with a chunk that was not there yet when it got to it (a soul in flight over new country). It comes back when that chunk's creatures are read. */
+    private static boolean putAway(Mob body, ClonePlayer soul, ServerLevel level) {
+        BlockPos at = body.blockPosition();
+        return body.getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK && body.level() == level && body.distanceTo(soul) < 128
+                && !(level.isPositionEntityTicking(at) && level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.asLong(at)));
     }
 
     /**

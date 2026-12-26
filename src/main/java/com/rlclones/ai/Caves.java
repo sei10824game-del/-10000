@@ -35,7 +35,7 @@ public final class Caves {
             double d = 12 + random.nextDouble() * 24;
             int x = Mth.floor(p.getX() + Math.cos(a) * d);
             int z = Mth.floor(p.getZ() + Math.sin(a) * d);
-            if (!level.hasChunk(x >> 4, z >> 4)) {
+            if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) { // (hasChunk also says yes to one that is still being made)
                 continue;
             }
             int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
@@ -126,7 +126,7 @@ public final class Caves {
             double d = 14 + random.nextDouble() * 46;
             int x = Mth.floor(p.getX() + Math.cos(a) * d);
             int z = Mth.floor(p.getZ() + Math.sin(a) * d);
-            if (!level.hasChunk(x >> 4, z >> 4)) {
+            if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) { // (hasChunk also says yes to one that is still being made)
                 continue;
             }
             int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);

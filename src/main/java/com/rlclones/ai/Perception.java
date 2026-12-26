@@ -538,15 +538,7 @@ public final class Perception {
             top = top.above();
         }
         BlockPos min=pos.offset(-2,0,-2),max=top.offset(2,5,2);
-        Boolean indexed=com.rlclones.ai.util.TerrainSections.naturalLeavesInLoadedBox(level,min,max);
-        if(indexed!=null)return indexed;
-        for (BlockPos p : BlockPos.betweenClosed(min,max)) {
-            BlockState s = level.getBlockState(p);
-            if (s.getBlock() instanceof LeavesBlock && s.hasProperty(LeavesBlock.PERSISTENT) && !s.getValue(LeavesBlock.PERSISTENT)) {
-                return true;
-            }
-        }
-        return false;
+        return com.rlclones.ai.util.TerrainSections.naturalLeavesInLoadedBox(level,min,max);
     }
 
     /** Food growing or stored in the open: a ripe crop, a ripe sweet berry bush, a melon, a hay bale (villages, wild patches). */

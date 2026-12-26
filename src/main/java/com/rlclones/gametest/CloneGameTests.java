@@ -525,16 +525,18 @@ public final class CloneGameTests {
     }
 
     /** Summoned where nothing is loaded yet: the level does not list the body for a while, which is not the same as the body being gone. */
-    @GameTest(template = ARENA, timeoutTicks = 300, batch = "clonemobs")
+    @GameTest(template = ARENA, timeoutTicks = 12000, batch = "clonemobs")
     public static void aCloneMobSummonedFarAwayKeepsItsSoul(GameTestHelper h) {
         var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.COW, h.absoluteVec(new net.minecraft.world.phys.Vec3(7.5, 0, 3000.5)).with(net.minecraft.core.Direction.Axis.Y, 310)); // (high in the air: still falling when the test ends)
         ClonePlayer soul = com.rlclones.clone.CloneMobs.soulOf(body);
         soul.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 6000, 0));
-        h.succeedWhen(() -> {
+        h.onEachTick(() -> h.assertTrue(soul.isAlive() && !soul.isRemoved(), "the soul lives on, body or no body"));
+        h.succeedWhen(() -> { // (tests run many ticks a second, the land is made no faster for it)
             h.assertTrue(soul.isAlive() && !soul.isRemoved() && h.getTick() > 60, "the soul lives on");
-            h.assertTrue(com.rlclones.clone.CloneMobs.bodyOf(soul) == body && body.isAlive(), "and has its body");
+            var now = com.rlclones.clone.CloneMobs.bodyOf(soul); // (another object when it was saved and read again on the way)
+            h.assertTrue(now != null && now.isAlive() && now.getUUID().equals(body.getUUID()), "and has its body");
             CloneManager.get(h.getLevel().getServer()).remove(soul, true, net.minecraft.network.chat.Component.literal("test finished"));
-            body.discard();
+            now.discard();
         });
     }
 
@@ -2450,6 +2452,79 @@ public final class CloneGameTests {
                 h.setBlock(new BlockPos(x, 1, z), Blocks.WATER);
             }
         }
+    }
+
+    /** Put down in country that is not made yet, a clone waits for it, as a human does behind "Loading terrain": looking at it would stop the server. */
+    @GameTest(template = ARENA, timeoutTicks = 30000, batch = "r20land")
+    public static void waitsForTheLandToBeThere(GameTestHelper h) {
+        var level = h.getLevel();
+        var players = level.getServer().getPlayerList();
+        int before = players.getSimulationDistance();
+        players.setSimulationDistance(10);
+        players.setViewDistance(10);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        BlockPos home = c.blockPosition();
+        c.setAiEnabled(true);
+        c.setNoGravity(true);
+        c.teleportTo(level, 66008.5, 200, 66008.5, 0f, 0f);
+        level.getChunkSource().move(c);
+        var at = c.chunkPosition();
+        long[] lived = {c.controller().ticksLived(), 0};
+        h.onEachTick(() -> {
+            boolean made = true;
+            for (int i = 0; i < 25; i++) {
+                made &= level.getChunkSource().getChunkNow(at.x + i % 5 - 2, at.z + i / 5 - 2) != null;
+            }
+            if (!made && lived[1] == 0) {
+                h.assertTrue(c.controller().ticksLived() == lived[0], "no thoughts before the land is there");
+            } else if (lived[1]++ > 5) {
+                h.assertTrue(c.controller().ticksLived() > lived[0], "it is there: on with it");
+                players.setSimulationDistance(before);
+                players.setViewDistance(0);
+                c.setPos(Vec3.atBottomCenterOf(home));
+                finish(h, c);
+                h.succeed();
+            }
+        });
+    }
+
+    /** A clone keeps the world going for 6 chunks around, not for all that a client could draw; a human in the same chunk still gets the lot, and takes it away again. */
+    @GameTest(template = ARENA, timeoutTicks = 30000, batch = "r20chunks")
+    public static void holdsOnlyTheChunksItNeeds(GameTestHelper h) {
+        var level = h.getLevel();
+        var players = level.getServer().getPlayerList();
+        int before = players.getSimulationDistance();
+        players.setSimulationDistance(10);
+        players.setViewDistance(10);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        BlockPos home = c.blockPosition();
+        c.setNoGravity(true);
+        c.teleportTo(level, 64008.5, 200, 64008.5, 0f, 0f);
+        level.getChunkSource().move(c);
+        var chunks = level.getChunkSource().chunkMap.getDistanceManager();
+        var at = net.minecraft.core.SectionPos.of(c);
+        java.util.function.IntPredicate alive = d -> chunks.inEntityTickingRange(net.minecraft.world.level.ChunkPos.asLong(at.x() + d, at.z()));
+        java.util.function.IntPredicate spawns = d -> chunks.hasPlayersNearby(net.minecraft.world.level.ChunkPos.asLong(at.x() + d, at.z()));
+        var human = net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(level);
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(alive.test(6) && !alive.test(7), "alone: 6 chunks (" + c.chunkTicket + ")");
+            h.assertTrue(spawns.test(6) && !spawns.test(7), "monsters spawn, and are counted, there and no further");
+            chunks.addPlayer(at, human);
+        });
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(alive.test(10) && spawns.test(8), "with a human beside it: 10, and monsters as far as ever");
+            chunks.removePlayer(at, human);
+        });
+        h.runAfterDelay(60, () -> h.assertTrue(alive.test(6) && !alive.test(7) && spawns.test(6) && !spawns.test(7), "the human has gone: 6 again"));
+        java.util.function.IntPredicate held = d -> level.getChunkSource().hasChunk(at.x() + d, at.z());
+        h.succeedWhen(() -> { // (they come one after another)
+            h.assertTrue(h.getTick() > 61 && held.test(8) && held.test(-8), "8 are to be loaded: as far as it sees");
+            h.assertTrue(!held.test(9) && !held.test(-9), "9 are not (a player's would be)");
+            players.setSimulationDistance(before);
+            players.setViewDistance(0);
+            c.setPos(Vec3.atBottomCenterOf(home));
+            finish(h, c);
+        });
     }
 
     @GameTest(template = ARENA, timeoutTicks = 1200, batch = "boat")
@@ -7729,7 +7804,7 @@ public final class CloneGameTests {
         return java.nio.file.Files.exists(game.resolve("soak.flag")) || game.getParent() != null && java.nio.file.Files.exists(game.getParent().resolve("soak.flag"));
     }
 
-    /** The first line of soak.flag that has this form: "clones N" (how many the soak starts), N (ticks), "linked" (the learning link on); null = none. */
+    /** The first line of soak.flag that has this form: "clones N" (how many the soak starts), N (ticks), "linked" (the learning link on); "spread" (600 blocks between them at the start: what chunks cost); "rushed" (no waiting for the clock); null = none. */
     private static String soakLine(String form) {
         java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
         for (java.nio.file.Path dir : new java.nio.file.Path[]{game, game.getParent()}) {
@@ -8868,8 +8943,9 @@ public final class CloneGameTests {
         List<String> names = new ArrayList<>();
         final int soakClones = soakClones();
         for (int i = 0; i < soakClones; i++) {
-            int x = site.getX() + (i % 4) * 3;
-            int z = site.getZ() + (i / 4) * 3;
+            int apart = soakLine("spread") != null ? 600 : 3;
+            int x = site.getX() + (i % 4) * apart;
+            int z = site.getZ() + (i / 4) * apart;
             level.getChunk(x >> 4, z >> 4); // (the soak area spans chunks: one not generated yet has no ground - the clone there fell out of the world, run after run)
             int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             ClonePlayer c = manager(h).summon(null, level, new Vec3(x + 0.5, y, z + 0.5), i * 60f);
@@ -8893,7 +8969,14 @@ public final class CloneGameTests {
         java.util.Map<String, Integer> nones = new java.util.TreeMap<>();
         int[] tick = {0};
         SoakProbe probe = new SoakProbe();
-        h.onEachTick(() -> {
+        final boolean rushed = soakLine("rushed") != null;
+        long[] due = {System.nanoTime()};
+        h.startSequence().thenExecuteFor(total + 200, () -> { // (onEachTick puts every tick of the hour into a timetable that is read through each tick: 5 ms)
+            // as fast as a real server and no faster: the land is made by other threads, and a soak at ten times the speed outran it (clones that waited, saw nothing, found no tree)
+            due[0] = Math.max(System.nanoTime(), due[0] + 50_000_000L);
+            if (!rushed) {
+                level.getServer().managedBlock(() -> System.nanoTime() >= due[0]);
+            }
             tick[0]++;
             try {
                 probe.tick(tick[0], names.size());
@@ -8946,6 +9029,8 @@ public final class CloneGameTests {
                     RLClones.LOGGER.info(sb.toString());
                 }
                 if (tick[0] == total) {
+                    level.getServer().getPlayerList().setViewDistance(0); // (as the tests after this one know it)
+                    level.getServer().getPlayerList().setSimulationDistance(0);
                     for (String n : names) {
                         var m = first.getOrDefault(n, java.util.Map.of());
                         ClonePlayer live = manager(h).byName(n);
