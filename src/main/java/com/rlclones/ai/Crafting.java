@@ -941,6 +941,9 @@ public final class Crafting {
         if (satisfied(p, forced)) {
             forced = null;
         }
+        if (forced == null && tierOf(p, PickaxeItem.class) < 0) {
+            forced = pickaxeUpgrade(p); // none left (it broke down in the tunnel): before a furnace, torches and the rest (soak: 18 raw iron in the bag, a furnace planned, no pickaxe for 6000 ticks)
+        }
         if (forced instanceof PickaxeItem || forced instanceof ArmorItem) {
             wanted = List.of(forced); // a pickaxe for the mining at hand: nothing else may eat up its materials
         } else if (furnaceWanted(p)) {
@@ -1744,7 +1747,8 @@ public final class Crafting {
                 BlockPos wall = feet.relative(Direction.from2DDataValue(i & 3));
                 BlockState st = level.getBlockState(wall);
                 if (solidFull(level, wall) && !(i < 4 ? stairSpaceWide(level, wall) : bases().isStairLine(level.dimension(), wall)) && !bases().isStairTread(level.dimension(), wall) && st.getDestroySpeed(level, wall) >= 0 && !st.hasBlockEntity() && quietBehind(level, wall)
-                        && (!st.requiresCorrectToolForDrops() || Equipment.bestToolSlot(self, st) >= 0)) {
+                        && (!st.requiresCorrectToolForDrops() || Equipment.bestToolSlot(self, st) >= 0
+                        || i >= 4 && st.getDestroySpeed(level, wall) <= 3f && !st.is(Tags.Blocks.ORES))) { // (stone by hand: 8 seconds, and the only way to a new pickaxe when the last one broke down here)
                     niche = wall.immutable();
                 }
             }

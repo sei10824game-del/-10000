@@ -2657,7 +2657,7 @@ public final class CloneController {
                 return;
             }
         }
-        if ((option == Option.STAIRS || option == Option.SHAFT) && !hasPickFor(null) && toolUp(null)) {
+        if ((option == Option.STAIRS && !stairs.isAscending() || option == Option.SHAFT) && !hasPickFor(null) && toolUp(null)) { // (walking up needs none: called off, it stayed down there without wood for the rest of the soak)
             finishOption(false); // digging down by hand: a pickaxe first
             return;
         }
@@ -2749,7 +2749,8 @@ public final class CloneController {
         } else if (deepSince < 0) {
             deepSince = now;
         }
-        if ((hungryNoFood() || deepSince >= 0 && now - deepSince > 3000) && now >= ascentRetryAt && !self.level().canSeeSky(self.blockPosition().above())
+        boolean noPickToBeHad = deepSince >= 0 && now - deepSince > 200 && !hasPickFor(null) && Crafting.pickaxeUpgrade(self) == null; // the wood for one is up there
+        if ((hungryNoFood() || noPickToBeHad || deepSince >= 0 && now - deepSince > 3000) && now >= ascentRetryAt && !self.level().canSeeSky(self.blockPosition().above())
                 && self.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, self.getBlockX(), self.getBlockZ()) - self.getBlockY() > 8) {
             ascentRetryAt = now + 400;
             if (stairs.beginAscent() || stairs.beginDigUp()) { // (a known staircase first; else a way is dug up through the rock)

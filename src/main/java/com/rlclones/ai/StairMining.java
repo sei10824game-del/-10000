@@ -553,7 +553,7 @@ public final class StairMining {
         stuck = 0;
         lastFeet = self.blockPosition();
         motor.resetStuck();
-        debug = "hungry down here: up to " + s.top.toShortString();
+        debug = "nothing for us down here: up to " + s.top.toShortString();
         return true;
     }
 

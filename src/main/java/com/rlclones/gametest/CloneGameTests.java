@@ -3610,7 +3610,42 @@ public final class CloneGameTests {
         tableInATunnel(h, true);
     }
 
+    /** The last pickaxe broke at the foot of the stairs: the hole for the table is dug by hand, and a new one is made. */
+    @GameTest(template = ARENA, timeoutTicks = 700, batch = "r19niche3")
+    public static void makesANewPickaxeWhereTheLastOneBroke(GameTestHelper h) {
+        tableInATunnel(h, true, false);
+    }
+
+    /** No pickaxe and nothing to make one from down here: up the stairs, to the trees. */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "r19up")
+    public static void walksUpForWoodWithoutAPickaxe(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(2, 2, 5), new BlockPos(13, 14, 9))) {
+            h.setBlock(p, p.getX() >= 12 && p.getY() >= 7 ? Blocks.AIR : Blocks.STONE);
+        }
+        BlockPos top = new BlockPos(11, 9, 7);
+        for (int i = 0; i <= 7; i++) {
+            for (int y = 0; y <= 2; y++) {
+                h.setBlock(top.west(i).below(i).above(y), Blocks.AIR);
+            }
+        }
+        var s = com.rlclones.clone.Bases.get(h.getLevel().getServer()).addStaircase(h.getLevel().dimension(), h.absolutePos(top), net.minecraft.core.Direction.WEST);
+        s.end = h.absolutePos(top.west(7).below(7));
+        ClonePlayer c = clone(h, 4.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getY() >= h.absolutePos(top).getY() - 1.1, "up the stairs (at " + h.relativePos(c.blockPosition()).toShortString() + " " + c.controller().stairs().debug + " " + c.controller().optionLog + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
     private static void tableInATunnel(GameTestHelper h, boolean stairs) {
+        tableInATunnel(h, stairs, true);
+    }
+
+    private static void tableInATunnel(GameTestHelper h, boolean stairs, boolean pickaxe) {
         clearBases(h);
         if (stairs) {
             BlockPos top = h.absolutePos(new BlockPos(7, 3, 8));
@@ -3621,7 +3656,7 @@ public final class CloneGameTests {
         }
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
         for (int i = 0; i < 9; i++) {
-            c.getInventory().setItem(i, new ItemStack(i == 0 ? Items.WOODEN_PICKAXE : Items.DIRT));
+            c.getInventory().setItem(i, new ItemStack(i == 0 && pickaxe ? Items.WOODEN_PICKAXE : Items.DIRT));
         }
         c.getInventory().setItem(20, new ItemStack(Items.CRAFTING_TABLE));
         c.getInventory().setItem(21, new ItemStack(Items.COBBLESTONE, 3));
