@@ -465,24 +465,34 @@ public final class Farming {
     }
 
     public Status tick() {
+        return tick(1);
+    }
+
+    /** @param passed ticks since the last call: more than one when the clone went on without a thought in between */
+    public Status tick(int passed) {
         ServerLevel level = self.serverLevel();
-        if (++ticks > 2400) {
+        ticks += passed;
+        if (ticks > 2400) {
             reset();
             return Status.DONE;
         }
         if (collect > 0) {
             // Grass drops can scatter away from the original block, and vanilla pickup takes time.
             // Follow a nearby visible seed entity rather than waiting over an empty block.
-            collect--;
+            collect = Math.max(0, collect - passed);
             if (job == Job.SEEDS) {
                 if (seedCount() > seedsBeforeCollect) {
                     collect = 0;
                 } else {
                     if (seedDrop == null || !seedDrop.isAlive()) {
                         if ((collect & 3) == 0 || seedDrop != null) seedDrop = nearbySeedDrop(level);
+                        if (seedDrop == null && collect < 50) {
+                            collect = 0; // (most grass drops nothing: on to the next one, not three seconds over an empty spot)
+                        }
                     }
-                    Vec3 goal = seedDrop != null && seedDrop.isAlive() ? seedDrop.position() : Vec3.atBottomCenterOf(target);
-                    motor.navigate(goal, 0.1, false);
+                    if (seedDrop != null) {
+                        motor.navigate(seedDrop.position(), 0.1, false);
+                    }
                 }
             } else {
                 motor.navigate(Vec3.atBottomCenterOf(target), 0.3, false);

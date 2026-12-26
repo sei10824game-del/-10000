@@ -1218,6 +1218,28 @@ public final class CloneGameTests {
         });
     }
 
+    /** A husk whose attack begins anew swings again at once, at one who cannot be hurt yet: that does not make it an enemy that hits every eight ticks. */
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void aSwingThatCannotHurtIsNoMeasureOfThePace(GameTestHelper h) {
+        ClonePlayer observer = clone(h, 2.5, 7.5, -90f, false);
+        ClonePlayer victim = clone(h, 11.5, 7.5, 90f, false);
+        Husk husk = h.spawn(EntityType.HUSK, new Vec3(9.5, 2, 7.5));
+        husk.setNoAi(true);
+        int[] swings = {5, 13, 33}; // (hurts, cannot hurt, hurts)
+        for (int at : swings) {
+            h.runAfterDelay(at, () -> {
+                victim.invulnerableTime = at == 13 ? 12 : 0;
+                observer.controller().observeMelee(husk, victim, 3f);
+            });
+        }
+        h.runAfterDelay(34, () -> {
+            double cd = observer.getCloneBrain().knowledge("minecraft:husk").meleeCooldown.get();
+            h.assertTrue(cd == 20, "one blow in twenty ticks: " + cd);
+            finish(h, observer, victim);
+            h.succeed();
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 600)
     public static void imitatesOtherAgents(GameTestHelper h) {
         ClonePlayer observer = clone(h, 2.5, 7.5, -90f, false);
@@ -7243,8 +7265,8 @@ public final class CloneGameTests {
             }
             try {
                 for (String line : java.nio.file.Files.readAllLines(dir.resolve("soak.flag"))) {
-                    if (line.trim().matches("clones \\d{1,3}")) {
-                        return Math.max(1, Math.min(400, Integer.parseInt(line.trim().substring(7))));
+                    if (line.trim().matches("clones \\d{1,4}")) {
+                        return Math.max(1, Math.min(2000, Integer.parseInt(line.trim().substring(7))));
                     }
                 }
             } catch (java.io.IOException | RuntimeException ignored) {
@@ -7498,6 +7520,89 @@ public final class CloneGameTests {
             h.assertTrue(logsLeft(h).replace("y2 ", "").isEmpty() && c.controller().scaffoldsPlaced >= 1, "the tree cut but the top (scaffold up for the high logs), " + countBlocks(h, Blocks.OAK_LOG) + " left (scaffold "
                     + c.controller().scaffoldsPlaced + " y " + c.getY() + " dirt " + c.getInventory().countItem(Items.DIRT) + " " + c.controller().harvestDebug + " " + c.controller().optionLog + ") trace=" + c.controller().harvestTrace + " left=" + logsLeft(h) + " clone=" + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString());
             finish(h, c);
+        });
+    }
+
+    /** On a server that cannot keep up, clones think on one tick in four: the walk round a lava pool and the axe work go on in between, as fast and as safe as ever. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "pace")
+    public static void worksOnBetweenThoughtsOnASlowServer(GameTestHelper h) {
+        for (int x = 4; x <= 6; x++) {
+            for (int z = 4; z <= 10; z++) {
+                h.setBlock(new BlockPos(x, 0, z), Blocks.OBSIDIAN);
+                h.setBlock(new BlockPos(x, 1, z), Blocks.LAVA);
+            }
+        }
+        for (int y = 2; y <= 4; y++) {
+            h.setBlock(new BlockPos(9, y, 7), Blocks.OAK_LOG);
+        }
+        h.setBlock(new BlockPos(9, 5, 7), Blocks.OAK_LEAVES);
+        ClonePlayer red = clone(h, 12.5, 12.5, 0f, false);
+        red.setCloneTeam("red");
+        finish(h, red); // (there were teams once: with the last of them gone, clones are at peace again)
+        com.rlclones.clone.CloneManager.setPace(4);
+        ClonePlayer c = clone(h, 1.5, 7.5, -90f, false);
+        c.controller().forcedOption = opt("GATHER_WOOD");
+        c.setAiEnabled(true);
+        h.onEachTick(() -> {
+            if (c.isInLava()) {
+                h.fail("went into the lava at " + h.relativeVec(c.position()));
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(logsLeft(h).isEmpty(), "the tree cut (" + logsLeft(h) + ", " + c.controller().harvestDebug + ")");
+            h.assertTrue(c.controller().wentOn >= 20, "part of the work was done without a thought: " + c.controller().wentOn + " of " + h.getTick() + " ticks");
+            finish(h, c);
+        });
+    }
+
+    @net.minecraft.gametest.framework.AfterBatch(batch = "pace")
+    public static void paceBack(net.minecraft.server.level.ServerLevel level) {
+        com.rlclones.clone.CloneManager.setPace(1);
+    }
+
+    /** Standing still, a clone's collisions are not worked out every tick: the ground dug away under it, it falls all the same, at once. */
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void fallsAtOnceWhenTheGroundGoes(GameTestHelper h) {
+        BlockPos under = new BlockPos(7, 2, 7);
+        h.setBlock(under, Blocks.STONE);
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        Vec3 top = h.absoluteVec(new Vec3(7.5, 3, 7.5));
+        c.teleportTo(top.x, top.y, top.z);
+        h.runAfterDelay(41, () -> {
+            h.assertTrue(c.onGround() && c.getY() == top.y, "stands on the block (" + h.relativeVec(c.position()) + ")");
+            h.setBlock(under, Blocks.AIR);
+        });
+        h.runAfterDelay(44, () -> {
+            h.assertTrue(c.getY() < top.y - 0.05, "falls (" + h.relativeVec(c.position()) + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** Most grass drops nothing: half a second's look, then on to the next, not three seconds over an empty spot. */
+    @GameTest(template = ARENA, timeoutTicks = 100)
+    public static void goesOnWhenGrassDropsNothing(GameTestHelper h) {
+        BlockPos[] grass = {new BlockPos(9, 2, 7), new BlockPos(9, 2, 9)};
+        for (BlockPos g : grass) {
+            h.setBlock(g.below(), Blocks.GRASS_BLOCK);
+            h.setBlock(g, Blocks.GRASS);
+        }
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
+        c.getInventory().clearContent();
+        var farming = c.controller().farming();
+        farming.tick();
+        BlockPos first = farming.debug().contains("target=" + h.absolutePos(grass[0])) ? grass[0] : grass[1];
+        BlockPos second = first == grass[0] ? grass[1] : grass[0];
+        h.setBlock(first, Blocks.AIR); // (cut, and nothing fell)
+        h.onEachTick(() -> {
+            if (h.getTick() <= 20) {
+                farming.tick();
+            }
+        });
+        h.runAfterDelay(21, () -> {
+            h.assertTrue(farming.debug().contains("target=" + h.absolutePos(second)) || farming.grassCut > 0, "at the next grass by now: " + farming.debug());
+            finish(h, c);
+            h.succeed();
         });
     }
 

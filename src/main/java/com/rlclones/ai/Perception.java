@@ -96,6 +96,8 @@ public final class Perception {
     /** Those of them that are no players: a crowd remembers little but its own members, and foes, prey and items are looked for every tick. */
     private final List<Seen> others = new ArrayList<>();
     private final List<Seen> visible = new ArrayList<>();
+    /** Those in view that are no players. */
+    private final List<Seen> visibleOthers = new ArrayList<>();
     private long indexedVersion = -1;
     private final java.util.EnumMap<BlockKind, List<BlockPos>> blockIndex = new java.util.EnumMap<>(BlockKind.class);
     private final BlockMemory blocks = new BlockMemory();
@@ -166,6 +168,7 @@ public final class Perception {
         lastUpdate = now;
         ownThreats.tick = othersThreats.tick = Long.MIN_VALUE;
         visible.clear();
+        visibleOthers.clear();
         double range = maxRange();
         Level level = self.level();
         Vec3 eye = self.getEyePosition();
@@ -180,6 +183,8 @@ public final class Perception {
                 && (e instanceof LivingEntity || e instanceof ItemEntity || e instanceof PrimedTnt || e instanceof net.minecraft.world.entity.AreaEffectCloud
                 || isRetrievable(e));
         candidates.clear();
+        friends.clear();
+        crowd = level.players().size() > 24 && !com.rlclones.clone.ClonePlayer.playersFight();
         if (full) farSeen.clear();
         for (Entity e : level.getEntities(self, self.getBoundingBox().inflate(reach), wanted)) {
             var geometry = EntityGeometry.sample(e);
@@ -200,6 +205,11 @@ public final class Perception {
                 }
             }
         }
+        friends.sort();
+        for (int i = 0; i < friends.size(); i++) {
+            candidates.offer(friends.get(i), friends.get(i).distanceToSqr(eye));
+        }
+        friends.clear();
         candidates.sort();
         Prof.add(Prof.P_ENTITIES, pe);
         long pv = Prof.t();
@@ -224,6 +234,9 @@ public final class Perception {
             }
             s.visible = true;
             visible.add(s);
+            if (!(e instanceof net.minecraft.world.entity.player.Player)) {
+                visibleOthers.add(s);
+            }
         }
         candidates.clear();
         others.clear();
@@ -267,9 +280,13 @@ public final class Perception {
         Vec3 center = geometry.center();
         double radius = geometry.radius();
         if (inFov(eye, center, radius, eye.distanceTo(center))) {
-            candidates.offer(e, e.distanceToSqr(eye));
+            (crowd && e instanceof com.rlclones.clone.ClonePlayer ? friends : candidates).offer(e, e.distanceToSqr(eye));
         }
     }
+
+    /** In a big crowd the nearest few of our own are looked at, no more: they used up the whole budget of looks, and a monster behind them went unseen. */
+    private final NearestCandidates<Entity> friends = new NearestCandidates<>(16);
+    private boolean crowd;
 
     private static final double NEAR = 24.0;
     private static final int FAR_EVERY = 2;
@@ -543,7 +560,7 @@ public final class Perception {
     private static final java.util.concurrent.atomic.AtomicLong CLASSIFICATION_GENERATION=new java.util.concurrent.atomic.AtomicLong();
     private static final class KindCache {long generation=-1,hits,misses;final java.util.IdentityHashMap<BlockState,java.util.Optional<BlockKind>> values=new java.util.IdentityHashMap<>();}
     private static final ThreadLocal<KindCache> KINDS=ThreadLocal.withInitial(KindCache::new);
-    public static void invalidateClassifications(){CLASSIFICATION_GENERATION.incrementAndGet();com.rlclones.ai.util.TerrainSections.invalidate();}
+    public static void invalidateClassifications(){CLASSIFICATION_GENERATION.incrementAndGet();com.rlclones.ai.util.QuietBlocks.clear();com.rlclones.ai.util.TerrainSections.invalidate();}
     public static long classificationHits(){return KINDS.get().hits;}
     public static long classificationMisses(){return KINDS.get().misses;}
     /** Reuse immutable state classifications; position-dependent trees, hazards and discoveries remain live. */
@@ -592,6 +609,10 @@ public final class Perception {
         Level level = self.level();
         Vec3 eye = self.getEyePosition();
         BlockPos feet = self.blockPosition();
+        if (new com.rlclones.ai.util.SectionPresence(level, feet.offset(-radius, -3, -radius), feet.offset(radius, 2, radius),
+                st -> !st.isAir() && harmful.test(blockId(st))).none()) {
+            return;
+        }
         BlockState harmless = null;
         for (BlockPos p : BlockPos.betweenClosed(feet.offset(-radius, -3, -radius), feet.offset(radius, 2, radius))) {
             BlockState st = level.getBlockState(p);
@@ -761,6 +782,11 @@ public final class Perception {
 
     public List<Seen> visible() {
         return visible;
+    }
+
+    /** Everything in view except players and clones, nearest first. */
+    public List<Seen> visibleOthers() {
+        return visibleOthers;
     }
 
     public Collection<Seen> remembered() {

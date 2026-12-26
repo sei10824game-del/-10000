@@ -64,14 +64,17 @@ public final class AgentWatcher {
 
     public void update(long now) {
         int watched = 0;
+        // (a clone learns from what it sees itself: fewer to watch, eight for up to 50 of us and two from 200 on, only when the server cannot keep up)
+        int most = com.rlclones.clone.CloneManager.pace() > 1 ? Math.max(2, Math.min(MAX_WATCHED, 400 / self.level().players().size())) : MAX_WATCHED;
         seen.clear();
         float weight = (float) Config.get(Config.IMITATION_WEIGHT, 0.8);
         for (Perception.Seen s : perception.visible()) {
             if (!(s.entity instanceof ServerPlayer agent) || agent == self || agent.isSpectator()) {
                 continue;
             }
-            if (++watched > MAX_WATCHED) {
-                break; // (visible is nearest first: in a crowd of hundreds the nearest few are the ones worth learning from)
+            // (visible is nearest first: in a crowd of hundreds the nearest few are the ones worth learning from. A human is watched wherever he stands)
+            if (agent instanceof com.rlclones.clone.ClonePlayer && ++watched > most) {
+                continue;
             }
             seen.add(agent.getUUID());
             Trace t = traces.get(agent.getUUID());

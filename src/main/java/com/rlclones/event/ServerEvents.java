@@ -94,7 +94,7 @@ public final class ServerEvents {
             @Override
             protected void apply(Object prepared, net.minecraft.server.packs.resources.ResourceManager resources,
                                  net.minecraft.util.profiling.ProfilerFiller profiler) {
-                com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();
+                com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();com.rlclones.ai.Achievements.forgetAdvancements();
             }
         });
     }
@@ -118,7 +118,7 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         com.rlclones.ai.BlockClaims.forgetAll();com.rlclones.ai.Motor.clearSharedPaths();com.rlclones.ai.util.TerrainSections.clear();CloneManager.shutdown();com.rlclones.ai.TeamDefense.clear();com.rlclones.ai.ArmorCoop.clear();com.rlclones.ai.WorkReservations.clear();com.rlclones.clone.CloneMobs.forgetBodies();
-        com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();
+        com.rlclones.ai.Crafting.invalidateRecipes();com.rlclones.ai.Perception.invalidateClassifications();com.rlclones.ai.Achievements.forgetAdvancements();
         DAMAGE_TAKEN.clear();
         SHIELD_CHECKS.clear();
     }

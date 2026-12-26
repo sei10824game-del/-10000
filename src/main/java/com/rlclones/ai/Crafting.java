@@ -811,10 +811,25 @@ public final class Crafting {
     }
 
     /** Distinct items that can be crafted with {@code stack} as one of the ingredients (vanilla + modded recipes). */
+    private static List<Entry> usesFrom;
+    private static final java.util.Map<Item, List<ItemStack>> USES = new java.util.IdentityHashMap<>();
+
     public static List<ItemStack> usesOf(ServerPlayer p, ItemStack stack) {
+        List<Entry> recipes = index(p);
+        if (stack.isEmpty() || stack.hasTag()) {
+            return readUses(recipes, stack);
+        }
+        if (usesFrom != recipes) { // (other recipes: read anew)
+            usesFrom = recipes;
+            USES.clear();
+        }
+        return new ArrayList<>(USES.computeIfAbsent(stack.getItem(), i -> readUses(recipes, stack)));
+    }
+
+    private static List<ItemStack> readUses(List<Entry> recipes, ItemStack stack) {
         List<ItemStack> out = new ArrayList<>();
         java.util.Set<Item> seen = new java.util.HashSet<>();
-        for (Entry e : index(p)) {
+        for (Entry e : recipes) {
             if (e.result().isEmpty() || seen.contains(e.result().getItem()) || e.result().is(stack.getItem())) {
                 continue;
             }

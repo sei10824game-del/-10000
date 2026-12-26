@@ -619,7 +619,19 @@ public final class CloneController {
     public void tick() {
         long p0 = Prof.t();
         safeTrials.tick();
-        tickInner();
+        if (goesOn(now())) {
+            ticksLived++;
+            optionTicks++;
+            optionReward -= 0.005f;
+            passed++;
+            wentOn++;
+            lookBackTicks = Math.max(0, lookBackTicks - 1);
+            motor.goOn();
+        } else {
+            lastThought = now();
+            tickInner();
+            passed = 1;
+        }
         if (Prof.on) {
             Prof.add(Prof.TOTAL, p0);
             Prof.cloneTicks++;
@@ -628,6 +640,31 @@ public final class CloneController {
 
     /** Ticks this clone's mind has run (since it was summoned / respawned). */
     private long ticksLived;
+
+    private long lastThought = Long.MIN_VALUE;
+    /** Ticks this thought answers for: 1, and one more for each it went on without. */
+    private int passed = 1;
+    /** Ticks gone on without a thought (tests). */
+    public int wentOn;
+    /** A foe was heard out of sight: no going on without a thought until then. */
+    private long alarmUntil = Long.MIN_VALUE;
+    private long lastLook = Long.MIN_VALUE / 2;
+
+    /**
+     * When the server cannot keep up with a crowd (CloneManager.pace() over 1), a clone at peace goes on with its walk or its digging for a few ticks between two thoughts.
+     */
+    private boolean goesOn(long now) {
+        int pace = com.rlclones.clone.CloneManager.pace();
+        if (pace < 2 || lastThought == Long.MIN_VALUE) {
+            return false;
+        }
+        return !com.rlclones.clone.Pace.thinks(now + self.getId(), pace)
+                && calm && !escaping && ("strategy".equals(idleWhy) || "mining-commit".equals(idleWhy)) && now - lastThreatSeen > 40 && now > alarmUntil
+                && option != null && option != Option.FIGHT && option != Option.FLEE && option != Option.HUNT
+                && self.hurtTime == 0 && self.isAlive() && !self.isOnFire() && self.onGround() && !self.isInWater() && !self.isInLava()
+                && !self.isPassenger() && !self.isUsingItem() && !self.isCreative() && !ClonePlayer.playersFight()
+                && motor.steady(option == Option.REST || option == Option.FARM); // (those two count waiting in ticks, not in thoughts)
+    }
 
     /** No enemy in sight at the last look. */
     private boolean calm;
@@ -641,12 +678,16 @@ public final class CloneController {
         // a look every 4 ticks; in a big crowd (over 24 players and clones) a clone with no enemy in sight and unhurt looks every 8: half the cost
         // of seeing, and a quarter of a second later at worst in noticing something new (in a fight or hurt it is every 4 as ever)
         boolean calmCrowd = calm && self.level().players().size() > 24 && option != Option.FIGHT && option != Option.FLEE && self.hurtTime == 0;
-        if (((now + self.getId()) & (calmCrowd ? 7 : 3)) == 0 || !lookedAround) {
+        int pace = com.rlclones.clone.CloneManager.pace();
+        // (one that does not think every tick could miss its turn again and again: it goes by the time since the last look)
+        boolean due = calm && pace > 1 ? now - lastLook >= (!calmCrowd ? 4 : pace > 2 ? 16 : 8) : ((now + self.getId()) & (calmCrowd ? 7 : 3)) == 0;
+        if (due || !lookedAround) {
             lookedAround = true; // a first look around before the very first decision
+            lastLook = now;
             long p = Prof.t();
             perception.update(now);
             calm = true;
-            for (Perception.Seen seen : perception.visible()) {
+            for (Perception.Seen seen : perception.visibleOthers()) {
                 if (seen.entity instanceof Mob m && Senses.isHostileTo(m, self)) {
                     calm = false;
                     break;
@@ -941,6 +982,9 @@ public final class CloneController {
             s.swellStart = now;
         }
         boolean hostile = Senses.isHostileTo(source, self) || source instanceof net.minecraft.world.entity.monster.Enemy;
+        if (hostile) {
+            alarmUntil = now + 40;
+        }
         if (hostile || Senses.isAgent(source)) {
             if (hostile || lookBackTicks <= 0) {
                 lookBack = pos.add(0, source.getBbHeight() * 0.8, 0);
@@ -1956,7 +2000,7 @@ public final class CloneController {
             return ws != WaterSource.Status.WORKING;
         }
         int before = farming.tilled + farming.planted + farming.harvested + farming.soilMade + farming.torchesPlaced;
-        Farming.Status st = farming.tick();
+        Farming.Status st = farming.tick(passed);
         optionReward += (farming.tilled + farming.planted + farming.harvested + farming.soilMade + farming.torchesPlaced - before) * 0.5f;
         if (farming.needTorch) {
             farming.needTorch = false;
@@ -2081,7 +2125,8 @@ public final class CloneController {
         k.meleeDamage.add(amount);
         k.trait(EnemyKnowledge.MELEE);
         long last = enemyLastAttack.get(attacker.getId());
-        if (last != Long.MIN_VALUE && now - last > 2 && now - last <= 200) {
+        // (a swing at one who cannot be hurt again yet comes from an attack begun anew: no measure of how often it can hurt)
+        if (last != Long.MIN_VALUE && now - last > 2 && now - last <= 200 && victim.invulnerableTime <= 10) {
             k.meleeCooldown.add(now - last);
         }
         enemyLastAttack.put(attacker.getId(), now);
@@ -2290,6 +2335,9 @@ public final class CloneController {
         }
         for (Perception.Seen s : perception.visible()) {
             Entity e = s.entity;
+            if (e instanceof ClonePlayer && !ClonePlayer.playersFight()) {
+                continue; // (one of us: no blow to expect)
+            }
             boolean harmless = e instanceof net.minecraft.world.entity.animal.Animal && !(e instanceof net.minecraft.world.entity.NeutralMob)
                     || e instanceof net.minecraft.world.entity.npc.AbstractVillager;
             if ((e instanceof Mob || e instanceof Player) && !harmless && e.isAlive() && e.distanceTo(self) < 32) {

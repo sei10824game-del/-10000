@@ -447,9 +447,30 @@ public final class CloneManager {
         return e instanceof ClonePlayer c && clones.get(c.getUUID()) == c;
     }
 
-    /** The server's recent average tick time in milliseconds (50 = at the limit). */
-    public float tickMillis() {
-        return server.getAverageTickTime();
+    /** For measuring and testing: -Drlclones.pace=N keeps this pace whatever the load; -1 goes by the load on the game-test server too (its tests run at pace 1 otherwise). */
+    private static final int FIXED = Integer.getInteger("rlclones.pace", 0);
+    private static int pace = Math.max(1, FIXED);
+    private float load;
+
+    /** A clone at peace thinks on one tick out of this many: 1 as long as the server keeps up. */
+    public static int pace() {
+        return pace;
+    }
+
+    /** Tests only: the server sets it by its load. */
+    public static void setPace(int ticks) {
+        pace = ticks;
+    }
+
+    private void watchLoad() {
+        load += (server.getAverageTickTime() - load) * 0.02f;
+        if (FIXED <= 0 && ticks % 100 == 0 && (FIXED < 0 || !(server instanceof net.minecraft.gametest.framework.GameTestServer))) {
+            int next = Pace.next(pace, clones.size(), load);
+            if (next != pace) {
+                RLClones.LOGGER.debug("{} clones, {} ms a tick: each at peace now thinks on one tick in {}", clones.size(), Math.round(load), next);
+            }
+            pace = next;
+        }
     }
 
     public boolean isLinked() {
@@ -1069,6 +1090,10 @@ public final class CloneManager {
 
     public void tick() {
         ticks++;
+        watchLoad();
+        if (ticks % 100 == 0) {
+            ClonePlayer.recountTeams(server.getPlayerList().getPlayers());
+        }
         replayTick();
         topUpWildlife();
         raiseAnimalCap();

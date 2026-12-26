@@ -86,7 +86,18 @@ public final class Achievements {
     // ------------------------------------------------------------------ understanding
 
     /** What unlocks {@code adv}, read from its criteria (each criterion its own condition). */
+    /** What each advancement asks for, read out of its JSON once (the same for every clone; other objects after a /reload). */
+    private static final Map<Advancement, List<Condition>> UNDERSTOOD = new java.util.IdentityHashMap<>();
+
+    public static void forgetAdvancements() {
+        UNDERSTOOD.clear();
+    }
+
     public static List<Condition> understand(Advancement adv) {
+        return UNDERSTOOD.computeIfAbsent(adv, Achievements::read);
+    }
+
+    private static List<Condition> read(Advancement adv) {
         List<Condition> out = new ArrayList<>();
         for (Map.Entry<String, Criterion> e : adv.getCriteria().entrySet()) {
             CriterionTriggerInstance t = e.getValue().getTrigger();

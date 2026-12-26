@@ -57,7 +57,7 @@ public final class Senses {
         if (!(a instanceof Player pa) || !(b instanceof Player pb) || a == b) {
             return false;
         }
-        if (!com.rlclones.clone.CloneManager.battleRoyaleOn() && (!com.rlclones.clone.ClonePlayer.teamsUsed || teamOf(pa).equals(teamOf(pb)))) {
+        if (!com.rlclones.clone.ClonePlayer.playersFight() || !com.rlclones.clone.CloneManager.battleRoyaleOn() && teamOf(pa).equals(teamOf(pb))) {
             return false; // (the usual answer, asked of everybody in sight every tick: before the slow reads of health and game mode)
         }
         if (!pa.isAlive() || pa.isSpectator() || pb.isSpectator()) {
@@ -223,7 +223,7 @@ public final class Senses {
     private static List<Perception.Seen> computeThreats(Perception observer, Player agent, long now, double radius) {
         List<Perception.Seen> out = new ArrayList<>();
         // (players are foes only in a battle royale or when there are teams)
-        for (Perception.Seen s : com.rlclones.clone.CloneManager.battleRoyaleOn() || com.rlclones.clone.ClonePlayer.teamsUsed ? observer.remembered() : observer.rememberedOthers()) {
+        for (Perception.Seen s : com.rlclones.clone.ClonePlayer.playersFight() ? observer.remembered() : observer.rememberedOthers()) {
             // (the cheap checks first: in a crowd nearly everything remembered is a friend or far away)
             if (now - s.lastSeen > 60 || s.entity == agent || s.pos.distanceTo(agent.position()) > radius) {
                 continue;
@@ -299,6 +299,9 @@ public final class Senses {
         // Limit the prefilter to normal server scans; preserve unusual callers and client behaviour.
         var sections = level instanceof net.minecraft.server.level.ServerLevel && r >= 3 && r <= 16
                 ? new com.rlclones.ai.util.SectionPresence(level, min, max, CAKE) : null;
+        if (sections != null && sections.none()) {
+            return null;
+        }
         for (BlockPos p : BlockPos.betweenClosed(min, max)) {
             if ((sections == null || sections.mayContain(p)) && CAKE.test(level.getBlockState(p))) {
                 return p.immutable();

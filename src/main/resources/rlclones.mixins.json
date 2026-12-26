@@ -23,6 +23,8 @@
     "CloneViewerMixin",
     "EntityDataReadMixin",
     "InventoryReadMixin",
-    "CloneMenuMixin"
+    "CloneMenuMixin",
+    "PathNeighbourMixin",
+    "TargetingRangeMixin"
   ]
 }

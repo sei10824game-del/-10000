@@ -436,6 +436,52 @@ public final class Motor {
         sprint = false;
     }
 
+    // ------------------------------------------------------------------ going on without a new thought
+
+    private Vec3 walkGoal;
+    private double walkArrive;
+    private boolean walkRun;
+    private long walkAt = Long.MIN_VALUE;
+    private float mineStep;
+    private Vec3 keptLook;
+    private boolean keptAngles;
+    private boolean walks;
+    private boolean digs;
+    private boolean steady;
+
+    /** What was wanted this tick: is it a thing that can simply go on (walking to a goal, breaking a block, standing), or a move made for this tick only? */
+    private void keepIntent() {
+        long now = self.level().getGameTime();
+        walks = walkAt == now;
+        digs = lastMineCall == now;
+        keptLook = lookTarget;
+        keptAngles = hasAngles;
+        steady = !(walks && digs) && !daring && !noHop && !dive && !jump && !sneak && !stairWork && flyGoal == null && forward == 0 && strafe == 0
+                && (walks ? sprint == walkRun : moveDir == null);
+    }
+
+    /** Can the body go on by itself for a tick? The blow that breaks the block, and a way that needs a hop or care, are for the mind. */
+    public boolean steady(boolean mayStand) {
+        return steady && (walks || digs || mayStand) && (!digs || breakingPos != null && breakProgress + mineStep < 1.0F)
+                && (!walks || path != null && !path.isDone() && stuckCount == 0 && !lavaNear(self.blockPosition()));
+    }
+
+    /** One tick of the same again: the same walk, the same block, the same look. */
+    public void goOn() {
+        if (walks) {
+            navigate(walkGoal, walkArrive, walkRun);
+        } else if (digs) {
+            mine(breakingPos);
+        }
+        if (keptLook != null) {
+            lookTarget = keptLook;
+            hasAngles = false;
+        } else if (keptAngles) {
+            hasAngles = true;
+        }
+        tick();
+    }
+
     // ------------------------------------------------------------------ navigation
 
     /**
@@ -527,6 +573,10 @@ public final class Motor {
 
     public boolean navigate(Vec3 goal, double arrive, boolean run) {
         Vec3 pos = self.position();
+        walkGoal = goal;
+        walkArrive = arrive;
+        walkRun = run;
+        walkAt = self.level().getGameTime();
         if (stuckCount >= 6 && breakPlug(goal)) {
             return false;
         }
@@ -1111,6 +1161,7 @@ public final class Motor {
         } else {
             breakProgress += progress;
         }
+        mineStep = progress;
         lastProgressAt = lastMineCall;
         if (instant || self.tickCount % 4 == 0) {
             self.swing(InteractionHand.MAIN_HAND);
@@ -1739,6 +1790,7 @@ public final class Motor {
         long mineNow = self.level().getGameTime();
         if(breakingPos!=null && (lastMineCall>mineNow || lastMineCall<mineNow-1 || !self.isAlive() || self.isRemoved() || breakingLevel!=self.level()
                 || BlockClaims.takenByOther(self.level(),breakingPos,self.getUUID(),mineNow)))resetMining();
+        keepIntent();
         ladderAssist();
         flight();
         waterEscape();

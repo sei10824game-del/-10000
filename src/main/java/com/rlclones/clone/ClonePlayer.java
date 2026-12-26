@@ -12,6 +12,7 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
 
@@ -49,7 +50,12 @@ public class ClonePlayer extends ServerPlayer {
     public static final String DEFAULT_TEAM = "default";
     private String cloneTeam = DEFAULT_TEAM;
     /** Some clone was put in a team of its own since the game started: until then no two players can be rivals (outside a battle royale). */
-    public static boolean teamsUsed;
+    private static boolean teamsUsed;
+
+    /** Can two players be foes at all: a battle royale, or teams. */
+    public static boolean playersFight() {
+        return teamsUsed || CloneManager.battleRoyaleOn();
+    }
 
     public ClonePlayer(MinecraftServer server, ServerLevel level, GameProfile profile, Brain brain) {
         super(server, level, CloneProfiles.mark(profile));
@@ -60,6 +66,14 @@ public class ClonePlayer extends ServerPlayer {
 
     public String cloneTeam() {
         return cloneTeam;
+    }
+
+    /** The last clone of a team gone: nobody is a foe any more (set at once by {@link #setCloneTeam}, taken back here). */
+    static void recountTeams(java.util.List<ServerPlayer> players) {
+        teamsUsed = false;
+        for (ServerPlayer p : players) {
+            teamsUsed |= p instanceof ClonePlayer c && !c.cloneTeam.equals(DEFAULT_TEAM);
+        }
     }
 
     public void setCloneTeam(String team) {
@@ -89,6 +103,56 @@ public class ClonePlayer extends ServerPlayer {
     public void startSeenByPlayer(ServerPlayer viewer) {
         super.startSeenByPlayer(viewer);
         viewer.connection.send(new net.minecraft.network.protocol.game.ClientboundRotateHeadPacket(this, (byte) net.minecraft.util.Mth.floor(getYHeadRot() * 256.0F / 360.0F)));
+    }
+
+    private Vec3 restsAt;
+    private BlockState restsOn;
+
+    /**
+     * Standing still on a block that is still there, nothing pushing: the whole collision work would end where it began. It is left out, except on every eighth tick
+     * (something may have been put into us) and wherever the block we stand in may do something to us.
+     */
+    @Override
+    public void travel(Vec3 input) {
+        Vec3 v = getDeltaMovement();
+        boolean still = input.x == 0 && input.y == 0 && input.z == 0 && v.x == 0 && v.z == 0 && v.y <= 0 && v.y > -0.1 && !jumping && onGround() && fallDistance == 0
+                && !isPassenger() && !getAbilities().flying && !isFallFlying() && !isNoGravity() && !phasing && mainSupportingBlockPos.isPresent();
+        BlockState under = still ? level().getBlockState(mainSupportingBlockPos.get()) : null;
+        if (still && under == restsOn && position().equals(restsAt) && (tickCount + getId()) % 8 != 0 && level().getBlockState(blockPosition()).isAir()) {
+            return;
+        }
+        super.travel(input);
+        restsAt = still && onGround() ? position() : null;
+        restsOn = under;
+    }
+
+    private int poseInputs = -1;
+
+    /** Two collision checks every tick to see whether the body still fits: for a clone only when it moved to another block or does something else (and every fourth tick). */
+    @Override
+    protected void updatePlayerPose() {
+        if (tickCount % 4 == 0 || poseInputs() != poseInputs) {
+            super.updatePlayerPose();
+            poseInputs = poseInputs();
+        }
+    }
+
+    private int poseInputs() {
+        int doing = getPose().ordinal() << 6 | (isShiftKeyDown() ? 1 : 0) | (isSwimming() ? 2 : 0) | (isFallFlying() ? 4 : 0) | (isSleeping() ? 8 : 0) | (isPassenger() ? 16 : 0) | (isAutoSpinAttack() ? 32 : 0);
+        return blockPosition().hashCode() * 31 + doing;
+    }
+
+    private final java.util.Set<net.minecraft.world.level.block.state.BlockState> insideOf = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+
+    /** The game tells the advancements about every block the body is in, air too, every tick: once in ten seconds for each kind of block is enough. */
+    @Override
+    protected void onInsideBlock(net.minecraft.world.level.block.state.BlockState state) {
+        if (tickCount % 200 == 0) {
+            insideOf.clear();
+        }
+        if (insideOf.add(state)) {
+            super.onInsideBlock(state);
+        }
     }
 
     @Override

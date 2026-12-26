@@ -38,6 +38,14 @@ public final class SectionPresence {
         return presence[index] == 2;
     }
 
+    /** Nothing of the kind in any of the sections: the whole scan can be left out. */
+    public boolean none() {
+        for (int z = 0; z < depth; z++) for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            if (mayContain(new BlockPos(minX + x << 4, minY + y << 4, minZ + z << 4))) return false;
+        }
+        return true;
+    }
+
     /** Palette queries performed by this scan (verification/benchmarks). */
     public int sectionChecks() { return sectionChecks; }
 }
