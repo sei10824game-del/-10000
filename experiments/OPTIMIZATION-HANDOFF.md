@@ -90,6 +90,7 @@ AIの判断は乱数で変わるので、1%単位の差は読めない。両方�
 ## 確認したこと
 - 第2弾(2026-12-26): JUnit 93件成功。全GameTest(`copper_compat` を除く)を通常3周で1496回中1495回、`-Drlclones.pace=4` で1周は全件成功。実サーバーは配布jarで232体・エラー0
 - まだまれに落ちる: `normalcontrollerescapesandrecordsactualsafeoutcome`(1%未満、直前の版でも1/120)。逃げ切ったと判定する前に時間切れ。原因は未調査
+- まだまれに落ちる: `crowdedhomesends…`。自然湧きを止めた後にも、全テストを続けて流した中で1回落ちた(その後は12回連続で成功)。残りの原因は不明。次に落ちたときは、中止の理由と位置が失敗メッセージに出る
 - JUnit 91件、GameTest 488件中487件が成功。残る1件 `realcopperbackportarmor…` はCopper Age Backportが要る(既定の対象外)
 - 不安定だった牛の柵24/24、低い障害物と回り道40/40、TNTとボート24/24(1回ずつ独立させて繰り返し)
 - 実クライアント(OpenGL 4.5 Core, Mesa llvmpipe): 召喚、装備、ボート、死亡と復活、600ブロック離れて戻る、ネザー往復、保存と再読み込み
