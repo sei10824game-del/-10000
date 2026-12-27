@@ -763,6 +763,9 @@ public final class Motor {
 
     /** Number of consecutive "no progress" periods while trying to move; options use this to give up. */
     /** For the soak log. */
+    /** The way up (or not) since the air ran low: air left, place, rise, Jump, Stroke, swimming pose, looking for an air Pocket (the log of a drowning). */
+    public final StringBuilder airLog = new StringBuilder();
+
     public String debug() {
         return "stuck=" + stuckCount + " goal=" + lastGoal + " path=" + (path == null ? null : path.getNextNodeIndex() + "/" + path.getNodeCount() + (path.canReach() ? "" : " partial") + " end="
                 + (path.getEndNode() == null ? null : path.getEndNode().asBlockPos().toShortString())) + " failed=" + failedPaths + " repath=" + repathTimer;
@@ -1303,7 +1306,7 @@ public final class Motor {
             return false; // at the surface with nothing under: dig
         }
         if (!self.onGround()) {
-            diveHard();
+            dive(); // (down to stand on something, but not past the end of the breath)
             return true;
         }
         return false;
@@ -1584,7 +1587,7 @@ public final class Motor {
         if (self.getFoodData().getFoodLevel() <= 6 && !self.getAbilities().mayfly) {
             return false; // too hungry to sprint
         }
-        if (self.getAirSupply() < self.getMaxAirSupply() * Caution.airUp(self.level().getGameTime()) && !self.hasEffect(MobEffects.WATER_BREATHING) && !self.canBreatheUnderwater()) {
+        if (comingUp() && !self.hasEffect(MobEffects.WATER_BREATHING) && !self.canBreatheUnderwater()) {
             return false; // up for air
         }
         if (horizontalDistance(self.position(), swimGoal) < 3.0 && swimGoal.y > self.getY() - 0.5) {
@@ -1650,6 +1653,20 @@ public final class Motor {
             beginRecovery();
             waterEscapes++;
         }
+    }
+
+    private boolean comingUp;
+
+    /** Low on air: up, and up there until the lungs are nearly full again (turning back at the same mark meant bobbing just under the surface). */
+    private boolean comingUp() {
+        double air = self.getAirSupply() / (double) self.getMaxAirSupply();
+        comingUp = air < (comingUp ? 0.8 : Caution.airUp(self.level().getGameTime()));
+        return comingUp;
+    }
+
+    /** Water a body can swim through: not the leaves, roots, fences... that merely stand in water. */
+    private boolean openWater(BlockPos p) {
+        return water(p) && self.level().getBlockState(p).getCollisionShape(self.level(), p).isEmpty();
     }
 
     private boolean lowRecoveryAir() {
@@ -1727,7 +1744,7 @@ public final class Motor {
             return true;
         }
         BlockPos up = head;
-        while (water(up) && up.getY() < head.getY() + 40) {
+        while (openWater(up) && up.getY() < head.getY() + 40) {
             up = up.above();
         }
         if (airCell(up)) {
@@ -1752,13 +1769,16 @@ public final class Motor {
                     found = n;
                     break;
                 }
-                if (water(n)) {
+                if (openWater(n)) {
                     from.put(n, cur);
                     queue.add(n);
                 }
             }
         }
         if (found == null) {
+            if (airCell(up.above()) || openWater(up.above())) {
+                mine(up); // shut in under one layer (leaves, ice): through it
+            }
             return false;
         }
         BlockPos step = found;
@@ -1769,12 +1789,15 @@ public final class Motor {
         prepareAirRecovery();
         Vec3 to = Vec3.atCenterOf(step).subtract(self.position().add(0, self.getBbHeight() / 2, 0));
         Vec3 flat = new Vec3(to.x, 0, to.z);
-        moveDir = flat.lengthSqr() > 0.09 ? flat.normalize() : null;
+        moveDir = flat.lengthSqr() > 0.01 ? flat.scale(Math.min(3.0, 1.0 / flat.length())) : null; // (right under a hole one block wide: 0.2 off the middle does not fit)
         if (to.y > 0.3) {
             jump = true;
             self.setDeltaMovement(self.getDeltaMovement().add(0, 0.04, 0));
         } else if (to.y < -0.3) {
             self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
+        }
+        if (step.getY() == head.getY() && !openWater(step.below())) {
+            sprint = true; // a gap only one block high: swimming lies flat, standing does not fit
         }
         breathSteps++;
         return true;
@@ -1968,7 +1991,7 @@ public final class Motor {
                     strokeFrom = self.position();
                     strokeTicks = 0;
                 }
-            } else if (dive && (diveHard || self.getAirSupply() > self.getMaxAirSupply() * Caution.airUp(self.level().getGameTime()))) {
+            } else if (dive && (diveHard || !comingUp())) {
                 // sink on purpose (what holding the sneak key does for a player in water)
                 jump = false;
                 self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
@@ -1994,6 +2017,12 @@ public final class Motor {
         }
         self.zza = zza;
         self.xxa = xxa;
+        if (self.getAirSupply() >= self.getMaxAirSupply() / 2) {
+            airLog.setLength(0);
+        } else if (self.getAirSupply() % 10 == 0 && airLog.length() < 1500) {
+            airLog.append(String.format(java.util.Locale.ROOT, "[%d %.1f,%.1f,%.1f v%.2f %s%s%s%s%s]", self.getAirSupply(), self.getX(), self.getY(), self.getZ(), self.getDeltaMovement().y,
+                    jump ? "J" : "", stroke ? "S" : "", self.isSwimming() ? "s" : "", recoveringAirPocket ? "P" : "", moveDir == null ? "" : String.format(java.util.Locale.ROOT, " %.1f,%.1f", moveDir.x, moveDir.z)));
+        }
         if(jump && self.onGround() && !self.isInWater() && !self.isInLava() && !self.onClimbable() && !PillarSpace.clear(self,0.6))jump=false;
         self.setJumping(jump);
         if (self.isPassenger() && self.getVehicle() instanceof net.minecraft.world.entity.animal.horse.AbstractHorse steed && steed.isAlive() && steed.isSaddled()

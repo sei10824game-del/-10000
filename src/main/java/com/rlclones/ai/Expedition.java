@@ -288,7 +288,7 @@ public final class Expedition {
     public void leadVillage(BlockPos target, int need) {
         lead(target, need);
         villageSearch = true;
-        legsLeft = 8;
+        legsLeft = Progression.digWanted(self) ? 2 : 8; // (eight legs are ten minutes and more on foot: not while the iron is still in the ground)
     }
 
     private boolean villageNear() {

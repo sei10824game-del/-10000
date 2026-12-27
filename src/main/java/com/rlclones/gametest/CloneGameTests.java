@@ -2454,6 +2454,23 @@ public final class CloneGameTests {
         }
     }
 
+    /** Looking for a village can take ten minutes on foot: a clone that has iron to dig for turns back after two stretches. */
+    @GameTest(template = ARENA, timeoutTicks = 40, batch = "r20village")
+    public static void doesNotLookForAVillageForEverWithIronToDig(GameTestHelper h) {
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        BlockPos far = c.blockPosition().offset(150, 0, 0);
+        c.controller().expedition().leadVillage(far, 0);
+        h.assertTrue(c.controller().expedition().debug().contains("legs=8"), "nothing to dig with yet: a long search");
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.STONE_SWORD));
+        c.getInventory().add(new ItemStack(Items.FURNACE));
+        h.assertTrue(com.rlclones.ai.Progression.digWanted(c), "iron is what it needs: " + com.rlclones.ai.Progression.describe(c));
+        c.controller().expedition().leadVillage(far, 0);
+        h.assertTrue(c.controller().expedition().debug().contains("legs=2"), "a short one: " + c.controller().expedition().debug());
+        finish(h, c);
+        h.succeed();
+    }
+
     /** Put down in country that is not made yet, a clone waits for it, as a human does behind "Loading terrain": looking at it would stop the server. */
     @GameTest(template = ARENA, timeoutTicks = 30000, batch = "r20land")
     public static void waitsForTheLandToBeThere(GameTestHelper h) {
@@ -6903,6 +6920,79 @@ public final class CloneGameTests {
         });
     }
 
+    /** Leaves standing in the water are no way up: from under a mangrove it swims out to the one hole and up through it. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r21mangrove")
+    public static void comesUpFromUnderLeavesInTheWater(GameTestHelper h) {
+        var wet = Blocks.MANGROVE_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.WATERLOGGED, true)
+                .setValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT, true);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 4; z <= 10; z++) {
+                for (int y = -3; y <= 1; y++) {
+                    boolean wall = x == 1 || x == 13 || z == 4 || z == 10 || y == -3;
+                    h.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE.defaultBlockState() : y >= 0 && !(x == 8 && z == 7) ? wet : Blocks.WATER.defaultBlockState());
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 3.5, 7.5, -90f, false);
+        Vec3 start = h.absoluteVec(new Vec3(3.6, -2, 7.7));
+        c.teleportTo(h.getLevel(), start.x, start.y, start.z, -90f, 0f);
+        c.setAirSupply(120);
+        h.onEachTick(() -> c.controller().motor().tick());
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && c.getAirSupply() >= c.getMaxAirSupply() * 0.75, "its head is out of the water (air " + c.getAirSupply() + " at " + c.position().subtract(start) + ")");
+            finish(h, c);
+        });
+    }
+
+    /** The way to the air is a gap one block high at the height of its head: it swims through lying flat. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r21mangrove")
+    public static void swimsFlatThroughALowGapToTheAir(GameTestHelper h) {
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = -3; y <= 3; y++) {
+                    boolean wall = x == 1 || x == 13 || z == 5 || z == 9 || y == -3 || y == 3 || x >= 5 && x <= 7 && y != 0 || x < 5 && y > 0;
+                    h.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE : y >= 1 ? Blocks.AIR : Blocks.WATER);
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 3.5, 7.5, -90f, false);
+        Vec3 start = h.absoluteVec(new Vec3(3.5, -1, 7.5));
+        c.teleportTo(h.getLevel(), start.x, start.y, start.z, -90f, 0f);
+        c.setAirSupply(120);
+        h.onEachTick(() -> c.controller().motor().tick());
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && c.getAirSupply() >= c.getMaxAirSupply() * 0.75, "through the gap and breathing (air " + c.getAirSupply() + " at " + c.position().subtract(start) + " pose " + c.getPose() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Digging afloat it goes down to stand on something - but comes up for a full breath when the air runs low, and up there it stays till it has one. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "r21mangrove")
+    public static void stopsDiggingUnderWaterToBreathe(GameTestHelper h) {
+        for (int x = 4; x <= 10; x++) {
+            for (int z = 4; z <= 10; z++) {
+                for (int y = -3; y <= 4; y++) {
+                    boolean wall = x == 4 || x == 10 || z == 4 || z == 10 || y == -3; // (the world ends four blocks below the arena)
+                    h.setBlock(new BlockPos(x, y, z), wall ? Blocks.MUD : Blocks.WATER);
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, -90f, false);
+        Vec3 start = h.absoluteVec(new Vec3(7.5, 0, 7.5));
+        c.teleportTo(h.getLevel(), start.x, start.y, start.z, -90f, 0f);
+        c.setAirSupply(100);
+        BlockPos wall = h.absolutePos(new BlockPos(10, 0, 7));
+        h.onEachTick(() -> {
+            // (a clone that changes its mind about the block starts looking for a footing anew)
+            c.controller().motor().mine(h.getLevel().getGameTime() / 40 % 2 == 0 ? wall : wall.north());
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && c.getAirSupply() >= c.getMaxAirSupply() * 0.75, "came up and got its breath back (air " + c.getAirSupply() + " at " + c.position().subtract(start) + " " + c.controller().motor().mineDebug + ")");
+            finish(h, c);
+        });
+    }
+
     /** No pickaxe (and none to be made): a digging option ends at once instead of breaking stone by hand. */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "r10swim")
     public static void doesNotDigWithoutAPickaxe(GameTestHelper h) {
@@ -7804,7 +7894,7 @@ public final class CloneGameTests {
         return java.nio.file.Files.exists(game.resolve("soak.flag")) || game.getParent() != null && java.nio.file.Files.exists(game.getParent().resolve("soak.flag"));
     }
 
-    /** The first line of soak.flag that has this form: "clones N" (how many the soak starts), N (ticks), "linked" (the learning link on); "spread" (600 blocks between them at the start: what chunks cost); "rushed" (no waiting for the clock); null = none. */
+    /** The first line of soak.flag that has this form: "clones N" (how many the soak starts), N (ticks), "linked" (the learning link on); "spread" (600 blocks between them at the start: what chunks cost); "rushed" (no waiting for the clock); "at X Z" (start there: a place where something went wrong); null = none. */
     private static String soakLine(String form) {
         java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
         for (java.nio.file.Path dir : new java.nio.file.Path[]{game, game.getParent()}) {
@@ -7872,6 +7962,13 @@ public final class CloneGameTests {
         // (the results of runs before and after a change could not be compared)
         BlockPos origin = new BlockPos(100000, 0, 100000);
         int[][] offs = {{3000, 0}, {-3000, 0}, {0, 3000}, {0, -3000}, {6000, 0}, {-6000, 0}, {0, 6000}, {0, -6000}, {4500, 4500}, {-4500, -4500}, {4500, -4500}, {-4500, 4500}};
+        String at = soakLine("at -?\\d+ -?\\d+");
+        if (at != null) {
+            String[] xz = at.split(" ");
+            int x = Integer.parseInt(xz[1]), z = Integer.parseInt(xz[2]);
+            level.getChunk(x >> 4, z >> 4);
+            return new BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+        }
         BlockPos fallback = null;
         for (int[] o : offs) {
             int x = origin.getX() + o[0];
