@@ -508,7 +508,7 @@ public final class Consumables {
     // ------------------------------------------------------------------ ender pearls
 
     public boolean hasPearl() {
-        return slotOf(s -> s.is(Items.ENDER_PEARL)) >= 0 && !self.getCooldowns().isOnCooldown(Items.ENDER_PEARL);
+        return slotOf(s -> s.is(Items.ENDER_PEARL)) >= 0 && slotOf(s -> s.is(Items.BLAZE_ROD) || s.is(Items.BLAZE_POWDER)) < 0 /* (they are to be eyes) */ && !self.getCooldowns().isOnCooldown(Items.ENDER_PEARL);
     }
 
     /** Where would a pearl thrown with these angles land? (simulates the projectile like the game does) */

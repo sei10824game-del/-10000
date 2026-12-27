@@ -76,9 +76,12 @@ public final class Trek {
 
     /** Go on towards {@code to}; call every tick. ARRIVED within {@code near} blocks of it. */
     public Status to(BlockPos to, double near) {
-        if (goal == null || goal.distSqr(to) > 9) {
+        if (goal == null || goal.distSqr(to) > 256) {
             reset();
             goal = to.immutable();
+            best = Double.MAX_VALUE;
+        } else if (!goal.equals(to)) {
+            goal = to.immutable(); // it moves: the piece of the way in hand is walked all the same
             best = Double.MAX_VALUE;
         }
         this.near = near;
@@ -395,12 +398,37 @@ public final class Trek {
                 || !dived && water(to) && water(to.above())) { // (over the water, not through it)
             return;
         }
-        int c = n.cost + step + (water(to) ? 8 : 0);
+        int c = n.cost + step + (water(to) ? 8 : 0) + (level.dimension() == Level.NETHER ? exposed(to) : 0);
         if (c < cost.get(to.asLong())) {
             cost.put(to.asLong(), c);
             parent.put(to.asLong(), n.pos);
             queue.add(new Node(to.asLong(), c, c + guess(to)));
         }
+    }
+
+    /** In the Nether the way through the rock is the safe one: nobody sees us there, nobody pushes us into the lava. Five for each open side, twenty more over a lava lake. */
+    private int exposed(BlockPos p) {
+        int c = 0;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos q = p.relative(d);
+            BlockState st = state(q);
+            if (st == null || !st.blocksMotion()) {
+                c += 5;
+            }
+        }
+        if (c > 5) {
+            BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos(p.getX(), p.getY() - 2, p.getZ());
+            for (int k = 0; k < 16; k += 2, q.move(Direction.DOWN, 2)) {
+                BlockState st = state(q);
+                if (st == null || st.blocksMotion()) {
+                    break;
+                }
+                if (!st.getFluidState().isEmpty()) {
+                    return c + 20;
+                }
+            }
+        }
+        return c;
     }
 
     private int guess(BlockPos p) {

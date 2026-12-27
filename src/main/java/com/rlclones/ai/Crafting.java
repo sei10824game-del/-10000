@@ -167,6 +167,12 @@ public final class Crafting {
         return count(p, item) > 0;
     }
 
+    /** A blaze rod for brewing: not one of the seven that are to be eyes of ender (R-56). */
+    private static boolean rodToSpare(Player p) {
+        int rods = count(p, Items.BLAZE_ROD);
+        return rods > 8 || rods > 0 && rods <= 2 && !(p instanceof com.rlclones.clone.ClonePlayer c && c.controller().endgame().underWay());
+    }
+
     private static boolean brewingStandNearby(Player p) {
         return p instanceof com.rlclones.clone.ClonePlayer c
                 && Senses.nearestBlock(c.controller().perception(), p, Perception.BlockKind.BREWING, 24) != null;
@@ -190,7 +196,7 @@ public final class Crafting {
         if (count(p, Items.FURNACE) == 0 && (!furnaceNearby(p) || furnaceShort(p))) {
             need += 8;
         }
-        if (hasItem(p, Items.BLAZE_ROD) && !hasItem(p, Items.BREWING_STAND) && !brewingStandNearby(p)) {
+        if (rodToSpare(p) && !hasItem(p, Items.BREWING_STAND) && !brewingStandNearby(p)) {
             need += 3;
         }
         return Math.max(0, need - cobble(p));
@@ -616,10 +622,10 @@ public final class Crafting {
         }
         addArmorUpgrades(p, out);
 
-        if (hasItem(p, Items.BLAZE_ROD) && !hasItem(p, Items.BREWING_STAND) && !brewingStandNearby(p)) {
+        if (rodToSpare(p) && !hasItem(p, Items.BREWING_STAND) && !brewingStandNearby(p)) {
             out.add(Items.BREWING_STAND);
         }
-        if (hasItem(p, Items.BLAZE_ROD) && !hasItem(p, Items.BLAZE_POWDER) && (hasItem(p, Items.BREWING_STAND) || brewingStandNearby(p))) {
+        if (rodToSpare(p) && !hasItem(p, Items.BLAZE_POWDER) && (hasItem(p, Items.BREWING_STAND) || brewingStandNearby(p))) {
             out.add(Items.BLAZE_POWDER);
         }
         if (count(p, Items.GLASS) >= 3 && !hasItem(p, Items.GLASS_BOTTLE) && (hasItem(p, Items.BREWING_STAND) || brewingStandNearby(p))) {
@@ -673,10 +679,10 @@ public final class Crafting {
                 && count(p, Items.DIAMOND) >= 2 && count(p, Items.OBSIDIAN) >= 4 && hasItem(p, Items.BOOK)) {
             out.add(Items.ENCHANTING_TABLE);
         }
-        if (count(p, Items.ENDER_EYE) < 12 && hasItem(p, Items.ENDER_PEARL) && hasItem(p, Items.BLAZE_POWDER)) {
+        if (count(p, Items.ENDER_EYE) < Endgame.EYES + 3 && hasItem(p, Items.ENDER_PEARL) && hasItem(p, Items.BLAZE_POWDER)) {
             out.add(Items.ENDER_EYE);
         }
-        if (count(p, Items.ENDER_EYE) < 12 && hasItem(p, Items.ENDER_PEARL) && !hasItem(p, Items.BLAZE_POWDER)
+        if (count(p, Items.ENDER_EYE) < Endgame.EYES + 3 && hasItem(p, Items.ENDER_PEARL) && !hasItem(p, Items.BLAZE_POWDER)
                 && hasItem(p, Items.BLAZE_ROD)) out.add(Items.BLAZE_POWDER);
         addWornReplacements(p, out);
         addModGear(p, out);

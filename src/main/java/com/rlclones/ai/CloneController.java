@@ -782,11 +782,17 @@ public final class CloneController {
         }
         // Once a strategy has really started breaking a block, ordinary chores must wait.
         // Retain all emergency escape paths and the normal strategy bookkeeping.
-        if (option != null && ("strategy".equals(idleWhy) || "mining-commit".equals(idleWhy))
+        // The same for one that holds its ground against blazes, endermen or the dragon: one tidied up under fire, with six rods in the bag, and died of it.
+        boolean holding = option == Option.QUEST && endgame.holdsGround() && !self.isInWater();
+        if (holding || option != null && ("strategy".equals(idleWhy) || "mining-commit".equals(idleWhy))
                 && motor.miningCommitted() && !miningEmergency(now)) {
             long ps = Prof.t();
             idleWhyTick = now;
-            if (fireStepReflex()) idleWhy = "fire-step";
+            if (holding) {
+                idleWhy = "strategy";
+                runStrategy(now);
+            }
+            else if (fireStepReflex()) idleWhy = "fire-step";
             else if (blastReflex(now)) idleWhy = "blast";
             else if (scatterReflex(now)) idleWhy = "scatter";
             else {

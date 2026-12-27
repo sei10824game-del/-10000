@@ -197,6 +197,8 @@ public final class EndgameTests {
         players.setViewDistance(10);
         players.setSimulationDistance(10);
         h.getLevel().getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        var spawning = h.getLevel().getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING); // (off on a GameTest server)
+        spawning.set(true, h.getLevel().getServer());
         CloneGameTests.clearBases(h);
         BlockPos inside = CloneGameTests.litPortal(h);
         com.rlclones.clone.Bases.get(h.getLevel().getServer()).addPortal(net.minecraft.world.level.Level.OVERWORLD, inside);
@@ -237,6 +239,7 @@ public final class EndgameTests {
             finish(h, all.toArray(new ClonePlayer[0]));
             players.setViewDistance(0);
             players.setSimulationDistance(0);
+            spawning.set(false, h.getLevel().getServer());
         }).thenSucceed();
     }
 }
