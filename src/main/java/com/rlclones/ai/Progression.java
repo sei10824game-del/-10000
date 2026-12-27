@@ -177,6 +177,13 @@ public final class Progression {
         if (pick < Tiers.STONE.getLevel()) {
             return Need.STONE;
         }
+        if (pick < Tiers.IRON.getLevel()) {
+            return Need.IRON;
+        }
+        // the first three diamonds before the rest of the iron: the way down passes the iron anyway, and the diamond pickaxe opens the Nether
+        if (pick < Tiers.DIAMOND.getLevel() && count(p, Items.DIAMOND) < PICK_COST) {
+            return Need.DIAMOND;
+        }
         if (ironShort(p) > 0) {
             return Need.IRON;
         }

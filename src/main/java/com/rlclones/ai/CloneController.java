@@ -566,6 +566,19 @@ public final class CloneController {
 
     /** Why there is no option running (soak diagnostics): what the last controller tick was busy with, and when. */
     public String idleWhy = "";
+    private String itemBy = "item";
+    /** How long the reflexes have had the hands on this spot, and until when the ones that can wait keep still. */
+    private int heldTicks;
+    private long reflexRestUntil;
+    private Vec3 reflexAt;
+
+    /** Notes which reflex has the hands ("item:..." in the traces). */
+    private boolean by(String what, boolean busy) {
+        if (busy) {
+            itemBy = "item:" + what;
+        }
+        return busy;
+    }
     public long idleWhyTick;
     /** The option that ended last and how many ticks it ran (an option that starts and ends in the same tick over and over is churn). */
     public String endedOption = "";
@@ -788,72 +801,74 @@ public final class CloneController {
         boolean quietMeal = option == Option.EAT && self.isUsingItem() && self.getUseItem().isEdible()
                 && !threatened && !escaping;
         boolean cloudBusy = !escaping && effects.tick(now, threatened); // effects on us learned; bad lingering clouds left
-        boolean itemBusy = buriedReflex(now) || doorBreath.tick(now) || pits.tick(now, option) || (!quietMeal && persona.tick(now, option, threatened)) || cloudBusy || tellReflex(now) || consumables.tick(now, threatened, option == Option.FIGHT ? target : null);
-        if (!itemBusy && !escaping && option != Option.FIGHT) itemBusy = sizeTactics.recover(now);
-        if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && !threatened) itemBusy = tunnelBarricade.recover(now);
-        if (!itemBusy && !escaping && option == Option.FIGHT) itemBusy = anchorAttack.tick(target, now);
+        boolean itemBusy = by("buriedReflex", buriedReflex(now) || doorBreath.tick(now) || pits.tick(now, option) || (!quietMeal && persona.tick(now, option, threatened)) || cloudBusy || tellReflex(now) || consumables.tick(now, threatened, option == Option.FIGHT ? target : null));
+        if (!itemBusy && !escaping && option != Option.FIGHT) itemBusy = by("sizeTactics", sizeTactics.recover(now));
+        if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && !threatened) itemBusy = by("tunnelBarricade", tunnelBarricade.recover(now));
+        if (!itemBusy && !escaping && option == Option.FIGHT) itemBusy = by("anchorAttack", anchorAttack.tick(target, now));
         if (!itemBusy && !escaping && option != Option.ANIMALS) {
-            itemBusy = explosives.tick(now, option == Option.FIGHT ? target : null);
+            itemBusy = by("explosives", explosives.tick(now, option == Option.FIGHT ? target : null));
         }
         if (!itemBusy && option == Option.FIGHT && (target != null || boatTrap.busy())) {
-            itemBusy = boatTrap.tick(target, now); // a boat at its feet: most mobs sit down in it
+            itemBusy = by("boatTrap", boatTrap.tick(target, now)); // a boat at its feet: most mobs sit down in it
         }
         if (!itemBusy && perch.busy()) {
-            itemBusy = perch.tick(now); // up on a little pillar out of the chasers' reach
+            itemBusy = by("perch", perch.tick(now)); // up on a little pillar out of the chasers' reach
         }
         if (!itemBusy) {
-            itemBusy = portals.travelTick(now, threatened); // out of the portal we came through / home from the Nether
+            itemBusy = by("portals", portals.travelTick(now, threatened)); // out of the portal we came through / home from the Nether
         }
         if (!itemBusy && !escaping && !threatened && option != Option.FIGHT && option != Option.FLEE && option != Option.PORTAL) {
-            itemBusy = anvilWork.tick(now);
-            if (!itemBusy) itemBusy = enchantingWork.tick(now);
-            if (!itemBusy) itemBusy = endEyeSearch.tick(now);
+            itemBusy = by("anvilWork", anvilWork.tick(now));
+            if (!itemBusy) itemBusy = by("enchantingWork", enchantingWork.tick(now));
+            if (!itemBusy) itemBusy = by("endEyeSearch", endEyeSearch.tick(now));
         }
-        if (!itemBusy && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FISH) {
+        if (!itemBusy && now >= reflexRestUntil && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FISH) {
             travel.threatened = threatened;
-            itemBusy = travel.tick(now); // bridging a gap / pearling across
+            itemBusy = by("travel", travel.tick(now)); // bridging a gap / pearling across
         }
-        if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && ((now + self.getId()) % 20) == 7 && !self.isUsingItem()) {
-            itemBusy = lighting.tick(); // a torch where monsters could spawn
-        }
-        if (!itemBusy && option == Option.REST && !escaping) {
-            itemBusy = lighting.proofTick(now); // R-26: spare torches go round the base
-        }
-        if (!itemBusy && !quietMeal && !scaffold.isEmpty() && option != Option.GATHER_WOOD && option != Option.FIGHT && option != Option.FLEE && !escaping && !threatened) {
-            itemBusy = scaffoldCleanup(); // a pillar of dirt left beside a tree: taken down, as a tidy player does
-        }
-        if (!itemBusy && !quietMeal && (option == Option.REST || tradeTrip) && !escaping) {
-            itemBusy = trading.tick(now); // R-50: a villager near: sell the surplus, buy food / gear
-        }
-        if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE) {
-            itemBusy = spawners.tick(now, threatened); // a spawner in a cave: torches on it, broken if it keeps on spawning
-        }
-        if(!itemBusy&&!escaping&&!threatened&&option!=Option.FIGHT&&option!=Option.FLEE)itemBusy=armorCoop.tick(now);
-        if (!itemBusy && !escaping && !threatened && (option == Option.REST || option == Option.EXPLORE || option == Option.GATHER_WOOD || option == Option.FOLLOW)) {
-            itemBusy = strayBlockReflex(now); // a lone plank left standing on the ground (scaffold, a tower that was never used): taken up again
-        }
-        if (!itemBusy && !escaping && !threatened && (option == Option.REST || option == Option.EXPLORE || option == Option.HUNT || option == Option.MINE
-                || option == Option.QUARRY || option == Option.STAIRS || option == Option.SHAFT || option == Option.GATHER_WOOD || option == Option.FOLLOW)) {
-            itemBusy = dropReflex(now); // something lying close by (a kill's drops, a broken ore): picked up before the next thing, as a player would
-        }
-        if (!itemBusy && !escaping) {
-            itemBusy = waterPlug.tick(now, threatened); // water running down a staircase / tunnel: blocks into it where it comes from
-        }
-        if (!itemBusy && !escaping) {
-            itemBusy = stairGuard.tick(now); // monsters coming down the staircase: a block makes the step one high, the fight hits their feet; taken out when it is quiet
-        }
-        if (!itemBusy && !escaping && !threatened && option != Option.SHAFT && option != Option.FIGHT && option != Option.FLEE
-                && (now + self.getId()) % 10 == 0) {
-            itemBusy = shafts.repairKnownRoute();
-        }
-        if (!itemBusy && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FLEE) {
-            itemBusy = campfire.tick(now, threatened); // raw food in the bag: laid on a campfire (one is put down if it is in the bag)
-        }
-        if (!itemBusy && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FLEE) {
-            itemBusy = lavaScoop.tick(now, threatened); // an empty bucket and a lava pool near: a bucket of lava (fuel, weapon)
-        }
-        if (!itemBusy && option == Option.REST && !escaping) {
-            itemBusy = bedding.tick(now, threatened); // respawn on: the respawn point is set at a bed near the base
+        if (now >= reflexRestUntil) {
+            if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && ((now + self.getId()) % 20) == 7 && !self.isUsingItem()) {
+                itemBusy = by("lighting", lighting.tick()); // a torch where monsters could spawn
+            }
+            if (!itemBusy && option == Option.REST && !escaping) {
+                itemBusy = by("lighting", lighting.proofTick(now)); // R-26: spare torches go round the base
+            }
+            if (!itemBusy && !quietMeal && !scaffold.isEmpty() && option != Option.GATHER_WOOD && option != Option.FIGHT && option != Option.FLEE && !escaping && !threatened) {
+                itemBusy = by("scaffoldCleanup", scaffoldCleanup()); // a pillar of dirt left beside a tree: taken down, as a tidy player does
+            }
+            if (!itemBusy && !quietMeal && (option == Option.REST || tradeTrip) && !escaping) {
+                itemBusy = by("trading", trading.tick(now)); // R-50: a villager near: sell the surplus, buy food / gear
+            }
+            if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE) {
+                itemBusy = by("spawners", spawners.tick(now, threatened)); // a spawner in a cave: torches on it, broken if it keeps on spawning
+            }
+            if(!itemBusy&&!escaping&&!threatened&&option!=Option.FIGHT&&option!=Option.FLEE)itemBusy = by("armorCoop", armorCoop.tick(now));
+            if (!itemBusy && !escaping && !threatened && (option == Option.REST || option == Option.EXPLORE || option == Option.GATHER_WOOD || option == Option.FOLLOW)) {
+                itemBusy = by("strayBlockReflex", strayBlockReflex(now)); // a lone plank left standing on the ground (scaffold, a tower that was never used): taken up again
+            }
+            if (!itemBusy && !escaping && !threatened && (option == Option.REST || option == Option.EXPLORE || option == Option.HUNT || option == Option.MINE
+                    || option == Option.QUARRY || option == Option.STAIRS || option == Option.SHAFT || option == Option.GATHER_WOOD || option == Option.FOLLOW)) {
+                itemBusy = by("dropReflex", dropReflex(now)); // something lying close by (a kill's drops, a broken ore): picked up before the next thing, as a player would
+            }
+            if (!itemBusy && !escaping) {
+                itemBusy = by("waterPlug", waterPlug.tick(now, threatened)); // water running down a staircase / tunnel: blocks into it where it comes from
+            }
+            if (!itemBusy && !escaping) {
+                itemBusy = by("stairGuard", stairGuard.tick(now)); // monsters coming down the staircase: a block makes the step one high, the fight hits their feet; taken out when it is quiet
+            }
+            if (!itemBusy && !escaping && !threatened && option != Option.SHAFT && option != Option.FIGHT && option != Option.FLEE
+                    && (now + self.getId()) % 10 == 0) {
+                itemBusy = by("shafts", shafts.repairKnownRoute());
+            }
+            if (!itemBusy && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FLEE) {
+                itemBusy = by("campfire", campfire.tick(now, threatened)); // raw food in the bag: laid on a campfire (one is put down if it is in the bag)
+            }
+            if (!itemBusy && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FLEE) {
+                itemBusy = by("lavaScoop", lavaScoop.tick(now, threatened)); // an empty bucket and a lava pool near: a bucket of lava (fuel, weapon)
+            }
+            if (!itemBusy && option == Option.REST && !escaping) {
+                itemBusy = by("bedding", bedding.tick(now, threatened)); // respawn on: the respawn point is set at a bed near the base
+            }
         }
         Prof.add(Prof.REFLEXES, pr);
         long pt = Prof.t();
@@ -889,7 +904,14 @@ public final class CloneController {
             idleWhy = "fire-step"; // first of all: FIRE-HIT showed clones hurt ten times beside a campfire while the item branch (idle=item) held the tick
         } else if (itemBusy) {
             // drinking / scooping water / waiting for a pearl: nothing else this tick
-            idleWhy = "item";
+            idleWhy = itemBy;
+            if (reflexAt == null || self.position().distanceToSqr(reflexAt) > 4) {
+                reflexAt = self.position();
+                heldTicks = 0;
+            } else if (++heldTicks > 400) {
+                heldTicks = 0;
+                reflexRestUntil = now + 600; // it gets nowhere: the plan has its turn (two clones of a soak were held for twenty minutes by a drop behind ore)
+            }
             if (blockTarget != null) {
                 BlockClaims.claim(self.level(), blockTarget, self.getUUID(), now); // (picking up what fell can take a while: the block we come back to stays ours)
             }
@@ -1852,7 +1874,7 @@ public final class CloneController {
             }
             return null;
         }
-        if (now - lastDigEnd < 300) { // (1200 before: the soak asked 7 times for every time it went; three digs that get nowhere already bring a 6000-tick backoff)
+        if (now - lastDigEnd < (digFails == 0 ? 60 : 300)) { // (1200 before: the soak asked 7 times for every time it went; three digs that get nowhere already bring a 6000-tick backoff)
             digGate.merge("cooldown", 1, Integer::sum);
             return null;
         }
@@ -2546,7 +2568,7 @@ public final class CloneController {
         }
         if(dropWalkTicks>10 && motor.clearWorkObstruction(item.position().add(0,.2,0),null)) {dropWalkTicks++;return true;}
         if (++dropWalkTicks > 160 || motor.stuckCount() > 4) {
-            dropIgnored.put(item.getId(), now + 200);
+            dropIgnored.put(item.getId(), now + 2400);
             dropTarget = -1;
             return false;
         }

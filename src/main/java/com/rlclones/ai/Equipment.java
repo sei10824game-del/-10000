@@ -1,6 +1,7 @@
 package com.rlclones.ai;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -516,11 +517,34 @@ public final class Equipment {
         return best;
     }
 
+    /** A stone pickaxe that is not worn out and does for this block. */
+    private static boolean soundStonePickaxe(Player p, BlockState state) {
+        for (ItemStack s : p.getInventory().items) {
+            if (s.is(Items.STONE_PICKAXE) && !worn(s) && s.isCorrectToolForDrops(state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** An iron pickaxe is the best there is and no sound stone one is beside it to save it for the diamonds. */
+    public static boolean wantsStonePickaxe(Player p) {
+        boolean iron = false;
+        for (ItemStack s : p.getInventory().items) {
+            if (s.is(Items.DIAMOND_PICKAXE) || s.is(Items.NETHERITE_PICKAXE) || s.is(Items.STONE_PICKAXE) && !worn(s)) {
+                return false;
+            }
+            iron |= s.is(Items.IRON_PICKAXE);
+        }
+        return iron;
+    }
+
     public static int bestToolSlot(Player p, BlockState state) {
         Inventory inv = p.getInventory();
         int best = -1;
         float bestSpeed = 1.0f;
         boolean needsTool = state.requiresCorrectToolForDrops();
+        boolean spareIron = needsTool && !state.is(BlockTags.NEEDS_IRON_TOOL) && !state.is(BlockTags.NEEDS_DIAMOND_TOOL) && soundStonePickaxe(p, state);
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (s.isEmpty()) {
@@ -528,6 +552,9 @@ public final class Equipment {
             }
             if (needsTool && !s.isCorrectToolForDrops(state)) {
                 continue;
+            }
+            if (spareIron && s.is(Items.IRON_PICKAXE)) {
+                continue; // 250 uses do not last a staircase down to the diamonds (370 blocks): plain rock is for the stone pickaxe
             }
             float speed = s.getDestroySpeed(state) * (worn(s) ? 0.6f : 1.0f);
             if (speed > bestSpeed || (needsTool && best < 0)) {

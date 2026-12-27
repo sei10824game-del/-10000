@@ -6966,6 +6966,41 @@ public final class CloneGameTests {
         });
     }
 
+    /** Ore in the way and no pickaxe: it is not dug at for ever, the clone goes on with its own business (two clones of a soak stood there for twenty minutes). */
+    @GameTest(template = ARENA, timeoutTicks = 1700, batch = "r21drops")
+    public static void doesNotStandForEverBeforeOreItCannotDig(GameTestHelper h) {
+        for (int x = 4; x <= 11; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 4; y++) {
+                    boolean room = z == 7 && (x == 6 && y <= 2 || x == 7 && y == 2 || x == 8 && y <= 2);
+                    h.setBlock(new BlockPos(x, y, z), room ? Blocks.AIR : x == 7 && z == 7 && y == 1 ? Blocks.COAL_ORE : Blocks.BEDROCK);
+                }
+            }
+        }
+        h.setBlock(new BlockPos(7, 2, 7), Blocks.IRON_BARS); // seen through, not walked through
+        ClonePlayer c = clone(h, 6.5, 7.5, -90f, false);
+        for (double z : new double[]{7.3, 7.7}) {
+            var item = new net.minecraft.world.entity.item.ItemEntity(h.getLevel(), h.absoluteVec(new Vec3(8.5, 1, z)).x, h.absoluteVec(new Vec3(8.5, 1, z)).y, h.absoluteVec(new Vec3(8.5, 1, z)).z,
+                    new ItemStack(z < 7.5 ? Items.APPLE : Items.BREAD), 0, 0, 0);
+            h.getLevel().addFreshEntity(item);
+        }
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.EXPLORE;
+        c.setAiEnabled(true);
+        int[] held = {0};
+        var by = new java.util.TreeMap<String, Integer>();
+        h.onEachTick(() -> {
+            if (h.getTick() > 600) {
+                held[0] += c.controller().idleWhy.startsWith("item") ? 1 : 0;
+                by.merge(c.controller().idleWhy, 1, Integer::sum);
+            }
+        });
+        h.runAfterDelay(1600, () -> {
+            h.assertTrue(held[0] < 300, "held by its reflexes for " + held[0] + " of the last 1000 ticks (" + by + ", " + c.controller().motor().mineDebug + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** Digging afloat it goes down to stand on something - but comes up for a full breath when the air runs low, and up there it stays till it has one. */
     @GameTest(template = ARENA, timeoutTicks = 300, batch = "r21mangrove")
     public static void stopsDiggingUnderWaterToBreathe(GameTestHelper h) {
@@ -7436,6 +7471,14 @@ public final class CloneGameTests {
         c.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.GOLDEN_BOOTS));
         h.assertTrue(Progression.need(c) == Progression.Need.STONE && Progression.ironNeed(c) == 29,
                 "gold counts for nothing (" + Progression.describe(c) + ")");
+        inv.clearContent();
+        inv.add(new ItemStack(Items.IRON_PICKAXE));
+        h.assertTrue(Progression.need(c) == Progression.Need.DIAMOND, "an iron pickaxe: the first diamonds before the rest of the iron (" + Progression.describe(c) + ")");
+        inv.add(new ItemStack(Items.STONE_PICKAXE));
+        h.assertTrue(inv.getItem(com.rlclones.ai.Equipment.bestToolSlot(c, Blocks.STONE.defaultBlockState())).is(Items.STONE_PICKAXE)
+                && inv.getItem(com.rlclones.ai.Equipment.bestToolSlot(c, Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState())).is(Items.IRON_PICKAXE), "the iron pickaxe is kept for the diamonds");
+        inv.add(new ItemStack(Items.DIAMOND, 3));
+        h.assertTrue(Progression.need(c) == Progression.Need.IRON, "enough for the diamond pickaxe: now the iron gear (" + Progression.describe(c) + ")");
         inv.clearContent();
         inv.add(new ItemStack(Items.IRON_PICKAXE));
         inv.add(new ItemStack(Items.IRON_SWORD));

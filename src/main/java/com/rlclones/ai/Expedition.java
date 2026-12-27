@@ -490,10 +490,15 @@ public final class Expedition {
         joined = o;
         departed = false;
         memberTicks = 0;
+        closest = Double.MAX_VALUE;
+        closestAt = 0;
         joinedTrips++;
         joiners.computeIfAbsent(o.leaderName(), k -> new HashSet<>()).add(self.getUUID());
         Chat.say(self, Component.translatable("rlclones.chat.join", o.leaderName(), o.rally().getX(), o.rally().getY(), o.rally().getZ()), "JOIN " + o.leaderName());
     }
+
+    private double closest;
+    private int closestAt;
 
     public Status followTick() {
         Offer o = joined;
@@ -519,6 +524,13 @@ public final class Expedition {
             return Status.WORKING;
         }
         double d = self.distanceTo(leader);
+        if (d < closest - 2 || d < 24) {
+            closest = d;
+            closestAt = memberTicks;
+        } else if (memberTicks - closestAt > 1200) {
+            joined = null; // a minute and no nearer (down in a tunnel, the others long gone): it had walked at the rock for twelve
+            return Status.DONE;
+        }
         if (d > 4) {
             motor.navigate(leader.position(), 3, d > 12);
         } else {

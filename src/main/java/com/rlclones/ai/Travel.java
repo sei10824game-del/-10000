@@ -666,6 +666,9 @@ public final class Travel {
         if (com.rlclones.clone.Bases.get(self.getServer()).isStairTread(level.dimension(), p)) {
             return false; // the motor leaves the steps of a staircase alone: it stood before one for 400 ticks at a time
         }
+        if (st.is(net.minecraftforge.common.Tags.Blocks.ORES) && !Equipment.canHarvest(self, st)) {
+            return false; // the motor does not break ore by hand either: two clones of a soak stood before a vein of coal for twenty minutes
+        }
         for (Direction f : Direction.values()) {
             if (f != Direction.DOWN && !level.getFluidState(p.relative(f)).isEmpty()) {
                 return false;

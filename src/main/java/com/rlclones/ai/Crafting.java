@@ -1134,6 +1134,9 @@ public final class Crafting {
             return null; // the stone pickaxe and the furnace come first (their cobblestone is not spent on the lesser tools)
         }
         int spare = cobble(p);
+        if (spare >= 3 && Equipment.wantsStonePickaxe(p) && Progression.digWanted(p)) {
+            return Items.STONE_PICKAXE; // the iron one is kept for what needs it
+        }
         if (bestWeapon(p) < Equipment.attackDamage(new ItemStack(Items.STONE_SWORD)) - 0.01 && spare >= 2) {
             return Items.STONE_SWORD;
         }
