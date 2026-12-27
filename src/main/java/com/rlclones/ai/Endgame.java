@@ -1,0 +1,1040 @@
+package com.rlclones.ai;
+
+import com.rlclones.Config;
+
+import com.rlclones.clone.Bases;
+import com.rlclones.clone.ClonePlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.EnderDragonPart;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Blaze;
+import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.projectile.EyeOfEnder;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.EndPortalFrameBlock;
+import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Past the diamonds (R-56): blaze rods and pearls out of the Nether, the stronghold by thrown eyes, the dragon. What comes next is read from the
+ * bag and the dimension alone, every time, so a clone that died or a server that restarted goes on from where it is. Nothing is asked of the
+ * world generator: only blocks and creatures in the land loaded around the clone are looked at.
+ */
+public final class Endgame {
+    public enum Stage {NONE, IRON, DIAMONDS, GO_NETHER, FORTRESS, RODS, PEARLS, GO_HOME, STRONGHOLD, FRAMES, GO_END, DRAGON}
+
+    public static final String DRAGON_FLAG = "slew:minecraft:ender_dragon";
+    private static final int EYES = 13; // twelve frames less the one or two already filled, and one or two eyes that break on the way
+
+    private final ClonePlayer self;
+    private final Motor motor;
+    private final Trek trek;
+    private Stage stage = Stage.NONE;
+    private int stageTicks;
+    private long restUntil;
+    private long lookedAt = Long.MIN_VALUE / 2;
+    public String note = "";
+
+    @Nullable
+    private BlockPos spawner;
+    @Nullable
+    private BlockPos bricks;
+    private final Set<Long> seenBricks = new HashSet<>();
+    /** The search spreads out leg by leg round the place it began. */
+    @Nullable
+    private BlockPos roamFrom;
+    @Nullable
+    private BlockPos roam;
+    private int leg;
+    private int firstWay = -1;
+
+    public Endgame(ClonePlayer self, Motor motor) {
+        this.self = self;
+        this.motor = motor;
+        this.trek = new Trek(self, motor);
+    }
+
+    // ------------------------------------------------------------------ what comes next
+
+    private int count(Item item) {
+        return self.getInventory().countItem(item);
+    }
+
+    private ServerLevel level() {
+        return self.serverLevel();
+    }
+
+    private Bases bases() {
+        return Bases.get(self.getServer());
+    }
+
+    /** Armour, a weapon, a pickaxe, food and blocks enough for the Nether. */
+    public boolean ready() {
+        return lacks().isEmpty();
+    }
+
+    /** What is still missing for the Nether ("" = nothing). */
+    private String lacks() {
+        int weapon = Equipment.bestWeaponSlot(self);
+        return Progression.pickLevel(self) < 2 ? "an iron pickaxe"
+                : self.getArmorValue() < 10 ? "armour (" + self.getArmorValue() + ")"
+                : weapon < 0 || Equipment.attackDamage(self.getInventory().getItem(weapon)) < 3.7 ? "a weapon" /* (an iron sword counts 3.8) */
+                : FoodAid.foodItems(self) < 4 ? "food"
+                : blocks() < 32 ? "blocks (" + blocks() + ")" : "";
+    }
+
+    /** The last pickaxe is gone, or the good one is all there is. */
+    public boolean needsPickaxe() {
+        int pick = Progression.pickLevel(self);
+        return pick < 0 || pick == 2 && count(Items.DIAMOND) >= 3 || Equipment.wantsStonePickaxe(self);
+    }
+
+    private int blocks() {
+        int n = 0;
+        for (ItemStack s : self.getInventory().items) {
+            if (Equipment.isBuildingBlock(self, s)) {
+                n += s.getCount();
+            }
+        }
+        return n;
+    }
+
+    /** Out of what a stay in the Nether lives on: home while it can. */
+    private boolean spent() {
+        return FoodAid.foodItems(self) == 0 && self.getFoodData().getFoodLevel() < 14 || Progression.pickLevel(self) < 0 && !self.controller().crafting().toolsPending();
+    }
+
+    public Stage stage() {
+        if (self.isCreative() || !com.rlclones.clone.CloneMobs.canUseHands(self) || self.getCloneBrain() == null) {
+            return Stage.NONE;
+        }
+        var dim = level().dimension();
+        if (dim == Level.END) {
+            return Stage.DRAGON;
+        }
+        if (self.getCloneBrain().hasFlag(DRAGON_FLAG)) {
+            return dim == Level.NETHER ? Stage.GO_HOME : Stage.NONE;
+        }
+        int eyes = count(Items.ENDER_EYE);
+        int powder = count(Items.BLAZE_POWDER) + 2 * count(Items.BLAZE_ROD);
+        int pearls = count(Items.ENDER_PEARL);
+        if (dim == Level.NETHER) {
+            if (spent() || !ready() && eyes + powder == 0 && stage != Stage.FORTRESS && stage != Stage.RODS) {
+                return Stage.GO_HOME;
+            }
+            if (eyes + powder < EYES) {
+                return spawner != null ? Stage.RODS : Stage.FORTRESS;
+            }
+            return eyes + pearls < EYES ? Stage.PEARLS : Stage.GO_HOME;
+        }
+        if (dim != Level.OVERWORLD) {
+            return Stage.NONE;
+        }
+        int pick = Progression.pickLevel(self);
+        Stage dig = pick == 2 && count(Items.DIAMOND) < 3 ? Stage.DIAMONDS
+                : pick == 1 && count(Items.RAW_IRON) + count(Items.IRON_INGOT) < 3 || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
+        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            return stage == dig || lacksForDig().isEmpty() ? dig : Stage.NONE;
+        }
+        if (bases().endPortal != null) {
+            return ready() && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(bases().endPortal)) < 3000 ? Stage.GO_END : Stage.NONE;
+        }
+        if (frame != null && eyes >= missing) {
+            return Stage.FRAMES;
+        }
+        if (eyes >= EYES || eyes > 0 && site != null) {
+            return Stage.STRONGHOLD;
+        }
+        if (eyes + Math.min(powder, pearls) >= EYES) {
+            return Stage.NONE; // to be crafted
+        }
+        return ready() && self.getHealth() >= self.getMaxHealth() * 0.8f && bases().nearestPortal(Level.OVERWORLD, self.position(), 800) != null ? Stage.GO_NETHER : Stage.NONE;
+    }
+
+    public boolean hasWork(long now) {
+        return now >= restUntil && stage() != Stage.NONE;
+    }
+
+    /** There is something to do in the Nether: no going home after a look round. */
+    /** Down for diamonds: once begun nothing of the rest (the furnace, the chest, the trees) calls it back up. */
+    public boolean digs() {
+        Stage s = stage();
+        return s == Stage.IRON || s == Stage.DIAMONDS;
+    }
+
+    /** A pickaxe is to be made before going on; asked for now and then, not again and again when it comes to nothing. */
+    public boolean toCraft(long now) {
+        if (now < craftRest || holdsGround() || !needsPickaxe() || !self.controller().crafting().toolsPending()) {
+            return false;
+        }
+        craftRest = now + 600;
+        return true;
+    }
+
+    private long craftRest;
+
+    public boolean staysInNether() {
+        Stage s = stage();
+        return s == Stage.FORTRESS || s == Stage.RODS || s == Stage.PEARLS;
+    }
+
+    public void begin() {
+        stageTicks = 0;
+    }
+
+    public void onDimensionChanged() {
+        trek.reset();
+        spawner = null;
+        nest = null;
+        bricks = null;
+        roam = null;
+        roamFrom = null;
+        leg = 0;
+        eye = null;
+        way = null;
+        lookedAt = Long.MIN_VALUE / 2;
+    }
+
+    public String report() {
+        String lacks = lacks();
+        return stage + " " + note + (lacks.isEmpty() ? "" : " lacks " + lacks) + " | " + trek.debug + " | " + trek.trouble;
+    }
+
+    /** @return false when there is nothing (more) to do for now */
+    public boolean tick(long now) {
+        Stage s = stage();
+        if (s != stage) {
+            com.rlclones.RLClones.LOGGER.info("QUEST {} {} -> {} at {} eyes={} rods={} pearls={}", self.getGameProfile().getName(), stage, s, self.blockPosition().toShortString(),
+                    count(Items.ENDER_EYE), count(Items.BLAZE_ROD), count(Items.ENDER_PEARL));
+            stage = s;
+            stageTicks = 0;
+            trek.reset();
+        }
+        if (++stageTicks % 100 == 0 && now >= craftRest && needsPickaxe() && self.onGround() && !holdsGround() && self.controller().crafting().toolsPending()) {
+            return false; // a pickaxe first (see drive())
+        }
+        return switch (s) {
+            case NONE -> false;
+            case IRON, DIAMONDS -> digTick(now, s == Stage.DIAMONDS);
+            case GO_NETHER, GO_HOME -> portalTick(now);
+            case FORTRESS -> fortressTick(now);
+            case RODS -> rodsTick(now);
+            case PEARLS -> pearlsTick(now);
+            case STRONGHOLD -> searchTick(now);
+            case FRAMES -> framesTick();
+            case GO_END -> endPortalTick(now);
+            case DRAGON -> dragonTick(now);
+        };
+    }
+
+    /** Nothing gets on: something else for a while. */
+    private boolean rest(long now, int ticks, String why) {
+        note = "rests: " + why;
+        restUntil = now + (level().dimension() == Level.OVERWORLD ? ticks : Math.min(ticks, 60)); // (nothing else to be done out there)
+        trek.reset();
+        return false;
+    }
+
+    // ------------------------------------------------------------------ down for diamonds
+
+    private static final int DIAMOND_FEET = -53; // two above the lava that fills the caves down there
+    private static final int IRON_FEET = 15; // where there is most of it
+    @Nullable
+    private Direction heading;
+    @Nullable
+    private BlockPos dig;
+
+    /** What is still missing for the way down ("" = nothing): food, blocks, and the wood for the pickaxes that wear out on the way. */
+    private String lacksForDig() {
+        int planks = 0;
+        for (ItemStack s : self.getInventory().items) {
+            planks += s.is(net.minecraft.tags.ItemTags.LOGS) ? 4 * s.getCount() : s.is(net.minecraft.tags.ItemTags.PLANKS) ? s.getCount() : 0;
+        }
+        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 6 ? "wood" : "";
+    }
+
+    /** Down in one go, then a tunnel straight on; what is looked for is dug out wherever it is in sight, iron and coal also when they lie by the way. */
+    private boolean digTick(long now, boolean gems) {
+        if (stageTicks % 200 == 0) {
+            self.controller().stairs().dropJunk();
+        }
+        ItemEntity gem = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(8, 4, 8),
+                e -> e.isAlive() && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.COAL))));
+        if (gem != null) {
+            note = "picks up " + gem.getItem().getItem();
+            if (trek.to(gem.blockPosition(), 1) != Trek.Status.FAILED) {
+                return true;
+            }
+        }
+        Vec3 eye = self.getEyePosition();
+        BlockPos ore = Senses.nearestBlock(self.controller().perception(), self, Perception.BlockKind.ORE, 16, p -> {
+            BlockState st = level().getBlockState(p);
+            return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st)
+                    && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || st.is(net.minecraftforge.common.Tags.Blocks.ORES_IRON) && (!gems || Vec3.atCenterOf(p).distanceTo(eye) < 5)
+                    || st.is(net.minecraftforge.common.Tags.Blocks.ORES_COAL) && count(Items.COAL) < 16 && Vec3.atCenterOf(p).distanceTo(eye) < 5);
+        });
+        if (ore != null) {
+            note = "digs " + level().getBlockState(ore).getBlock().getDescriptionId() + " at " + ore.toShortString();
+            if (!ore.equals(vein)) {
+                vein = ore;
+                hidden = 0;
+                oreTicks = 0;
+            }
+            boolean near = Vec3.atCenterOf(ore).distanceTo(eye) < 4.2 && self.onGround() && hidden < 10;
+            Trek.Status way = near ? Trek.Status.ARRIVED : trek.to(ore, hidden < 10 ? 3 : 1.6);
+            if (way == Trek.Status.ARRIVED) {
+                motor.stop();
+                Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(ore)));
+                motor.mine(ore);
+                if (motor.mineDebug().startsWith("aim")) {
+                    hidden++; // rock in front of it: right up to it
+                }
+            }
+            if (way != Trek.Status.FAILED && ++oreTicks < 1200) {
+                return true;
+            }
+            lostOres.add(ore.asLong());
+        }
+        if (heading == null) {
+            heading = Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom());
+        }
+        int level = gems ? DIAMOND_FEET : IRON_FEET;
+        if (dig == null || dig.getY() != level) {
+            dig = self.blockPosition().relative(heading, Math.abs(self.getY() - level) > 4 ? 24 : 48).atY(level);
+        }
+        note = "digs " + heading + " to " + dig.toShortString();
+        Trek.Status st = trek.to(dig, 2);
+        if (st != Trek.Status.WORKING) {
+            dig = null;
+            if (st == Trek.Status.FAILED) {
+                heading = heading.getClockWise();
+                trek.reset();
+                return ++turns % 5 != 0 || rest(now, 1200, "no way down");
+            }
+        }
+        return true;
+    }
+
+    private int turns;
+    /** The ore being dug, how often another block was in front of it, and the ticks spent on it. */
+    @Nullable
+    private BlockPos vein;
+    private int hidden;
+    private int oreTicks;
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet lostOres = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    // ------------------------------------------------------------------ through the portal
+
+    private boolean portalTick(long now) {
+        var p = bases().nearestPortal(level().dimension(), self.position(), 800);
+        if (p == null) {
+            return rest(now, 1200, "no portal known");
+        }
+        note = "to the portal " + p.pos().toShortString();
+        if (self.position().distanceTo(Vec3.atBottomCenterOf(p.pos())) > 5) {
+            return trek.to(p.pos(), 4) != Trek.Status.FAILED || rest(now, 600, "no way to the portal");
+        }
+        if (self.controller().portals().goThrough(p.pos()) == Portals.Status.FAILED) {
+            if (level().getBlockState(p.pos()).is(Blocks.NETHER_PORTAL)) {
+                return trek.to(p.pos(), 0.6) != Trek.Status.FAILED || rest(now, 600, "cannot get into the portal");
+            }
+            bases().forgetPortal(p);
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ the fortress
+
+    /** What the land loaded round about shows of a fortress: a blaze spawner, else the nearest nether bricks not walked to yet. */
+    private void lookRound(long now) {
+        if (now - lookedAt < 60) {
+            return;
+        }
+        lookedAt = now;
+        BlockPos me = self.blockPosition();
+        double bestSpawner = Double.MAX_VALUE;
+        double bestBricks = Double.MAX_VALUE;
+        bricks = null;
+        spawner = null;
+        for (int cx = (me.getX() >> 4) - 8; cx <= (me.getX() >> 4) + 8; cx++) {
+            for (int cz = (me.getZ() >> 4) - 8; cz <= (me.getZ() >> 4) + 8; cz++) {
+                LevelChunk chunk = level().getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) {
+                    continue;
+                }
+                for (var e : chunk.getBlockEntities().entrySet()) {
+                    if (e.getValue() instanceof SpawnerBlockEntity s && e.getKey().distSqr(me) < bestSpawner
+                            && s.saveWithoutMetadata().getCompound("SpawnData").getCompound("entity").getString("id").equals("minecraft:blaze")) {
+                        bestSpawner = e.getKey().distSqr(me);
+                        spawner = e.getKey().immutable();
+                    }
+                }
+                for (int i = 0; i < 7; i++) {
+                    BlockPos middle = new BlockPos((cx << 4) + 8, (i << 4) + 8, (cz << 4) + 8);
+                    if (middle.distSqr(me) < bestBricks && !seenBricks.contains(middle.asLong())
+                            && chunk.getSection(chunk.getSectionIndex(middle.getY())).maybeHas(st -> st.is(Blocks.NETHER_BRICKS))) {
+                        if (middle.distSqr(me) < 144) {
+                            seenBricks.add(middle.asLong());
+                            continue;
+                        }
+                        bestBricks = middle.distSqr(me);
+                        bricks = middle;
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean fortressTick(long now) {
+        lookRound(now);
+        if (spawner != null) {
+            return true;
+        }
+        if (bricks != null) {
+            note = "nether bricks at " + bricks.toShortString();
+            if (trek.to(bricks, 9) == Trek.Status.WORKING) {
+                return true;
+            }
+            seenBricks.add(bricks.asLong());
+            bricks = null;
+            lookedAt = Long.MIN_VALUE / 2;
+            return true;
+        }
+        return roam(now, 64);
+    }
+
+    /** Leg by leg outwards in a square spiral, {@code width} blocks between the turns. */
+    private boolean roam(long now, int width) {
+        if (firstWay < 0) {
+            firstWay = self.getRandom().nextInt(4);
+        }
+        if (roam == null) {
+            BlockPos at = roamFrom == null ? self.blockPosition() : roamFrom;
+            Direction d = Direction.from2DDataValue((firstWay + leg) % 4);
+            int y = level().dimension() == Level.NETHER ? net.minecraft.util.Mth.clamp(self.getBlockY(), 45, 85) : self.getBlockY();
+            roam = at.relative(d, width * 2 * (1 + leg / 2)).atY(y);
+        }
+        note = "looks round, leg " + leg + " to " + roam.toShortString();
+        Trek.Status st = trek.to(roam, 8);
+        if (st != Trek.Status.WORKING) {
+            roamFrom = st == Trek.Status.ARRIVED ? roam : self.blockPosition();
+            roam = null;
+            leg++;
+            if (leg > 24) {
+                leg = 0;
+                firstWay = -1;
+                return rest(now, 2400, "found nothing");
+            }
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ blazes and endermen
+
+    /** Where we are walled in by the spawner, and the side with the window. */
+    @Nullable
+    private BlockPos nest;
+    private Direction window = Direction.NORTH;
+    private boolean shut;
+    private int buildTicks;
+    /** The fort stands where they met us, not by the spawner; till this tick (and as long as there is somebody to fight). */
+    private boolean camp;
+    private long campUntil;
+
+    private boolean campHere(long until, BlockPos towards) {
+        nest = self.blockPosition();
+        camp = true;
+        campUntil = until;
+        trek.reset();
+        face(towards);
+        return true;
+    }
+
+    private boolean fort(Vec3 near) {
+        return nest != null && Vec3.atCenterOf(nest).distanceToSqr(near) < 9;
+    }
+
+    private void face(BlockPos towards) {
+        Vec3 to = Vec3.atCenterOf(towards).subtract(Vec3.atCenterOf(nest));
+        window = Direction.getNearest(to.x, 0, to.z);
+    }
+    public int blazesShot;
+
+    /** Walled in by a blaze spawner (or on the way there): the fight is run from here, not by the usual one, which loses to six of them in the open. */
+    public boolean holdsGround() {
+        return stage == Stage.RODS && spawner != null && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+    }
+
+    /** The spawner is the point of it all: no torches on it. */
+    public boolean wantsSpawner() {
+        return stage == Stage.RODS || stage == Stage.FORTRESS;
+    }
+
+    /**
+     * A little fort by the spawner, as players do it: walls all round and one window. Blazes are shot (or hit, when they come to the window) through
+     * it; hurt, the window is shut till we have eaten and healed; when none is left the rods are picked up.
+     */
+    private boolean rodsTick(long now) {
+        lookRound(now);
+        if (spawner == null) {
+            return true;
+        }
+        List<net.minecraft.world.entity.monster.Monster> foes = level().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, self.getBoundingBox().inflate(24),
+                e -> e.isAlive() && (e instanceof Blaze || e.getTarget() == self) && self.hasLineOfSight(e));
+        float health = self.getHealth() / self.getMaxHealth();
+        ItemEntity rod = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.BLAZE_ROD) && e.isAlive()));
+        if (rod != null && health > 0.6f && !shut && (foes.isEmpty() || rod.distanceTo(self) < 2)) {
+            note = "a rod on the ground";
+            stopDrawing();
+            if (trek.to(rod.blockPosition(), 1) != Trek.Status.FAILED) {
+                return true;
+            }
+        }
+        if (nest == null || !camp && nest.distSqr(spawner) > 256) {
+            nest = pickNest();
+            if (nest == null) {
+                note = "no place for a fort by " + spawner.toShortString();
+                return trek.to(spawner, 5) == Trek.Status.WORKING || campHere(now + 1200, spawner);
+            }
+            face(spawner);
+        }
+        if (!foes.isEmpty() && self.onGround() && self.blockPosition().distSqr(nest) > 9 && level().getBlockState(self.blockPosition().below()).isFaceSturdy(level(), self.blockPosition().below(), Direction.UP)) {
+            campHere(now + 300, nearest(foes).blockPosition()); // they come out to meet us: the walls go up right here
+        } else if (foes.isEmpty() && camp && now > campUntil) {
+            camp = false;
+            nest = null;
+            return true;
+        }
+        Vec3 middle = Vec3.atBottomCenterOf(nest);
+        if (Motor.horizontalDistance(self.position(), middle) > 0.25 || Math.abs(self.getY() - nest.getY()) > 0.6) {
+            note = "to the fort at " + nest.toShortString();
+            stopDrawing();
+            if (Motor.horizontalDistance(self.position(), middle) < 1.2 && Math.abs(self.getY() - nest.getY()) < 0.6) {
+                motor.movePrecisely(middle);
+                return true;
+            }
+            if (trek.to(nest, 0.9) == Trek.Status.FAILED) {
+                return campHere(now + 600, spawner); // no way to it
+            }
+            return true;
+        }
+        if (level().getBlockState(nest).getBlock() instanceof net.minecraft.world.level.block.BaseFireBlock) {
+            self.gameMode.destroyBlock(nest); // a shot has set the floor alight: beaten out
+        }
+        shut = health < (shut ? 0.9f : 0.5f) && FoodAid.foodItems(self) > 0;
+        BlockPos hole = nest.above().relative(window);
+        Direction left = window.getClockWise();
+        Direction right = window.getCounterClockWise();
+        Direction back = window.getOpposite();
+        // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us)
+        for (BlockPos p : new BlockPos[]{nest.relative(window), hole, nest.relative(left), nest.above().relative(left), nest.relative(right), nest.above().relative(right),
+                nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2)}) {
+            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced()) {
+                note = "builds the fort";
+                stopDrawing();
+                motor.stop();
+                int slot = Equipment.pillarBlockSlot(self);
+                if (slot >= 0 && ++buildTicks % 3 == 0) {
+                    Equipment.select(self, slot);
+                    if (!motor.placeBlockAt(p) && level().getBlockState(p.below()).canBeReplaced()) {
+                        motor.placeBlockAt(p.below()); // over the edge: something for it to stand on first
+                    }
+                }
+                if (slot >= 0) {
+                    return true;
+                }
+            }
+        }
+        motor.stop();
+        if (shut) {
+            note = "heals behind the shut window";
+            stopDrawing();
+            int food = Equipment.bestFoodSlot(self);
+            if (food >= 0 && self.getFoodData().needsFood() && !self.isUsingItem()) {
+                Equipment.select(self, food);
+                motor.useHeldItem(InteractionHand.MAIN_HAND);
+            }
+            return true;
+        }
+        if (!level().getBlockState(hole).getCollisionShape(level(), hole).isEmpty()) {
+            Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(hole)));
+            motor.mine(hole);
+            return true;
+        }
+        var foe = nearest(foes);
+        if (foe == null) {
+            note = "waits for blazes";
+            stopDrawing();
+            motor.lookAt(Vec3.atCenterOf(hole));
+            return true;
+        }
+        note = "fights " + foe.getType().toShortString() + " " + (int) foe.distanceTo(self) + " away";
+        if (motor.withinReach(foe) || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
+            stopDrawing();
+            motor.lookAt(foe);
+            Equipment.select(self, Equipment.bestWeaponSlot(self));
+            if (motor.withinReach(foe) && motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+                motor.attack(foe);
+            }
+            return true;
+        }
+        return shoot(foe, now);
+    }
+
+    /**
+     * A free spot that sees the spawner from twelve to fifteen blocks: near enough for it to make blazes, far enough for most of their shots to go wide (they spread by four blocks there) and
+     * for the walls to be up before the first of them. The more walls it has already the better.
+     */
+    @Nullable
+    private BlockPos pickNest() {
+        BlockPos best = null;
+        double bestScore = -1e9;
+        var others = level().getEntitiesOfClass(ClonePlayer.class, self.getBoundingBox().inflate(40), c -> c != self && c.isAlive());
+        for (BlockPos p : BlockPos.betweenClosed(spawner.offset(-15, -5, -15), spawner.offset(15, 5, 15))) {
+            double d = Math.sqrt(p.distSqr(spawner));
+            if (d < 6 || d > 15 || !level().getBlockState(p).canBeReplaced() || !level().getBlockState(p.above()).canBeReplaced() || !level().getFluidState(p).isEmpty()
+                    || !level().getBlockState(p.below()).isFaceSturdy(level(), p.below(), Direction.UP)) {
+                continue;
+            }
+            Vec3 eye = Vec3.atBottomCenterOf(p).add(0, 1.62, 0);
+            if (others.stream().anyMatch(c -> c.controller().endgame().fort(eye) || c.position().distanceToSqr(eye) < 9)) {
+                continue; // (each its own walls)
+            }
+            var hit = level().clip(new net.minecraft.world.level.ClipContext(eye, Vec3.atCenterOf(spawner), net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                    net.minecraft.world.level.ClipContext.Fluid.NONE, self));
+            if (hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && !hit.getBlockPos().equals(spawner)) {
+                continue;
+            }
+            double score = -Math.abs(d - 14) - Math.sqrt(p.distSqr(self.blockPosition())) * 0.1;
+            for (Direction s : Direction.Plane.HORIZONTAL) {
+                score -= level().getBlockState(p.relative(s)).canBeReplaced() && level().getBlockState(p.relative(s).below()).canBeReplaced() ? 1 : 0;
+                score += level().getBlockState(p.relative(s)).canBeReplaced() ? 0 : 0.5;
+                score += level().getBlockState(p.relative(s).above()).canBeReplaced() ? 0 : 0.5;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = p.immutable();
+            }
+        }
+        return best;
+    }
+
+    private boolean pearlsTick(long now) {
+        ItemEntity pearl = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.ENDER_PEARL) && e.isAlive()));
+        if (pearl != null) {
+            note = "a pearl on the ground";
+            return trek.to(pearl.blockPosition(), 1) != Trek.Status.FAILED || rest(now, 100, "cannot get at the pearl");
+        }
+        EnderMan man = nearest(level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(48, 16, 48), e -> e.isAlive() && (e.distanceTo(self) < 24 || self.hasLineOfSight(e))));
+        if (man != null && self.getHealth() >= self.getMaxHealth() * 0.7f) {
+            note = "an enderman at " + man.blockPosition().toShortString();
+            if (motor.withinReach(man)) {
+                motor.stop();
+                motor.lookAt(man);
+                Equipment.select(self, Equipment.bestWeaponSlot(self));
+                if (motor.canHit(man) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+                    motor.attack(man); // (from now on it is after us, and the fight is the usual one)
+                }
+                return true;
+            }
+            return trek.to(man.blockPosition(), 2) != Trek.Status.FAILED || rest(now, 200, "no way to the enderman");
+        }
+        if (level().dimension() != Level.NETHER) {
+            return rest(now, 1200, "no endermen about");
+        }
+        BlockPos wood = warpedForest();
+        if (wood != null) {
+            note = "to the warped forest at " + wood.toShortString();
+            return trek.to(wood, 8) != Trek.Status.FAILED || rest(now, 200, "no way to the forest");
+        }
+        return roam(now, 64);
+    }
+
+    /** The nearest warped forest in the loaded land (endermen are thick there); null when we stand in one: then a walk through it. */
+    @Nullable
+    private BlockPos warpedForest() {
+        BlockPos me = self.blockPosition();
+        if (level().getBiome(me).is(Biomes.WARPED_FOREST)) {
+            return null;
+        }
+        BlockPos best = null;
+        for (int dx = -112; dx <= 112; dx += 16) {
+            for (int dz = -112; dz <= 112; dz += 16) {
+                BlockPos p = me.offset(dx, 0, dz);
+                if (level().getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) != null && level().getBiome(p).is(Biomes.WARPED_FOREST)
+                        && (best == null || p.distSqr(me) < best.distSqr(me))) {
+                    best = p;
+                }
+            }
+        }
+        return best;
+    }
+
+    @Nullable
+    private <T extends Entity> T nearest(List<T> all) {
+        T best = null;
+        for (T e : all) {
+            if (best == null || e.distanceToSqr(self) < best.distanceToSqr(self)) {
+                best = e;
+            }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------------ the stronghold
+
+    @Nullable
+    private EyeOfEnder eye;
+    private Vec3 thrownFrom = Vec3.ZERO;
+    private Vec3 seenAt = Vec3.ZERO;
+    @Nullable
+    private Vec3 lastWay;
+    private int stride = 192;
+    /** Where the last eye told us to go. */
+    @Nullable
+    private BlockPos way;
+    /** Over the stronghold (the eye went down here). */
+    @Nullable
+    private BlockPos site;
+    @Nullable
+    private BlockPos frame;
+    private int missing = 12;
+    public int eyesThrown;
+
+    private boolean searchTick(long now) {
+        if (site != null || stageTicks % 100 == 1) {
+            lookForFrames(now);
+            if (frame != null) {
+                return true;
+            }
+        }
+        if (eye != null) {
+            motor.stop();
+            motor.lookAt(eye.position());
+            if (eye.isAlive() && eye.tickCount < 100) {
+                seenAt = eye.position();
+                return true;
+            }
+            eye = null;
+            Vec3 flat = seenAt.subtract(thrownFrom).multiply(1, 0, 1);
+            if (flat.length() < 9) {
+                site = BlockPos.containing(seenAt.x, 34, seenAt.z); // it came down right here
+                note = "the stronghold is under " + site.toShortString();
+                return true;
+            }
+            Vec3 to = flat.normalize();
+            if (lastWay != null && to.dot(lastWay) < 0) {
+                stride = Math.max(24, stride / 2); // past it
+            }
+            lastWay = to;
+            way = BlockPos.containing(self.position().add(to.scale(stride)));
+        }
+        if (site != null) {
+            note = "digs down to the stronghold " + site.toShortString();
+            Trek.Status st = trek.to(site, 6);
+            if (st == Trek.Status.WORKING) {
+                return true;
+            }
+            // down there and no frames in the loaded land (or no way): a look round at that depth
+            return roam(now, 32);
+        }
+        if (way != null) {
+            if (level().hasChunkAt(way)) {
+                way = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, way);
+            }
+            note = "after the eye to " + way.toShortString();
+            Trek.Status st = trek.to(way, 6);
+            if (st != Trek.Status.WORKING) {
+                way = null;
+            }
+            return true;
+        }
+        if (!self.onGround() || self.isUsingItem()) {
+            return true;
+        }
+        if (!level().canSeeSky(self.blockPosition().above())) {
+            note = "up to the sky first";
+            return trek.to(level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, self.blockPosition()), 2) != Trek.Status.FAILED || rest(now, 400, "no way up to the sky");
+        }
+        int slot = slotOf(Items.ENDER_EYE);
+        if (slot < 0) {
+            return false;
+        }
+        Set<Integer> before = new HashSet<>();
+        AABB area = self.getBoundingBox().inflate(6);
+        level().getEntitiesOfClass(EyeOfEnder.class, area).forEach(e -> before.add(e.getId()));
+        Equipment.select(self, slot);
+        motor.stop();
+        thrownFrom = seenAt = self.position();
+        motor.useHeldItem(InteractionHand.MAIN_HAND);
+        for (EyeOfEnder e : level().getEntitiesOfClass(EyeOfEnder.class, area)) {
+            if (!before.contains(e.getId())) {
+                eye = e;
+                eyesThrown++;
+                return true;
+            }
+        }
+        return rest(now, 1200, "the eye did not fly");
+    }
+
+    private int slotOf(Item item) {
+        for (int i = 0; i < self.getInventory().items.size(); i++) {
+            if (self.getInventory().items.get(i).is(item)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** ponytail: frames are taken from the loaded land, not from what is in sight; walk the corridors by eye if that ever feels like cheating. */
+    private List<BlockPos> frames() {
+        List<BlockPos> out = new ArrayList<>();
+        BlockPos me = self.blockPosition();
+        for (int cx = (me.getX() >> 4) - 7; cx <= (me.getX() >> 4) + 7; cx++) {
+            for (int cz = (me.getZ() >> 4) - 7; cz <= (me.getZ() >> 4) + 7; cz++) {
+                LevelChunk chunk = level().getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) {
+                    continue;
+                }
+                for (int i = 0; i < chunk.getSectionsCount(); i++) {
+                    if (!chunk.getSection(i).maybeHas(st -> st.is(Blocks.END_PORTAL_FRAME))) {
+                        continue;
+                    }
+                    int y0 = chunk.getSectionYFromSectionIndex(i) << 4;
+                    for (BlockPos p : BlockPos.betweenClosed(cx << 4, y0, cz << 4, (cx << 4) + 15, y0 + 15, (cz << 4) + 15)) {
+                        if (chunk.getBlockState(p).is(Blocks.END_PORTAL_FRAME)) {
+                            out.add(p.immutable());
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private void lookForFrames(long now) {
+        if (now - lookedAt < 60) {
+            return;
+        }
+        lookedAt = now;
+        frame = null;
+        missing = 0;
+        BlockPos me = self.blockPosition();
+        for (BlockPos p : frames()) {
+            if (level().getBlockState(p).getValue(EndPortalFrameBlock.HAS_EYE)) {
+                BlockPos in = p.relative(level().getBlockState(p).getValue(EndPortalFrameBlock.FACING));
+                if (level().getBlockState(in).is(Blocks.END_PORTAL) && bases().endPortal == null) {
+                    bases().endPortal = in;
+                    bases().setDirty();
+                }
+                continue;
+            }
+            missing++;
+            if (frame == null || p.distSqr(me) < frame.distSqr(me)) {
+                frame = p;
+            }
+        }
+    }
+
+    private boolean framesTick() {
+        long now = level().getGameTime();
+        BlockPos p = frame;
+        if (p == null || !level().getBlockState(p).is(Blocks.END_PORTAL_FRAME) || level().getBlockState(p).getValue(EndPortalFrameBlock.HAS_EYE)) {
+            lookedAt = Long.MIN_VALUE / 2;
+            lookForFrames(now);
+            return true;
+        }
+        note = missing + " frames without an eye, next " + p.toShortString();
+        if (self.getEyePosition().distanceTo(Vec3.atCenterOf(p)) > 3.8) {
+            return trek.to(p.above(), 2.5) != Trek.Status.FAILED || rest(now, 400, "no way to the frame");
+        }
+        motor.stop();
+        motor.lookAt(Vec3.atCenterOf(p));
+        if (stageTicks % 5 == 0) {
+            Equipment.select(self, slotOf(Items.ENDER_EYE));
+            motor.useOnTopFace(p);
+            lookedAt = Long.MIN_VALUE / 2;
+            lookForFrames(now);
+        }
+        return true;
+    }
+
+    private boolean endPortalTick(long now) {
+        BlockPos p = bases().endPortal;
+        if (p == null) {
+            return false;
+        }
+        if (level().getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) != null && !level().getBlockState(p).is(Blocks.END_PORTAL)) {
+            bases().endPortal = null;
+            bases().setDirty();
+            return true;
+        }
+        note = "into the End at " + p.toShortString();
+        double away = Motor.horizontalDistance(self.position(), Vec3.atCenterOf(p));
+        if (away > 2.2 || Math.abs(self.getY() - p.getY()) > 2.5) {
+            return trek.to(p.above(), 2) != Trek.Status.FAILED || rest(now, 600, "no way to the End portal");
+        }
+        motor.dare();
+        motor.moveToward(Vec3.atCenterOf(p));
+        if (self.horizontalCollision) {
+            motor.jump();
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ the dragon
+
+    public int crystalsShot;
+    private int draw;
+
+    private boolean dragonTick(long now) {
+        EnderDragon dragon = nearest(new ArrayList<>(level().getDragons()));
+        if (dragon == null || dragon.isDeadOrDying()) {
+            if (level().getDragonFight() != null && level().getDragonFight().hasPreviouslyKilledDragon() && !self.getCloneBrain().hasFlag(DRAGON_FLAG)) {
+                self.getCloneBrain().setFlag(DRAGON_FLAG);
+                com.rlclones.RLClones.LOGGER.info("QUEST {} the dragon is dead", self.getGameProfile().getName());
+            }
+            return leaveEnd(now);
+        }
+        // the arrival platform hangs in the void: over to the island first
+        double out = Math.sqrt(self.getX() * self.getX() + self.getZ() * self.getZ());
+        if (out > 60 || self.getY() < 55 && out > 20) {
+            note = "over to the island";
+            BlockPos to = BlockPos.containing(self.getX() * 42 / Math.max(1, out), 60, self.getZ() * 42 / Math.max(1, out));
+            BlockPos top = level().getChunkSource().getChunkNow(to.getX() >> 4, to.getZ() >> 4) == null ? to : level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, to);
+            return trek.to(top.getY() > 40 ? top : to, 5) != Trek.Status.FAILED || rest(now, 40, "no way to the island");
+        }
+        boolean bow = slotOf(Items.BOW) >= 0 && (count(Items.ARROW) > 0 || count(Items.SPECTRAL_ARROW) > 0);
+        if (dragon.getPhaseManager().getCurrentPhase().isSitting()) {
+            note = "the dragon sits";
+            EnderDragonPart part = null;
+            for (EnderDragonPart e : dragon.getSubEntities()) {
+                if (part == null || gap(e) < gap(part) - (e == dragon.head ? 1.5 : 0)) {
+                    part = e;
+                }
+            }
+            if (part != null && gap(part) <= self.getEntityReach()) {
+                stopDrawing();
+                motor.stop();
+                motor.lookAt(part.getBoundingBox().getCenter());
+                Equipment.select(self, Equipment.bestWeaponSlot(self));
+                if (self.getAttackStrengthScale(0.5f) >= 0.9f) {
+                    self.attack(part);
+                    self.swing(InteractionHand.MAIN_HAND);
+                }
+                return true;
+            }
+            stopDrawing();
+            Vec3 to = part == null ? dragon.position() : part.position();
+            motor.navigate(new Vec3(to.x, self.getY(), to.z), 1.5, true);
+            return true;
+        }
+        EndCrystal crystal = bow ? nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70)) : null;
+        if (crystal != null) {
+            note = "a crystal at " + crystal.blockPosition().toShortString();
+            double d = Motor.horizontalDistance(self.position(), crystal.position());
+            if (d > 30 || d < 9 || !self.hasLineOfSight(crystal)) {
+                stopDrawing();
+                Vec3 off = self.position().subtract(crystal.position()).multiply(1, 0, 1).normalize();
+                Vec3 stand = crystal.position().add(off.yRot(d <= 30 && d >= 9 ? 0.7f : 0).scale(20));
+                BlockPos to = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(stand));
+                return trek.to(to.getY() > 40 ? to : self.blockPosition().relative(Direction.getNearest(-self.getX(), 0, -self.getZ()), 6), 3) != Trek.Status.FAILED
+                        || rest(now, 40, "no place to shoot from");
+            }
+            return shoot(crystal, now);
+        }
+        if (bow && dragon.distanceTo(self) < 70 && self.hasLineOfSight(dragon)) {
+            note = "shoots at the dragon";
+            return shoot(dragon.head, now);
+        }
+        // near the fountain, where it comes down to sit
+        note = "waits for the dragon to come down";
+        stopDrawing();
+        if (out > 12 || out < 6) {
+            Vec3 at = out < 1 ? new Vec3(9, 0, 0) : new Vec3(self.getX() * 9 / out, 0, self.getZ() * 9 / out);
+            BlockPos to = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, BlockPos.containing(at));
+            return trek.to(to, 2.5) != Trek.Status.FAILED || rest(now, 40, "no way to the fountain");
+        }
+        motor.stop();
+        motor.lookAt(dragon.position());
+        return true;
+    }
+
+    private double gap(Entity e) {
+        Vec3 from = self.getEyePosition();
+        return from.distanceTo(Motor.closestPoint(e.getBoundingBox(), from));
+    }
+
+    private void stopDrawing() {
+        if (self.isUsingItem() && self.getUseItem().is(Items.BOW)) {
+            self.stopUsingItem();
+        }
+        draw = 0;
+    }
+
+    private boolean shoot(Entity at, long now) {
+        motor.stop();
+        Equipment.select(self, slotOf(Items.BOW));
+        var aim = self.controller().rangedBow().aim(at, 20, false, now);
+        if (aim == null) {
+            stopDrawing();
+            motor.moveToward(at.position());
+            return true;
+        }
+        motor.lookAngles(aim.yaw(), aim.pitch());
+        if (!self.isUsingItem()) {
+            motor.useHeldItem(InteractionHand.MAIN_HAND);
+            draw = 0;
+        } else if (++draw >= 22 && Math.abs(net.minecraft.util.Mth.wrapDegrees(self.getYRot() - aim.yaw())) < 2 && Math.abs(self.getXRot() - aim.pitch()) < 2) {
+            self.releaseUsingItem();
+            draw = 0;
+            crystalsShot += at instanceof EndCrystal ? 1 : 0;
+        }
+        return true;
+    }
+
+    /** The dragon is dead: home by the fountain. */
+    private boolean leaveEnd(long now) {
+        note = "home through the fountain";
+        BlockPos p = null;
+        for (BlockPos q : BlockPos.betweenClosed(-3, 50, -3, 3, 80, 3)) {
+            if (level().getBlockState(q).is(Blocks.END_PORTAL) && (p == null || q.distSqr(self.blockPosition()) < p.distSqr(self.blockPosition()))) {
+                p = q.immutable();
+            }
+        }
+        if (p == null) {
+            return rest(now, 200, "the way home is not open");
+        }
+        if (Motor.horizontalDistance(self.position(), Vec3.atCenterOf(p)) > 2.2 || Math.abs(self.getY() - p.getY()) > 2.5) {
+            return trek.to(p.above(), 2) != Trek.Status.FAILED || rest(now, 200, "no way to the fountain");
+        }
+        motor.dare();
+        motor.moveToward(Vec3.atCenterOf(p));
+        if (self.horizontalCollision) {
+            motor.jump();
+        }
+        return true;
+    }
+}

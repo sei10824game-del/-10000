@@ -52,7 +52,9 @@ public enum Option {
     /** Dig a staircase down for ore - or carry on down one already started. */
     STAIRS(3000),
     /** Dig a shaft straight down with ladders - or carry on down one already started. */
-    SHAFT(4000);
+    SHAFT(4000),
+    /** Past the diamonds: blaze rods and pearls, the stronghold, the dragon ({@link com.rlclones.ai.Endgame}). */
+    QUEST(6000);
 
     public static final Option[] VALUES = values();
     public static final int COUNT = VALUES.length;

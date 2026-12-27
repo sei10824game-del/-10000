@@ -111,7 +111,7 @@ public final class Storage {
     }
 
     private static final Set<Item> KEEP = Set.of(Items.STICK, Items.COAL, Items.CHARCOAL, Items.IRON_INGOT, Items.GOLD_INGOT, Items.DIAMOND,
-            Items.RAW_IRON, Items.RAW_GOLD, Items.TORCH, Items.ELYTRA, Items.FIREWORK_ROCKET, Items.TOTEM_OF_UNDYING, Items.ENDER_PEARL,
+            Items.RAW_IRON, Items.RAW_GOLD, Items.TORCH, Items.ELYTRA, Items.FIREWORK_ROCKET, Items.TOTEM_OF_UNDYING, Items.ENDER_PEARL, Items.ENDER_EYE, Items.BLAZE_ROD, Items.BLAZE_POWDER, Items.OBSIDIAN, Items.FLINT,
             Items.CRAFTING_TABLE, Items.FURNACE, Items.CHEST, Items.BUCKET, Items.WATER_BUCKET, Items.FLINT_AND_STEEL, Items.NETHERITE_INGOT);
 
     private static int toolKind(Item it) {

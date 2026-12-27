@@ -1,0 +1,505 @@
+package com.rlclones.ai;
+
+import com.rlclones.Config;
+import com.rlclones.clone.Bases;
+import com.rlclones.clone.ClonePlayer;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseFireBlock;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.PriorityQueue;
+
+/**
+ * Cross country with a pickaxe and a stack of blocks: one plan over walking, digging, bridging, steps and pillars (the usual path finder only
+ * walks). For the Nether, the way down to a stronghold and the islands of the End. A long way is planned a piece at a time.
+ */
+public final class Trek {
+    public enum Status {WORKING, ARRIVED, FAILED}
+
+    private static final int MAX_NODES = 2000;
+    private static final int NEVER = 1 << 20;
+    private static final int PLACE = 14;
+
+    private final ClonePlayer self;
+    private final Motor motor;
+    private BlockPos goal;
+    private double near;
+    private final ArrayDeque<BlockPos> steps = new ArrayDeque<>();
+    private BlockPos from;
+    private int stepTicks;
+    private int fails;
+    private double best;
+    /** Cells that turned out not to work, for the rest of this trek. */
+    private final LongOpenHashSet avoid = new LongOpenHashSet();
+    public int plans;
+    public int stepsDone;
+    public int blocksPlaced;
+    public String debug = "";
+    /** The last step that did not work out. */
+    public String trouble = "";
+
+    // one plan's view of the world
+    private ServerLevel level;
+    private final Long2IntOpenHashMap digCosts = new Long2IntOpenHashMap();
+    private final Map<BlockState, Integer> digTicks = new IdentityHashMap<>();
+    private LevelChunk lastChunk;
+    private int blocks;
+
+    public Trek(ClonePlayer self, Motor motor) {
+        this.self = self;
+        this.motor = motor;
+        digCosts.defaultReturnValue(-1);
+    }
+
+    public void reset() {
+        goal = null;
+        steps.clear();
+        avoid.clear();
+        fails = 0;
+    }
+
+    /** Go on towards {@code to}; call every tick. ARRIVED within {@code near} blocks of it. */
+    public Status to(BlockPos to, double near) {
+        if (goal == null || goal.distSqr(to) > 9) {
+            reset();
+            goal = to.immutable();
+            best = Double.MAX_VALUE;
+        }
+        this.near = near;
+        level = self.serverLevel();
+        BlockPos feet = feet();
+        if (self.position().distanceTo(Vec3.atBottomCenterOf(goal)) <= near) {
+            steps.clear();
+            return Status.ARRIVED;
+        }
+        if (steps.isEmpty()) {
+            if (!self.onGround() && !self.isInWater()) {
+                return Status.WORKING; // land first
+            }
+            if (!plan(feet)) {
+                debug = "no way from " + feet.toShortString() + " to " + goal.toShortString();
+                return ++fails >= 3 ? Status.FAILED : Status.WORKING;
+            }
+            from = feet;
+            stepTicks = 0;
+        }
+        BlockPos next = steps.peek();
+        if (edge) {
+            if (path.length() > 900) {
+                path.delete(0, 450);
+            }
+            path.append(String.format(java.util.Locale.ROOT, "[%.2f,%.2f,%.2f%s %s>%d,%d,%d]", self.getX(), self.getY(), self.getZ(), self.onGround() ? "" : "^", doing.length() > 6 ? doing.substring(0, 6) : doing,
+                    next.getX() - feet.getX(), next.getY() - feet.getY(), next.getZ() - feet.getZ()));
+        }
+        if (feet.equals(next) && (self.onGround() || self.isInWater())) {
+            steps.poll();
+            from = next;
+            stepTicks = 0;
+            stepsDone++;
+            double left = Math.sqrt(next.distSqr(goal));
+            if (left < best - 4) {
+                best = left;
+                fails = 0;
+            }
+            return Status.WORKING;
+        }
+        if (stepTicks == 0) {
+            budget = 160;
+            edge = overDrop(next) || overDrop(from);
+        }
+        if (++stepTicks > budget) {
+            avoid.add(next.asLong());
+            trouble = "stuck " + from.toShortString() + " -> " + next.toShortString() + " at " + String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f", self.getX(), self.getY(), self.getZ())
+                    + " doing " + doing + " (" + motor.mineDebug() + ")" + around(feet);
+            steps.clear();
+            return ++fails >= 6 ? Status.FAILED : Status.WORKING;
+        }
+        boolean above = feet.getX() == next.getX() && feet.getZ() == next.getZ() && feet.getY() > next.getY(); // (on the edge, about to drop)
+        if ((self.onGround() || self.isInWater()) && !feet.equals(from) && !above && feet.distManhattan(next) > 2) {
+            if (feet.getY() < next.getY() - 3) {
+                com.rlclones.RLClones.LOGGER.info("TREK-FALL {} {} -> {} at {} {}", self.getGameProfile().getName(), from.toShortString(), next.toShortString(), feet.toShortString(), path);
+            }
+            trouble = "off the way " + from.toShortString() + " -> " + next.toShortString() + " at " + feet.toShortString() + around(feet);
+            steps.clear(); // pushed off the way
+            return Status.WORKING;
+        }
+        go(feet, next);
+        return Status.WORKING;
+    }
+
+    /** Ticks this step may take (more when something hard is dug by hand). */
+    private int budget = 160;
+    /** The last ticks along an edge, for the log when one falls all the same. */
+    private final StringBuilder path = new StringBuilder();
+    /** A deadly drop beside this step: crouched, as nobody slips off an edge that way. */
+    private boolean edge;
+
+    private boolean overDrop(BlockPos cell) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(cell.getX() + dx, cell.getY() - 1, cell.getZ() + dz);
+                int deep = 0;
+                while (deep < 8 && level.getBlockState(p).getCollisionShape(level, p).isEmpty() && level.getFluidState(p).isEmpty()) {
+                    p.move(Direction.DOWN);
+                    deep++;
+                }
+                if (deep >= 8 || level.getFluidState(p).is(FluidTags.LAVA)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String around(BlockPos p) {
+        StringBuilder sb = new StringBuilder(" near:");
+        for (BlockPos q : BlockPos.betweenClosed(p.offset(-1, -1, -1), p.offset(1, 2, 1))) {
+            BlockState st = level.getBlockState(q);
+            if (q.getY() >= p.getY() && !st.isAir() && !st.isCollisionShapeFullBlock(level, q)) {
+                sb.append(' ').append(q.getX() - p.getX()).append(q.getY() - p.getY()).append(q.getZ() - p.getZ()).append(st.getBlock().getDescriptionId().replace("block.minecraft.", ""));
+            }
+        }
+        return sb.toString();
+    }
+
+    /** The cell the feet are in (on farmland, soul sand... that is the one above the block stood on). */
+    private BlockPos feet() {
+        BlockPos p = self.blockPosition();
+        return self.onGround() && self.getY() - p.getY() > 0.8 ? p.above() : p;
+    }
+
+    // ------------------------------------------------------------------ doing it
+
+    private void go(BlockPos feet, BlockPos next) {
+        int dy = next.getY() - from.getY();
+        boolean straight = next.getX() == from.getX() && next.getZ() == from.getZ();
+        BlockPos side = next.atY(from.getY());
+        if (straight && dy > 0) {
+            if (clear(from.above(2))) {
+                pillar(next);
+            }
+            return;
+        }
+        if (straight) {
+            clear(next);
+            return; // (falls into the hole)
+        }
+        boolean ready = dy > 0 ? clear(from.above(2)) && clear(next.above()) && clear(next) : clear(side.above()) && clear(side);
+        for (int y = 1; ready && y <= -dy; y++) {
+            ready = clear(side.below(y));
+        }
+        if (!ready) {
+            return;
+        }
+        BlockPos floor = next.below();
+        if (!holds(floor) && !water(next)) {
+            if (dy > 0 && !holds(floor.below()) && !holds(floor.relative(Direction.getNearest(next.getX() - from.getX(), 0, next.getZ() - from.getZ())))) {
+                floor = floor.below(); // a step up in the open: the block under it first
+            }
+            put(floor);
+            return;
+        }
+        doing = "walks";
+        Vec3 to = Vec3.atBottomCenterOf(next);
+        motor.lookAt(to.add(0, 1.2, 0));
+        if (edge && dy >= 0 && self.onGround()) {
+            motor.sneak(true);
+        } else {
+            motor.dare(); // (the plan has seen to the floor)
+        }
+        motor.moveToward(to);
+        if (next.getY() > self.getY() + 0.6 && Motor.horizontalDistance(self.position(), to) < 1.3) {
+            motor.jump();
+        }
+    }
+
+    /** True once nothing is in the way in this cell. */
+    private boolean clear(BlockPos p) {
+        if (open(level.getBlockState(p), p)) {
+            return true;
+        }
+        doing = "digs " + p.toShortString() + " " + level.getBlockState(p).getBlock().getDescriptionId();
+        motor.stop();
+        budget = Math.max(budget, 160 + 2 * Math.min(1000, digTicks.getOrDefault(level.getBlockState(p), 0)));
+        Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(p)));
+        motor.mine(p);
+        return false;
+    }
+
+    private String doing = "";
+
+    private void put(BlockPos p) {
+        doing = "puts a block at " + p.toShortString() + " " + level.getBlockState(p).getBlock().getDescriptionId();
+        motor.stop();
+        int slot = Equipment.pillarBlockSlot(self);
+        if (slot < 0) {
+            steps.clear();
+            return;
+        }
+        Equipment.select(self, slot);
+        motor.sneak(true);
+        if (motor.placeBlockAt(p)) {
+            blocksPlaced++;
+        }
+    }
+
+    private void pillar(BlockPos next) {
+        int slot = Equipment.pillarBlockSlot(self);
+        if (slot < 0) {
+            steps.clear();
+            return;
+        }
+        Equipment.select(self, slot);
+        Vec3 middle = Vec3.atBottomCenterOf(from);
+        motor.movePrecisely(middle);
+        if (Motor.horizontalDistance(self.position(), middle) > 0.2) {
+            return;
+        }
+        if (self.getY() >= next.getY()) {
+            if (motor.placeBlockAt(from)) {
+                blocksPlaced++;
+            }
+        } else if (self.onGround()) {
+            self.jumpFromGround();
+        }
+    }
+
+    // ------------------------------------------------------------------ planning
+
+    /** Under water at the start of the way. */
+    private boolean dived;
+
+    private record Node(long pos, int cost, int estimate) {
+    }
+
+    private boolean plan(BlockPos start) {
+        plans++;
+        digCosts.clear();
+        digTicks.clear();
+        lastChunk = null;
+        blocks = 0;
+        for (ItemStack s : self.getInventory().items) {
+            if (Equipment.isBuildingBlock(self, s)) {
+                blocks += s.getCount();
+            }
+        }
+        if (!Config.get(Config.ALLOW_BLOCK_PLACING, true)) {
+            blocks = 0;
+        }
+        dived = water(start) && water(start.above());
+        var cost = new Long2IntOpenHashMap();
+        cost.defaultReturnValue(Integer.MAX_VALUE);
+        var parent = new Long2LongOpenHashMap();
+        var closed = new LongOpenHashSet();
+        var queue = new PriorityQueue<Node>((a, b) -> Integer.compare(a.estimate, b.estimate));
+        long first = start.asLong();
+        cost.put(first, 0);
+        int h0 = guess(start);
+        queue.add(new Node(first, 0, h0));
+        long found = first;
+        int foundH = h0;
+        while (!queue.isEmpty() && closed.size() < MAX_NODES) {
+            Node n = queue.poll();
+            if (!closed.add(n.pos)) {
+                continue;
+            }
+            BlockPos p = BlockPos.of(n.pos);
+            int h = guess(p);
+            if (h < foundH) {
+                foundH = h;
+                found = n.pos;
+            }
+            if (Math.sqrt(p.distSqr(goal)) <= Math.max(0.5, near - 0.5)) {
+                found = n.pos;
+                break;
+            }
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                BlockPos side = p.relative(d);
+                int in = 4 + dig(side.above()) + dig(side);
+                if (in < NEVER) {
+                    relax(n, side, in + floor(side.below(), true), cost, parent, queue);
+                    // down one, two or three
+                    for (int k = 1; k <= 3; k++) {
+                        BlockPos down = side.below(k);
+                        int c = dig(down);
+                        if (c >= NEVER || k > 1 && c > 0) {
+                            break;
+                        }
+                        in += 2 + c;
+                        if (holds(down.below())) {
+                            relax(n, down, in + danger(down), cost, parent, queue);
+                            break;
+                        }
+                    }
+                }
+                BlockPos up = side.above();
+                int c = 7 + dig(p.above(2)) + dig(up.above()) + dig(up);
+                if (c < NEVER) {
+                    int f = floor(side, true);
+                    if (f >= PLACE && f < NEVER && !holds(side.below())) {
+                        f += PLACE;
+                    }
+                    relax(n, up, c + f, cost, parent, queue);
+                }
+            }
+            if (blocks > 0) {
+                relax(n, p.above(), 24 + dig(p.above(2)), cost, parent, queue);
+            }
+            if (holds(p.below(2))) {
+                relax(n, p.below(), 6 + dig(p.below()), cost, parent, queue);
+            }
+        }
+        if (found == first || foundH > h0 - 8 && Math.sqrt(BlockPos.of(found).distSqr(goal)) > near) {
+            return false;
+        }
+        for (long at = found; at != first; at = parent.get(at)) {
+            steps.addFirst(BlockPos.of(at));
+        }
+        while (steps.size() > 40) {
+            steps.pollLast(); // (the end of a piece is a guess: planned again from nearer)
+        }
+        debug = steps.size() + " steps to " + steps.peekLast().toShortString() + " (" + closed.size() + " cells)";
+        return true;
+    }
+
+    private void relax(Node n, BlockPos to, int step, Long2IntOpenHashMap cost, Long2LongOpenHashMap parent, PriorityQueue<Node> queue) {
+        if (step >= NEVER || avoid.contains(to.asLong()) || level.dimension() == Level.NETHER && to.getY() > 118
+                || !dived && water(to) && water(to.above())) { // (over the water, not through it)
+            return;
+        }
+        int c = n.cost + step + (water(to) ? 8 : 0);
+        if (c < cost.get(to.asLong())) {
+            cost.put(to.asLong(), c);
+            parent.put(to.asLong(), n.pos);
+            queue.add(new Node(to.asLong(), c, c + guess(to)));
+        }
+    }
+
+    private int guess(BlockPos p) {
+        return 6 * (Math.abs(p.getX() - goal.getX()) + Math.abs(p.getZ() - goal.getZ())) + 6 * Math.abs(p.getY() - goal.getY());
+    }
+
+    /** Ticks to make this cell free to walk through (0 = it is), NEVER when it cannot or must not be. */
+    private int dig(BlockPos p) {
+        int c = digCosts.get(p.asLong());
+        if (c < 0) {
+            c = digCost(p);
+            digCosts.put(p.asLong(), c);
+        }
+        return c;
+    }
+
+    private int digCost(BlockPos p) {
+        if (level.isOutsideBuildHeight(p)) {
+            return NEVER;
+        }
+        BlockState st = state(p);
+        if (st == null) {
+            return NEVER;
+        }
+        if (open(st, p)) {
+            return 0;
+        }
+        if (!st.getFluidState().isEmpty() || st.getBlock() instanceof BaseFireBlock || st.is(Blocks.NETHER_PORTAL) || st.is(Blocks.END_PORTAL)
+                || !Config.get(Config.ALLOW_BLOCK_BREAKING, true) || st.hasBlockEntity() || st.is(BlockTags.BEDS) || st.is(BlockTags.DOORS)
+                || st.is(net.minecraftforge.common.Tags.Blocks.ORES) && !Equipment.canHarvest(self, st)) {
+            return NEVER;
+        }
+        float hard = st.getDestroySpeed(level, p);
+        if (hard < 0 || hard >= 40) {
+            return NEVER;
+        }
+        for (Direction d : Direction.values()) {
+            BlockState by = state(p.relative(d));
+            if (by == null || !by.getFluidState().isEmpty() && d != Direction.DOWN) {
+                return NEVER; // lava or water behind it
+            }
+        }
+        if (Bases.get(self.getServer()).nearest(level.dimension(), Vec3.atCenterOf(p), 8) != null) {
+            return NEVER;
+        }
+        int ticks = digTicks.computeIfAbsent(st, s -> {
+            int slot = Equipment.bestToolSlot(self, s);
+            float speed = slot < 0 ? 1f : self.getInventory().items.get(slot).getDestroySpeed(s);
+            return 2 + (int) Math.ceil(hard * (Equipment.canHarvest(self, s) ? 30 : 100) / Math.max(1f, speed));
+        });
+        BlockState above = state(p.above());
+        return ticks + 4 /* (a pickaxe wears) */ + (above != null && above.getBlock() instanceof FallingBlock ? 30 : 0);
+    }
+
+    /** What standing over this cell costs: nothing on sound ground, a block to put down over air, water or lava. */
+    private int floor(BlockPos p, boolean mayPlace) {
+        if (holds(p)) {
+            return danger(p.above());
+        }
+        BlockState st = state(p);
+        if (st == null) {
+            return NEVER;
+        }
+        if (water(p.above())) {
+            return 0; // swimming
+        }
+        return mayPlace && blocks > 0 && st.canBeReplaced() ? PLACE + (st.getFluidState().is(FluidTags.LAVA) ? 6 : 0) + danger(p.above()) : NEVER;
+    }
+
+    /** Lava beside the feet, magma or a campfire under them. */
+    private int danger(BlockPos p) {
+        int n = 0;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockState st = state(p.relative(d));
+            if (st != null && (st.getFluidState().is(FluidTags.LAVA) || st.getBlock() instanceof BaseFireBlock)) {
+                n += 12;
+            }
+        }
+        BlockState under = state(p.below());
+        if (under != null && (under.is(Blocks.MAGMA_BLOCK) || under.is(BlockTags.CAMPFIRES))) {
+            n += 40;
+        }
+        return n;
+    }
+
+    private boolean holds(BlockPos p) {
+        BlockState st = state(p);
+        return st != null && st.isFaceSturdy(level, p, Direction.UP);
+    }
+
+    private boolean water(BlockPos p) {
+        BlockState st = state(p);
+        return st != null && st.getFluidState().is(FluidTags.WATER) && st.getCollisionShape(level, p).isEmpty();
+    }
+
+    /** Free to walk through as it is. */
+    private boolean open(BlockState st, BlockPos p) {
+        return st.getCollisionShape(level, p).isEmpty() && !st.getFluidState().is(FluidTags.LAVA) && !(st.getBlock() instanceof BaseFireBlock)
+                && !st.is(Blocks.COBWEB) && !st.is(Blocks.SWEET_BERRY_BUSH) && !st.is(Blocks.NETHER_PORTAL) && !st.is(Blocks.END_PORTAL) && !st.is(Blocks.POWDER_SNOW);
+    }
+
+    /** Null where the land is not there yet (never waited for). */
+    private BlockState state(BlockPos p) {
+        int x = p.getX() >> 4;
+        int z = p.getZ() >> 4;
+        if (lastChunk == null || lastChunk.getPos().x != x || lastChunk.getPos().z != z || lastChunk.getLevel() != level) {
+            lastChunk = level.getChunkSource().getChunkNow(x, z);
+            if (lastChunk == null) {
+                return null;
+            }
+        }
+        return lastChunk.getBlockState(p);
+    }
+}

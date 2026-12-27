@@ -358,7 +358,7 @@ public final class CloneGameTests {
         h.succeed();
     }
 
-    private static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
+    static ClonePlayer clone(GameTestHelper h, double x, double z, float yaw, boolean ai) {
         holdUpTheCeiling(h);
         Vec3 pos = h.absoluteVec(new Vec3(x, 2, z));
         ClonePlayer c = manager(h).summon(null, h.getLevel(), pos, yaw);
@@ -418,7 +418,7 @@ public final class CloneGameTests {
         c.setAiEnabled(true);
     }
 
-    private static void finish(GameTestHelper h, ClonePlayer... clones) {
+    static void finish(GameTestHelper h, ClonePlayer... clones) {
         for (ClonePlayer c : clones) {
             ClonePlayer live = manager(h).byName(c.getGameProfile().getName());
             if (live != null) {
@@ -2094,7 +2094,7 @@ public final class CloneGameTests {
 
     // ------------------------------------------------------------------ AC round 4: chests and bases
 
-    private static void clearBases(GameTestHelper h) {
+    static void clearBases(GameTestHelper h) {
         com.rlclones.clone.Bases b = com.rlclones.clone.Bases.get(h.getLevel().getServer());
         b.bases.clear();
         b.pens.clear();
@@ -4978,7 +4978,7 @@ public final class CloneGameTests {
     }
 
     /** An obsidian frame set into the floor (opening at x 6..7, y 2..4, z 10: walk straight in), lit, and known to the clones. */
-    private static BlockPos litPortal(GameTestHelper h) {
+    static BlockPos litPortal(GameTestHelper h) {
         for (int x = 5; x <= 8; x++) {
             for (int y = 1; y <= 5; y++) {
                 boolean edge = x == 5 || x == 8 || y == 1 || y == 5;
@@ -7938,7 +7938,7 @@ public final class CloneGameTests {
     }
 
     /** The first line of soak.flag that has this form: "clones N" (how many the soak starts), N (ticks), "linked" (the learning link on); "spread" (600 blocks between them at the start: what chunks cost); "rushed" (no waiting for the clock); "at X Z" (start there: a place where something went wrong); null = none. */
-    private static String soakLine(String form) {
+    static String soakLine(String form) {
         java.nio.file.Path game = net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();
         for (java.nio.file.Path dir : new java.nio.file.Path[]{game, game.getParent()}) {
             if (dir == null || !java.nio.file.Files.exists(dir.resolve("soak.flag"))) {

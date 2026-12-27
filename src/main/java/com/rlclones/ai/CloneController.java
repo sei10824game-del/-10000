@@ -83,7 +83,7 @@ public final class CloneController {
     private final AnchorAttack anchorAttack;
     private final AnvilWork anvilWork;
     private final EnchantingWork enchantingWork;
-    private final EndEyeSearch endEyeSearch;
+    private final Endgame endgame;
     private final Travel travel;
     private final Perch perch;
     private final BoatTrap boatTrap;
@@ -172,6 +172,11 @@ public final class CloneController {
     private Option option;
     private int optionState = -1;
     private int optionTicks;
+
+    public int optionTicks() {
+        return optionTicks;
+    }
+
     private float optionReward;
 
     // combat
@@ -251,7 +256,7 @@ public final class CloneController {
         this.anchorAttack = new AnchorAttack(self, motor, explosives);
         this.anvilWork = new AnvilWork(self, motor);
         this.enchantingWork = new EnchantingWork(self, motor);
-        this.endEyeSearch = new EndEyeSearch(self, motor, perception);
+        this.endgame = new Endgame(self, motor);
         this.travel = new Travel(self, motor, consumables);
         this.perch = new Perch(self, motor, perception);
         this.boatTrap = new BoatTrap(self, motor);
@@ -479,8 +484,9 @@ public final class CloneController {
         target = null;
         motor.resetStuck();
         motor.clearPath();
-        sizeTactics.reset(); tunnelBarricade.reset(); bridgeRetreat.reset(); anchorAttack.reset(); endEyeSearch.reset();
+        sizeTactics.reset(); tunnelBarricade.reset(); bridgeRetreat.reset(); anchorAttack.reset();
         portals.onArrived(from, now());
+        endgame.onDimensionChanged();
     }
 
     public SizeTactics sizeTactics(){return sizeTactics;}
@@ -489,7 +495,7 @@ public final class CloneController {
     public AnchorAttack anchorAttack(){return anchorAttack;}
     public AnvilWork anvilWork(){return anvilWork;}
     public EnchantingWork enchantingWork(){return enchantingWork;}
-    public EndEyeSearch endEyeSearch(){return endEyeSearch;}
+    public Endgame endgame() { return endgame; }
 
     public Travel travel() {
         return travel;
@@ -603,7 +609,7 @@ public final class CloneController {
     /** Options that started and ended in the same tick with nothing to show for it, in a row (plan.md D-4). */
     private static final java.util.Set<Option> CHURN_OPTIONS = java.util.EnumSet.of(Option.MINE, Option.CRAFT, Option.QUARRY, Option.GATHER_WOOD,
             Option.STAIRS, Option.SHAFT, Option.FARM, Option.STORE, Option.FETCH, Option.LOOT, Option.DISCOVER, Option.ACHIEVE, Option.SALVAGE,
-            Option.BREW, Option.ANIMALS, Option.FISH, Option.PORTAL);
+            Option.BREW, Option.ANIMALS, Option.FISH, Option.PORTAL, Option.QUEST);
     private final long[] optionCooldown = new long[Option.COUNT];
     @Nullable
     private Option churnOption;
@@ -768,7 +774,7 @@ public final class CloneController {
             foodAid.tick(now);
         }
         boolean threatened = defense.engage(now)||!Senses.threats(perception, self, now, 12).isEmpty();
-        if(defense.engage(now)&&option!=null&&option!=Option.FIGHT&&option!=Option.FLEE&&!escaping&&!self.isInLava()
+        if(defense.engage(now)&&option!=null&&!endgame.holdsGround()&&option!=Option.FIGHT&&option!=Option.FLEE&&!escaping&&!self.isInLava()
                 &&!(self.isInWater()&&self.getAirSupply()<60)&&!(option==Option.EAT&&self.getHealth()<self.getMaxHealth()*.35f))finishOption(false);
         if(survival.active())survival.tick(now,threatened||!Senses.threats(perception,self,now,24).isEmpty());
         if (threatened) {
@@ -820,14 +826,13 @@ public final class CloneController {
         if (!itemBusy && !escaping && !threatened && option != Option.FIGHT && option != Option.FLEE && option != Option.PORTAL) {
             itemBusy = by("anvilWork", anvilWork.tick(now));
             if (!itemBusy) itemBusy = by("enchantingWork", enchantingWork.tick(now));
-            if (!itemBusy) itemBusy = by("endEyeSearch", endEyeSearch.tick(now));
         }
         if (!itemBusy && now >= reflexRestUntil && !escaping && !quietMeal && option != Option.FIGHT && option != Option.FISH) {
             travel.threatened = threatened;
             itemBusy = by("travel", travel.tick(now)); // bridging a gap / pearling across
         }
         if (now >= reflexRestUntil) {
-            if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && ((now + self.getId()) % 20) == 7 && !self.isUsingItem()) {
+            if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && (option != Option.QUEST || endgame.digs()) && ((now + self.getId()) % 20) == 7 && !self.isUsingItem()) {
                 itemBusy = by("lighting", lighting.tick()); // a torch where monsters could spawn
             }
             if (!itemBusy && option == Option.REST && !escaping) {
@@ -839,7 +844,7 @@ public final class CloneController {
             if (!itemBusy && !quietMeal && (option == Option.REST || tradeTrip) && !escaping) {
                 itemBusy = by("trading", trading.tick(now)); // R-50: a villager near: sell the surplus, buy food / gear
             }
-            if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE) {
+            if (!itemBusy && !endgame.wantsSpawner() && !escaping && option != Option.FIGHT && option != Option.FLEE) {
                 itemBusy = by("spawners", spawners.tick(now, threatened)); // a spawner in a cave: torches on it, broken if it keeps on spawning
             }
             if(!itemBusy&&!escaping&&!threatened&&option!=Option.FIGHT&&option!=Option.FLEE)itemBusy = by("armorCoop", armorCoop.tick(now));
@@ -847,7 +852,7 @@ public final class CloneController {
                 itemBusy = by("strayBlockReflex", strayBlockReflex(now)); // a lone plank left standing on the ground (scaffold, a tower that was never used): taken up again
             }
             if (!itemBusy && !escaping && !threatened && (option == Option.REST || option == Option.EXPLORE || option == Option.HUNT || option == Option.MINE
-                    || option == Option.QUARRY || option == Option.STAIRS || option == Option.SHAFT || option == Option.GATHER_WOOD || option == Option.FOLLOW)) {
+                    || option == Option.QUARRY || option == Option.STAIRS || option == Option.SHAFT || option == Option.GATHER_WOOD || option == Option.FOLLOW || option == Option.QUEST)) {
                 itemBusy = by("dropReflex", dropReflex(now)); // something lying close by (a kill's drops, a broken ore): picked up before the next thing, as a player would
             }
             if (!itemBusy && !escaping) {
@@ -877,7 +882,7 @@ public final class CloneController {
         if (trapCheck) {
             lastTrapCheck = now;
         }
-        if (trapCheck && now - escapeFailedAt > 600 && !motor.isFlying() && !hostileWithin(3.5, now) && option != Option.SHAFT && option != Option.STAIRS
+        if (trapCheck && !endgame.holdsGround() && now - escapeFailedAt > 600 && !motor.isFlying() && !hostileWithin(3.5, now) && option != Option.SHAFT && option != Option.STAIRS && option != Option.QUEST
                 && forcedOption != Option.SHAFT && forcedOption != Option.STAIRS && escape.isTrapped()) {
             // reflex, like a player who notices he fell into a hole: get out before doing anything else
             if (option != null) {
@@ -1917,7 +1922,7 @@ public final class CloneController {
     /** Real work: while any of these is possible, the clone is not "out of things to do". */
     private static final int BUSY_OPTIONS = Option.HELP.bit() | Option.STORE.bit() | Option.FETCH.bit() | Option.LOOT.bit() | Option.FARM.bit()
             | Option.EXPEDITION.bit() | Option.JOIN.bit() | Option.QUARRY.bit() | Option.BREW.bit() | Option.ANIMALS.bit() | Option.SALVAGE.bit()
-            | Option.PORTAL.bit() | Option.FEED.bit() | Option.BREED.bit() | Option.FIGHT.bit() | Option.FLEE.bit() | Option.EAT.bit()
+            | Option.PORTAL.bit() | Option.QUEST.bit() | Option.FEED.bit() | Option.BREED.bit() | Option.FIGHT.bit() | Option.FLEE.bit() | Option.EAT.bit()
             | Option.GATHER_WOOD.bit() | Option.MINE.bit() | Option.CRAFT.bit();
 
     /** Options only a clone knows about itself (read from chat / its own plans). */
@@ -1995,6 +2000,9 @@ public final class CloneController {
         }
         if (self.onGround() && portals.hasWork()) {
             mask |= Option.PORTAL.bit();
+        }
+        if (endgame.hasWork(now)) {
+            mask |= Option.QUEST.bit();
         }
         if (civicWork.canHelp() || foodAid.canHelp() || itemAid.canHelp()) {
             mask |= Option.FEED.bit(); // food for the starving, or what a friend asked for
@@ -2611,7 +2619,7 @@ public final class CloneController {
     /** Deaths of every clone since the server started, by cause ("/rlclone deaths"). */
     public static final java.util.Map<String, Integer> DEATHS = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private String lastOptionsShort() {
+    public String recentOptions() {
         String log = String.valueOf(optionLog);
         return log.length() > 120 ? log.substring(log.length() - 120) : log;
     }
@@ -2640,7 +2648,7 @@ public final class CloneController {
             helpBonus(+1); // died in a fight it had called for help in (or came to help in): the call asked for too few
         }
         lastDeath = source.getMsgId() + "@" + self.blockPosition().toShortString() + " option=" + option + " food=" + self.getFoodData().getFoodLevel() + " foodItems=" + FoodAid.foodItems(self) + " hasFood=" + Senses.hasFood(self)
-                + " fall=" + (int) self.fallDistance + " pits=" + pits.busy() + " doorBreath=" + doorBreath.busy() + " lastOpts=" + lastOptionsShort()
+                + " fall=" + (int) self.fallDistance + " pits=" + pits.busy() + " doorBreath=" + doorBreath.busy() + " lastOpts=" + recentOptions()
                 + " attacker=" + (source.getEntity() == null ? "-" : Perception.typeId(source.getEntity()))
                 + " feet=" + self.level().getBlockState(self.blockPosition()).getBlock().getDescriptionId().replace("block.minecraft.", "")
                 + " head=" + self.level().getBlockState(BlockPos.containing(self.getEyePosition())).getBlock().getDescriptionId().replace("block.minecraft.", "")
@@ -2655,7 +2663,7 @@ public final class CloneController {
         expedition.abandon();
         storage.reset();
         perch.reset();
-        sizeTactics.reset(); tunnelBarricade.reset(); bridgeRetreat.reset(); anchorAttack.reset(); endEyeSearch.reset();
+        sizeTactics.reset(); tunnelBarricade.reset(); bridgeRetreat.reset(); anchorAttack.reset();
         boatTrap.reset();
         portals.reset();
         cleanTarget = null;
@@ -2737,6 +2745,7 @@ public final class CloneController {
             case FISH -> fishing.tick() != Fishing.Status.WORKING;
             case SALVAGE -> runHarvest(Perception.BlockKind.WOOD) || !needWood() && blocksDone >= 2;
             case PORTAL -> portals.tick() != Portals.Status.WORKING;
+            case QUEST -> !endgame.tick(now);
             case FEED -> feedingCivic ? !civicWork.tick() : feedingItems ? itemAid.helpTick() != ItemAid.Status.WORKING : foodAid.helpTick() != FoodAid.Status.WORKING;
             case BREED -> breeding.tick() != Breeding.Status.WORKING;
             case ACHIEVE -> achievements.tick() != Achievements.Status.WORKING;
@@ -2765,6 +2774,12 @@ public final class CloneController {
         }
         if (hungerReflex() && (mask & Option.EAT.bit()) != 0) {
             return Option.EAT; // the gauge is low and there is food in the bag: eat before anything else (soak: died at food 0 with eleven items, a long dig never stopped to eat)
+        }
+        if ((mask & Option.QUEST.bit()) != 0 && (self.level().dimension() != net.minecraft.world.level.Level.OVERWORLD || !hungryNoFood() && endgame.digs())) {
+            if ((mask & Option.CRAFT.bit()) != 0 && endgame.toCraft(now)) {
+                return Option.CRAFT;
+            }
+            return Option.QUEST; // in the Nether or the End there is one thing to do, and nothing of the rest (wood, fields, the way up to the sky)
         }
         // hungry with nothing to eat, far under the open sky (a staircase's underground world has nothing to eat): up, to the food above
         // far under the open sky and not on a digging errand (the way back is cut, or it was left down there): up, whatever it was doing; hungry with nothing to eat above all
@@ -2904,6 +2919,9 @@ public final class CloneController {
             }
             return Option.FARM; // food to be had close by (ripe crops, berries, melons, hay): take it before it is needed
         }
+        if ((mask & Option.QUEST.bit()) != 0 && !hungryNoFood() && !leanOnFood()) {
+            return Option.QUEST; // fit for the Nether and a portal known, eyes to throw, a way to the End open
+        }
         if ((mask & Option.PORTAL.bit()) != 0 && Progression.tier(self) >= 3 && !hungryNoFood() && !leanOnFood() && random.nextFloat() < 0.4f) {
             return Option.PORTAL; // an iron pickaxe or better and the makings of a portal (or one known): on to the Nether
         }
@@ -3037,6 +3055,8 @@ public final class CloneController {
         if (weaknessRetreat) {
             forceFightUntil = now;
             o = Option.FLEE.ordinal();
+        } else if (endgame.holdsGround()) {
+            o = Option.QUEST.ordinal(); // (in its fort by the blazes: the fight is run from there)
         } else if(now<forceFightUntil && (mask&Option.FIGHT.bit())!=0) {
             o=Option.FIGHT.ordinal();
         } else if ((mask & Option.FLEE.bit())!=0 && now>=forceFightUntil && survival.retreat(now,Senses.threats(perception,self,now,24).size(),Senses.threatLevel(perception,self,brain(),now)==2)) {
@@ -3107,6 +3127,7 @@ public final class CloneController {
                 farmWater = water.hasWork() && (wantWater || !farming.hasWork());
             }
             case DISCOVER -> discovery.begin();
+            case QUEST -> endgame.begin();
             case BREW -> brewing.begin();
             case ANIMALS -> animals.begin();
             case FISH -> fishing.begin();
@@ -3368,11 +3389,14 @@ public final class CloneController {
                 && Senses.threats(perception, self, now, 16).isEmpty()) {
             return true; // a long dig / trip does not go on at food 0 with a meal in the bag
         }
+        if (option == Option.FIGHT && endgame.holdsGround()) {
+            return true; // back to its fort by the blazes
+        }
         if (option == Option.FIGHT) {
             recheckCorneredExit(now);
             return com.rlclones.clone.CloneManager.fleeAllowed() && now>=forceFightUntil && survival.retreat(now,Senses.threats(perception,self,now,24).size(),Senses.threatLevel(perception,self,brain(),now)==2);
         }
-        if (option == Option.FLEE) {
+        if (option == Option.FLEE || option == Option.QUEST && endgame.holdsGround()) {
             return false;
         }
         for (Perception.Seen s : perception.visible()) {

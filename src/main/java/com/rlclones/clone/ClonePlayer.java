@@ -256,7 +256,17 @@ public class ClonePlayer extends ServerPlayer {
     @Override
     public net.minecraft.world.entity.Entity changeDimension(ServerLevel destination, net.minecraftforge.common.util.ITeleporter teleporter) {
         net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> from = this.level().dimension();
-        net.minecraft.world.entity.Entity e = super.changeDimension(destination, teleporter);
+        net.minecraft.world.entity.Entity e;
+        if (from == net.minecraft.world.level.Level.END && destination.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
+            // home from the End a player is taken out of the world until its client has shown the credits; nobody would ever bring a clone back
+            net.minecraft.core.BlockPos bed = this.getRespawnDimension() == destination.dimension() ? this.getRespawnPosition() : null;
+            net.minecraft.core.BlockPos home = destination.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    bed != null ? bed : destination.getSharedSpawnPos());
+            this.teleportTo(destination, home.getX() + 0.5, home.getY(), home.getZ() + 0.5, this.getYRot(), this.getXRot());
+            e = this;
+        } else {
+            e = super.changeDimension(destination, teleporter);
+        }
         if (this.isChangingDimension()) {
             this.hasChangedDimension();
         }

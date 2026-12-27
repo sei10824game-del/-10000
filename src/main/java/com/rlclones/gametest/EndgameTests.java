@@ -1,0 +1,228 @@
+package com.rlclones.gametest;
+
+import com.rlclones.ai.Trek;
+import com.rlclones.clone.ClonePlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+import static com.rlclones.gametest.CloneGameTests.finish;
+
+/** The road past the diamonds: the Nether, the stronghold, the dragon (plan.md, last chapter). */
+@GameTestHolder("rlclones_endgame")
+@PrefixGameTestTemplate(false)
+public final class EndgameTests {
+    private static final String ARENA = "arena";
+
+    private EndgameTests() {
+    }
+
+    /** A bedrock box from x 1..13, y 0..8, z 5..9 with a stone floor at y 1; the clone stands at (2, 2, 7). */
+    private static ClonePlayer corridor(GameTestHelper h) {
+        ClonePlayer c = CloneGameTests.clone(h, 2.5, 7.5, -90f, false);
+        for (int x = 0; x <= 14; x++) {
+            for (int z = 4; z <= 10; z++) {
+                for (int y = 0; y <= 9; y++) {
+                    boolean shell = x == 0 || x == 14 || z == 4 || z == 10 || y == 0 || y == 9;
+                    h.setBlock(new BlockPos(x, y, z), shell ? Blocks.BEDROCK : y == 1 ? Blocks.STONE : Blocks.AIR);
+                }
+            }
+        }
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 24));
+        return c;
+    }
+
+    private static void trek(GameTestHelper h, ClonePlayer c, BlockPos to, double near) {
+        Trek trek = new Trek(c, c.controller().motor());
+        BlockPos goal = h.absolutePos(to);
+        var last = new Trek.Status[1];
+        h.onEachTick(() -> {
+            if (last[0] != Trek.Status.ARRIVED && c.isAlive()) {
+                last[0] = trek.to(goal, near);
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && c.getHealth() >= c.getMaxHealth(), "unhurt (" + c.getHealth() + ")");
+            h.assertTrue(last[0] == Trek.Status.ARRIVED, last[0] + " at " + h.relativePos(c.blockPosition()) + " " + trek.debug + " plans " + trek.plans + " steps " + trek.stepsDone);
+            finish(h, c);
+        });
+    }
+
+    /** Through a wall it cannot walk round, then over a trench of lava with blocks of its own. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void digsThroughAWallAndBridgesLava(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int z = 5; z <= 9; z++) {
+            for (int y = 2; y <= 8; y++) {
+                h.setBlock(new BlockPos(5, y, z), Blocks.STONE);
+            }
+            for (int x = 8; x <= 10; x++) {
+                h.setBlock(new BlockPos(x, 1, z), Blocks.LAVA);
+            }
+        }
+        trek(h, c, new BlockPos(12, 2, 7), 1);
+    }
+
+    /** Lava inside the wall on the straight way: it digs where there is none. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void digsRoundLavaInTheWall(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 5; x <= 8; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 8; y++) {
+                    h.setBlock(new BlockPos(x, y, z), (x == 6 || x == 7) && z >= 7 && z <= 8 && y <= 4 ? Blocks.LAVA : Blocks.STONE);
+                }
+            }
+        }
+        trek(h, c, new BlockPos(12, 2, 7), 1);
+    }
+
+    /** Up to a ledge six blocks above the floor with nothing to climb. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void buildsItsWayUpToALedge(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int z = 5; z <= 9; z++) {
+            h.setBlock(new BlockPos(12, 6, z), Blocks.OBSIDIAN);
+            h.setBlock(new BlockPos(13, 6, z), Blocks.OBSIDIAN);
+        }
+        trek(h, c, new BlockPos(13, 7, 7), 1);
+    }
+
+    /** Off the middle of its cell, with a block beside the next one: round the corner of it, not against it. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
+    public static void slipsPastTheCornerOfABlock(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        h.setBlock(new BlockPos(3, 2, 8), Blocks.CRAFTING_TABLE);
+        h.setBlock(new BlockPos(3, 2, 6), Blocks.CRAFTING_TABLE);
+        var at = h.absoluteVec(new net.minecraft.world.phys.Vec3(2.98, 2, 7.7));
+        c.teleportTo(at.x, at.y, at.z);
+        trek(h, c, new BlockPos(2, 2, 9), 0.6);
+    }
+
+    /** Down through solid rock. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void digsItsWayDown(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 6; y++) {
+                    h.setBlock(new BlockPos(x, y, z), y == 1 ? Blocks.OBSIDIAN : Blocks.STONE);
+                }
+            }
+        }
+        var top = h.absoluteVec(new net.minecraft.world.phys.Vec3(2.5, 7, 7.5));
+        c.teleportTo(top.x, top.y, top.z);
+        trek(h, c, new BlockPos(9, 2, 7), 1);
+    }
+
+    // ------------------------------------------------------------------ the long road, a stage at a time (soak.flag: "stage nether")
+
+    private static void kit(ClonePlayer c) {
+        var inv = c.getInventory();
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.DIAMOND_SWORD), new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.STONE_PICKAXE),
+                new ItemStack(Items.BOW), new ItemStack(Items.ARROW, 64), new ItemStack(Items.COOKED_BEEF, 32), new ItemStack(Items.COBBLESTONE, 64), new ItemStack(Items.COBBLESTONE, 64),
+                new ItemStack(Items.CRAFTING_TABLE), new ItemStack(Items.TORCH, 32), new ItemStack(Items.OAK_LOG, 16)}) {
+            inv.add(s);
+        }
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+    }
+
+    /** Where a stage begins: at home by the portal ("nether"), on fresh land with an iron pickaxe ("dig"), some way from a stronghold ("eyes"), on the platform in the End. */
+    private static void start(ClonePlayer c, String stage, int i) {
+        var server = c.getServer();
+        var over = server.overworld();
+        var bag = c.getInventory();
+        if (stage.equals("dig")) {
+            bag.clearContent();
+            for (ItemStack s : new ItemStack[]{new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.BREAD, 16),
+                    new ItemStack(Items.OAK_PLANKS, 32), new ItemStack(Items.COBBLESTONE, 64), new ItemStack(Items.CRAFTING_TABLE), new ItemStack(Items.TORCH, 16)}) {
+                bag.add(s);
+            }
+            land(c, over, 103000 + i % 4 * 150, 100000 + i / 4 * 150);
+        } else if (stage.equals("eyes")) {
+            bag.add(new ItemStack(Items.ENDER_EYE, 16));
+            BlockPos hold = over.findNearestMapStructure(net.minecraft.tags.StructureTags.EYE_OF_ENDER_LOCATED, BlockPos.ZERO, 100, false);
+            land(c, over, hold.getX() + 350 + i * 8, hold.getZ() + 250);
+        } else if (stage.equals("end")) {
+            bag.add(new ItemStack(Items.ARROW, 64));
+            bag.add(new ItemStack(Items.COBBLESTONE, 64));
+            var end = server.getLevel(net.minecraft.world.level.Level.END);
+            net.minecraft.server.level.ServerLevel.makeObsidianPlatform(end);
+            c.teleportTo(end, 99.5 + i % 3, 49, 0.5 + i / 3 % 3, 90, 0);
+        }
+    }
+
+    private static void land(ClonePlayer c, net.minecraft.server.level.ServerLevel level, int x, int z) {
+        level.getChunk(x >> 4, z >> 4);
+        int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        c.teleportTo(level, x + 0.5, y, z + 0.5, 0, 0);
+    }
+
+    /** Not a test: how far geared clones get from a stage on, told by the QUEST lines of the log. Only with "stage ..." in soak.flag. */
+    @GameTest(template = ARENA, timeoutTicks = 200000, batch = "endgame-soak")
+    public static void endgameSoak(GameTestHelper h) {
+        String line = CloneGameTests.soakLine("stage (dig|nether|eyes|end)");
+        if (line == null) {
+            h.succeed();
+            return;
+        }
+        String stage = line.substring(6);
+        String n = CloneGameTests.soakLine("clones \\d{1,4}");
+        String t = CloneGameTests.soakLine("\\d{3,7}");
+        int clones = n == null ? 4 : Integer.parseInt(n.substring(7));
+        int ticks = t == null ? 24000 : Integer.parseInt(t);
+        var players = h.getLevel().getServer().getPlayerList();
+        players.setViewDistance(10);
+        players.setSimulationDistance(10);
+        h.getLevel().getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        CloneGameTests.clearBases(h);
+        BlockPos inside = CloneGameTests.litPortal(h);
+        com.rlclones.clone.Bases.get(h.getLevel().getServer()).addPortal(net.minecraft.world.level.Level.OVERWORLD, inside);
+        var all = new java.util.ArrayList<ClonePlayer>();
+        for (int i = 0; i < clones; i++) {
+            ClonePlayer c = CloneGameTests.clone(h, 5.5 + i % 3, 5.5 + i / 3 % 3, 0f, true);
+            kit(c);
+            start(c, stage, i);
+            all.add(c);
+        }
+        long[] clock = {System.nanoTime()};
+        boolean rushed = CloneGameTests.soakLine("rushed") != null;
+        h.startSequence().thenExecuteFor(ticks, () -> {
+            clock[0] += 50_000_000L;
+            long early = clock[0] - System.nanoTime();
+            if (early < 0) {
+                clock[0] -= early;
+            } else if (!rushed) {
+                try {
+                    Thread.sleep(early / 1_000_000L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (h.getTick() % 600 == 0) {
+                for (ClonePlayer c : all) {
+                    var cc = c.controller();
+                    com.rlclones.RLClones.LOGGER.info("QUEST-TRACE t={} {} {} {} hp={} food={} opt={} idle={} rods={} pearls={} eyes={} gems={} | {}", h.getTick(), c.getGameProfile().getName(),
+                            c.level().dimension().location().getPath(), c.isAlive() ? c.blockPosition().toShortString() : "DEAD", (int) c.getHealth(), c.getFoodData().getFoodLevel(),
+                            cc.option() + "/" + cc.optionTicks() + " " + cc.recentOptions(), cc.idleWhy, c.getInventory().countItem(Items.BLAZE_ROD), c.getInventory().countItem(Items.ENDER_PEARL), c.getInventory().countItem(Items.ENDER_EYE), c.getInventory().countItem(Items.DIAMOND),
+                            cc.endgame().report());
+                }
+            }
+        }).thenExecute(() -> {
+            finish(h, all.toArray(new ClonePlayer[0]));
+            players.setViewDistance(0);
+            players.setSimulationDistance(0);
+        }).thenSucceed();
+    }
+}

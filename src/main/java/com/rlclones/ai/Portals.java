@@ -483,6 +483,11 @@ public final class Portals {
 
     // ================================================================== going through
 
+    /** Through this portal, called every tick (the way there is the caller's). */
+    public Status goThrough(BlockPos portal) {
+        return enter(portal);
+    }
+
     /** Walk into the portal and wait there until it takes us. */
     private Status enter(BlockPos portal) {
         if (!isPortal(portal)) {
@@ -609,6 +614,9 @@ public final class Portals {
             }
             motor.moveDirection(self.getLookAngle());
             return true;
+        }
+        if (level().dimension() == Level.NETHER && self.controller() != null && self.controller().endgame().hasWork(now)) {
+            return false; // it has business here, and goes home by itself when that is done
         }
         if (level().dimension() == Level.NETHER && arrivedAt != null && !returning && now <= stayUntil && !threatened
                 && self.position().distanceTo(Vec3.atCenterOf(arrivedAt)) > 10) {

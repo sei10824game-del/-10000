@@ -85,5 +85,6 @@ public final class StrategyState {
         q[Option.ACHIEVE.ordinal()] = threat == 0 ? 0.35f : -0.4f;
         q[Option.STAIRS.ordinal()] = threat == 0 ? 0.45f : -0.4f;
         q[Option.SHAFT.ordinal()] = threat == 0 ? 0.4f : -0.4f;
+        q[Option.QUEST.ordinal()] = threat == 0 ? 0.9f : -0.4f;
     }
 }

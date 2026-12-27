@@ -184,6 +184,9 @@ public class Bases extends SavedData {
     }
 
     public final List<Portal> portals = new ArrayList<>();
+    /** A block of the open End portal in the overworld, once somebody has opened one. */
+    @Nullable
+    public BlockPos endPortal;
 
     public void addPortal(ResourceKey<Level> dim, BlockPos pos) {
         for (Portal p : portals) {
@@ -678,6 +681,9 @@ public class Bases extends SavedData {
         for (int i = 0; i < projectList.size(); i++) {
             r.projects.add(projectList.getString(i));
         }
+        if (tag.contains("end_portal")) {
+            r.endPortal = NbtUtils.readBlockPos(tag.getCompound("end_portal"));
+        }
         ListTag portalList = tag.getList("portals", Tag.TAG_COMPOUND);
         for (int i = 0; i < portalList.size(); i++) {
             CompoundTag pt = portalList.getCompound(i);
@@ -771,6 +777,9 @@ public class Bases extends SavedData {
             portalList.add(pt);
         }
         tag.put("portals", portalList);
+        if (endPortal != null) {
+            tag.put("end_portal", NbtUtils.writeBlockPos(endPortal));
+        }
         CompoundTag c = new CompoundTag();
         contents.forEach((k, items) -> {
             CompoundTag t = new CompoundTag();
