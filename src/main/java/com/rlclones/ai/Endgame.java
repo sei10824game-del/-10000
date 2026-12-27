@@ -219,6 +219,11 @@ public final class Endgame {
 
     public String report() {
         String lacks = lacks();
+        EnderDragon d = stage == Stage.DRAGON ? nearest(new ArrayList<EnderDragon>(level().getDragons())) : null;
+        if (d != null) {
+            lacks = "dragon " + (int) d.getHealth() + " " + d.getPhaseManager().getCurrentPhase().getPhase() + " crystals " + level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64)).size()
+                    + " arrows " + count(Items.ARROW);
+        }
         return stage + " " + note + (lacks.isEmpty() ? "" : " lacks " + lacks) + " | " + trek.debug + " | " + trek.trouble;
     }
 
@@ -234,6 +239,15 @@ public final class Endgame {
         }
         if (++stageTicks % 100 == 0 && now >= craftRest && needsPickaxe() && self.onGround() && !holdsGround() && self.controller().crafting().toolsPending()) {
             return false; // a pickaxe first (see drive())
+        }
+        if (stageTicks % 400 == 0) {
+            stubborn.clear();
+        }
+        if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS) {
+            tidyBag();
+        }
+        if (level().dimension() == Level.NETHER && !holdsGround() && moreBlocks()) {
+            return true;
         }
         return switch (s) {
             case NONE -> false;
@@ -461,12 +475,15 @@ public final class Endgame {
     private int buildTicks;
     /** The fort stands where they met us, not by the spawner; till this tick (and as long as there is somebody to fight). */
     private boolean camp;
+    /** Cells of the wall no block will go into (a blaze or a friend is in them) and the ticks lost on them. */
+    private final java.util.Map<BlockPos, Integer> stubborn = new java.util.HashMap<>();
     private long campUntil;
 
     private boolean campHere(long until, BlockPos towards) {
-        nest = self.blockPosition();
+        nest = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ()); // (soul sand is lower than a block)
         camp = true;
         campUntil = until;
+        stubborn.clear();
         trek.reset();
         face(towards);
         return true;
@@ -482,9 +499,9 @@ public final class Endgame {
     }
     public int blazesShot;
 
-    /** Walled in by a blaze spawner (or on the way there): the fight is run from here, not by the usual one, which loses to six of them in the open. */
+    /** Walled in by a blaze spawner (or on the way there), or on the dragon's island: the fight is run from here, not by the usual one, which loses to six of them in the open. */
     public boolean holdsGround() {
-        return stage == Stage.RODS && spawner != null && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+        return stage == Stage.DRAGON || stage == Stage.RODS && spawner != null && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
     }
 
     /** The spawner is the point of it all: no torches on it. */
@@ -505,12 +522,16 @@ public final class Endgame {
                 e -> e.isAlive() && (e instanceof Blaze || e.getTarget() == self) && self.hasLineOfSight(e));
         float health = self.getHealth() / self.getMaxHealth();
         ItemEntity rod = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.BLAZE_ROD) && e.isAlive()));
-        if (rod != null && health > 0.6f && !shut && (foes.isEmpty() || rod.distanceTo(self) < 2)) {
+        if (rod != null && !shut && (rod.distanceTo(self) < 2 || health > 0.8f && foes.isEmpty()
+                && level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(14), Entity::isAlive).size() < 2)) { // (heard, if not seen)
             note = "a rod on the ground";
             stopDrawing();
             if (trek.to(rod.blockPosition(), 1) != Trek.Status.FAILED) {
                 return true;
             }
+        }
+        if (nest != null && !self.blockPosition().equals(nest) && !level().getBlockState(nest).getCollisionShape(level(), nest).isEmpty()) {
+            nest = null; // somebody has put a block there
         }
         if (nest == null || !camp && nest.distSqr(spawner) > 256) {
             nest = pickNest();
@@ -520,7 +541,7 @@ public final class Endgame {
             }
             face(spawner);
         }
-        if (!foes.isEmpty() && self.onGround() && self.blockPosition().distSqr(nest) > 9 && level().getBlockState(self.blockPosition().below()).isFaceSturdy(level(), self.blockPosition().below(), Direction.UP)) {
+        if (!foes.isEmpty() && self.onGround() && (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(nest)) > 1.2 || Math.abs(self.getY() - nest.getY()) > 0.9) && level().getBlockState(self.blockPosition().below()).isFaceSturdy(level(), self.blockPosition().below(), Direction.UP)) {
             campHere(now + 300, nearest(foes).blockPosition()); // they come out to meet us: the walls go up right here
         } else if (foes.isEmpty() && camp && now > campUntil) {
             camp = false;
@@ -528,7 +549,7 @@ public final class Endgame {
             return true;
         }
         Vec3 middle = Vec3.atBottomCenterOf(nest);
-        if (Motor.horizontalDistance(self.position(), middle) > 0.25 || Math.abs(self.getY() - nest.getY()) > 0.6) {
+        if (Motor.horizontalDistance(self.position(), middle) > 0.6 || Math.abs(self.getY() - nest.getY()) > 0.6) {
             note = "to the fort at " + nest.toShortString();
             stopDrawing();
             if (Motor.horizontalDistance(self.position(), middle) < 1.2 && Math.abs(self.getY() - nest.getY()) < 0.6) {
@@ -543,7 +564,7 @@ public final class Endgame {
         if (level().getBlockState(nest).getBlock() instanceof net.minecraft.world.level.block.BaseFireBlock) {
             self.gameMode.destroyBlock(nest); // a shot has set the floor alight: beaten out
         }
-        shut = health < (shut ? 0.9f : 0.5f) && FoodAid.foodItems(self) > 0;
+        shut = health < (shut ? 0.9f : 0.6f) && FoodAid.foodItems(self) > 0;
         BlockPos hole = nest.above().relative(window);
         Direction left = window.getClockWise();
         Direction right = window.getCounterClockWise();
@@ -551,9 +572,14 @@ public final class Endgame {
         // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us)
         for (BlockPos p : new BlockPos[]{nest.relative(window), hole, nest.relative(left), nest.above().relative(left), nest.relative(right), nest.above().relative(right),
                 nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2)}) {
-            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced()) {
+            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 40) {
+                stubborn.merge(p, 1, Integer::sum);
                 note = "builds the fort";
                 stopDrawing();
+                if (self.getBoundingBox().intersects(new AABB(p))) {
+                    motor.movePrecisely(middle); // (not where we stand ourselves)
+                    return true;
+                }
                 motor.stop();
                 int slot = Equipment.pillarBlockSlot(self);
                 if (slot >= 0 && ++buildTicks % 3 == 0) {
@@ -567,15 +593,14 @@ public final class Endgame {
                 }
             }
         }
+        if (now % 400 == 0) {
+            stubborn.clear();
+        }
         motor.stop();
         if (shut) {
             note = "heals behind the shut window";
             stopDrawing();
-            int food = Equipment.bestFoodSlot(self);
-            if (food >= 0 && self.getFoodData().needsFood() && !self.isUsingItem()) {
-                Equipment.select(self, food);
-                motor.useHeldItem(InteractionHand.MAIN_HAND);
-            }
+            eat();
             return true;
         }
         if (!level().getBlockState(hole).getCollisionShape(level(), hole).isEmpty()) {
@@ -587,6 +612,9 @@ public final class Endgame {
         if (foe == null) {
             note = "waits for blazes";
             stopDrawing();
+            if (self.getFoodData().getFoodLevel() < 18 && eat()) {
+                return true;
+            }
             motor.lookAt(Vec3.atCenterOf(hole));
             return true;
         }
@@ -627,7 +655,7 @@ public final class Endgame {
             if (hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && !hit.getBlockPos().equals(spawner)) {
                 continue;
             }
-            double score = -Math.abs(d - 14) - Math.sqrt(p.distSqr(self.blockPosition())) * 0.1;
+            double score = -Math.abs(d - 14) - Math.sqrt(p.distSqr(self.blockPosition())) /* (on our side of it: the way there does not lead past them) */;
             for (Direction s : Direction.Plane.HORIZONTAL) {
                 score -= level().getBlockState(p.relative(s)).canBeReplaced() && level().getBlockState(p.relative(s).below()).canBeReplaced() ? 1 : 0;
                 score += level().getBlockState(p.relative(s)).canBeReplaced() ? 0 : 0.5;
@@ -909,22 +937,74 @@ public final class Endgame {
     public int crystalsShot;
     private int draw;
 
+    private boolean mending;
+    /** The crystal in hand and the ticks spent on it; those in cages, that no arrow gets at, are left. */
+    @Nullable
+    private EndCrystal aimed;
+    private int aimedTicks;
+    /** Where we shoot at it from, how many such places were tried, whether in a high arc, and the ticks the way was blocked. */
+    @Nullable
+    private EndCrystal standFor;
+    @Nullable
+    private BlockPos stand;
+    private int stands;
+    private boolean lob;
+    private int blockedShots;
+    private final java.util.Set<java.util.UUID> caged = new java.util.HashSet<>();
+
     private boolean dragonTick(long now) {
         EnderDragon dragon = nearest(new ArrayList<>(level().getDragons()));
-        if (dragon == null || dragon.isDeadOrDying()) {
-            if (level().getDragonFight() != null && level().getDragonFight().hasPreviouslyKilledDragon() && !self.getCloneBrain().hasFlag(DRAGON_FLAG)) {
+        boolean slain = level().getDragonFight() != null && level().getDragonFight().hasPreviouslyKilledDragon();
+        if (dragon == null && slain || dragon != null && dragon.isDeadOrDying()) {
+            if (slain && !self.getCloneBrain().hasFlag(DRAGON_FLAG)) {
                 self.getCloneBrain().setFlag(DRAGON_FLAG);
                 com.rlclones.RLClones.LOGGER.info("QUEST {} the dragon is dead", self.getGameProfile().getName());
             }
             return leaveEnd(now);
         }
+        // its breath lies about in clouds: out of them before anything else
+        for (var cloud : level().getEntitiesOfClass(net.minecraft.world.entity.AreaEffectCloud.class, self.getBoundingBox().inflate(6), e -> true)) {
+            if (Motor.horizontalDistance(cloud.position(), self.position()) < cloud.getRadius() + 1.5) {
+                note = "out of the dragon's breath";
+                stopDrawing();
+                trek.reset();
+                motor.sprint(true);
+                motor.moveAwayFrom(cloud.position());
+                return true;
+            }
+        }
+        var foe = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, self.getBoundingBox().inflate(4), e -> e.isAlive() && e.getTarget() == self));
+        if (foe != null) {
+            note = "keeps off " + foe.getType().toShortString();
+            stopDrawing();
+            motor.lookAt(foe);
+            Equipment.select(self, Equipment.bestWeaponSlot(self));
+            if (motor.withinReach(foe) && motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+                motor.attack(foe);
+            }
+            return true;
+        }
+        if (self.getHealth() < self.getMaxHealth() * (mending ? 0.95f : 0.6f) && FoodAid.foodItems(self) > 0) {
+            mending = true;
+            note = "eats and mends";
+            stopDrawing();
+            motor.stop();
+            if (eat() || self.getFoodData().getFoodLevel() >= 18) {
+                return true;
+            }
+        }
+        mending = false;
         // the arrival platform hangs in the void: over to the island first
         double out = Math.sqrt(self.getX() * self.getX() + self.getZ() * self.getZ());
         if (out > 60 || self.getY() < 55 && out > 20) {
             note = "over to the island";
-            BlockPos to = BlockPos.containing(self.getX() * 42 / Math.max(1, out), 60, self.getZ() * 42 / Math.max(1, out));
+            BlockPos to = BlockPos.containing(self.getX() * 54 / Math.max(1, out), 60, self.getZ() * 54 / Math.max(1, out));
             BlockPos top = level().getChunkSource().getChunkNow(to.getX() >> 4, to.getZ() >> 4) == null ? to : level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, to);
             return trek.to(top.getY() > 40 ? top : to, 5) != Trek.Status.FAILED || rest(now, 40, "no way to the island");
+        }
+        if (dragon == null) {
+            motor.stop();
+            return true; // (the fight begins when somebody is seen on the island)
         }
         boolean bow = slotOf(Items.BOW) >= 0 && (count(Items.ARROW) > 0 || count(Items.SPECTRAL_ARROW) > 0);
         if (dragon.getPhaseManager().getCurrentPhase().isSitting()) {
@@ -951,17 +1031,49 @@ public final class Endgame {
             motor.navigate(new Vec3(to.x, self.getY(), to.z), 1.5, true);
             return true;
         }
-        EndCrystal crystal = bow ? nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70)) : null;
+        EndCrystal crystal = bow ? nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70 && !caged.contains(e.getUUID()))) : null;
         if (crystal != null) {
             note = "a crystal at " + crystal.blockPosition().toShortString();
-            double d = Motor.horizontalDistance(self.position(), crystal.position());
-            if (d > 30 || d < 9 || !self.hasLineOfSight(crystal)) {
+            aimedTicks = crystal == aimed ? aimedTicks + 1 : 0;
+            aimed = crystal;
+            if (aimedTicks > 900) {
+                caged.add(crystal.getUUID());
+            }
+            if (crystal != standFor) {
+                standFor = crystal;
+                stand = null;
+                stands = 0;
+                lob = false;
+                blockedShots = 0;
+            }
+            if (blockedShots > 30) { // the rim of the tower is in the way: over it in a high arc, else from somewhere else
+                blockedShots = 0;
+                lob = !lob;
+                if (!lob) {
+                    stand = null;
+                    stands++;
+                }
+            }
+            if (stand == null) {
+                Vec3 off = self.position().subtract(crystal.position()).multiply(1, 0, 1).normalize().yRot(stands * 0.9f).scale(new double[]{26, 38, 18, 50}[stands % 4]);
+                if (stands == 0 && Motor.horizontalDistance(self.position(), crystal.position()) < 45) {
+                    stand = self.blockPosition();
+                } else {
+                    BlockPos to = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(crystal.position().add(off)));
+                    if (to.getY() < 45 || to.getY() > 72) {
+                        stands++; // the void, or the top of another tower
+                        return true;
+                    }
+                    stand = to;
+                }
+            }
+            if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(stand)) > 4) {
                 stopDrawing();
-                Vec3 off = self.position().subtract(crystal.position()).multiply(1, 0, 1).normalize();
-                Vec3 stand = crystal.position().add(off.yRot(d <= 30 && d >= 9 ? 0.7f : 0).scale(20));
-                BlockPos to = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(stand));
-                return trek.to(to.getY() > 40 ? to : self.blockPosition().relative(Direction.getNearest(-self.getX(), 0, -self.getZ()), 6), 3) != Trek.Status.FAILED
-                        || rest(now, 40, "no place to shoot from");
+                if (trek.to(stand, 3) == Trek.Status.FAILED) {
+                    stand = null;
+                    stands++;
+                }
+                return true;
             }
             return shoot(crystal, now);
         }
@@ -982,6 +1094,71 @@ public final class Endgame {
         return true;
     }
 
+    /** A bite, so that wounds close (they do from eighteen on). */
+    private boolean eat() {
+        int food = Equipment.bestFoodSlot(self);
+        if (food < 0 || !self.getFoodData().needsFood()) {
+            return false;
+        }
+        if (self.isUsingItem() && !self.getUseItem().isEdible()) {
+            self.stopUsingItem(); // (the shield)
+        }
+        if (!self.isUsingItem()) {
+            Equipment.select(self, food);
+            motor.useHeldItem(InteractionHand.MAIN_HAND);
+        }
+        return true;
+    }
+
+    /** Room in the bag for what we came for: of rock, netherrack and the like three stacks are enough. */
+    private void tidyBag() {
+        var inv = self.getInventory();
+        if (inv.items.stream().filter(ItemStack::isEmpty).count() > 4) {
+            return;
+        }
+        int kept = 0;
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack s = inv.items.get(i);
+            if (s.is(Items.GRAVEL) || s.is(Items.SOUL_SAND) || s.is(Items.SOUL_SOIL) || s.is(Items.MAGMA_BLOCK) || Equipment.isPillarBlock(s) && !s.is(net.minecraft.tags.ItemTags.LOGS)
+                    && !s.is(net.minecraft.tags.ItemTags.PLANKS) && !s.is(Items.OBSIDIAN) && !s.is(Items.CRAFTING_TABLE) && ++kept > 3) {
+                inv.setItem(i, ItemStack.EMPTY);
+            }
+        }
+    }
+
+    /** Netherrack to build with, from the walls round about. */
+    private boolean moreBlocks() {
+        if (blocks() >= (gathering ? 64 : 20) || !self.onGround()) {
+            gathering = false;
+            return false;
+        }
+        gathering = true;
+        BlockPos feet = self.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, 0, -3), feet.offset(3, 2, 3))) {
+            if (level().getBlockState(p).is(Blocks.NETHERRACK) && !stubborn.containsKey(p)) {
+                boolean wet = false;
+                for (Direction d : Direction.values()) {
+                    wet |= !level().getFluidState(p.relative(d)).isEmpty();
+                }
+                if (wet) {
+                    continue;
+                }
+                note = "digs netherrack to build with";
+                motor.stop();
+                Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(p)));
+                motor.mine(p);
+                if (motor.mineDebug().startsWith("aim")) {
+                    stubborn.put(p.immutable(), 40);
+                }
+                return true;
+            }
+        }
+        gathering = false;
+        return false;
+    }
+
+    private boolean gathering;
+
     private double gap(Entity e) {
         Vec3 from = self.getEyePosition();
         return from.distanceTo(Motor.closestPoint(e.getBoundingBox(), from));
@@ -997,7 +1174,12 @@ public final class Endgame {
     private boolean shoot(Entity at, long now) {
         motor.stop();
         Equipment.select(self, slotOf(Items.BOW));
-        var aim = self.controller().rangedBow().aim(at, 20, false, now);
+        boolean crystal = at instanceof EndCrystal;
+        var aim = self.controller().rangedBow().aim(at, 20, crystal && lob, now);
+        if (aim == null && crystal) {
+            blockedShots += 10;
+            return true;
+        }
         if (aim == null) {
             stopDrawing();
             motor.moveToward(at.position());
@@ -1008,9 +1190,13 @@ public final class Endgame {
             motor.useHeldItem(InteractionHand.MAIN_HAND);
             draw = 0;
         } else if (++draw >= 22 && Math.abs(net.minecraft.util.Mth.wrapDegrees(self.getYRot() - aim.yaw())) < 2 && Math.abs(self.getXRot() - aim.pitch()) < 2) {
+            if (crystal && !self.controller().rangedBow().safe(at, 20)) {
+                blockedShots++;
+                return true;
+            }
             self.releaseUsingItem();
             draw = 0;
-            crystalsShot += at instanceof EndCrystal ? 1 : 0;
+            crystalsShot += crystal ? 1 : 0;
         }
         return true;
     }

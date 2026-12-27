@@ -210,8 +210,11 @@ public final class EndgameTests {
                     Thread.currentThread().interrupt();
                 }
             }
-            if (h.getTick() % 600 == 0) {
+            if (h.getTick() % 40 == 0) {
                 for (ClonePlayer c : all) {
+                    if (h.getTick() % 600 != 0 && !(c.isAlive() && c.controller().endgame().holdsGround())) {
+                        continue;
+                    }
                     var cc = c.controller();
                     com.rlclones.RLClones.LOGGER.info("QUEST-TRACE t={} {} {} {} hp={} food={} opt={} idle={} rods={} pearls={} eyes={} gems={} | {}", h.getTick(), c.getGameProfile().getName(),
                             c.level().dimension().location().getPath(), c.isAlive() ? c.blockPosition().toShortString() : "DEAD", (int) c.getHealth(), c.getFoodData().getFoodLevel(),

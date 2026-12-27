@@ -131,7 +131,7 @@ public final class Trek {
             return ++fails >= 6 ? Status.FAILED : Status.WORKING;
         }
         boolean above = feet.getX() == next.getX() && feet.getZ() == next.getZ() && feet.getY() > next.getY(); // (on the edge, about to drop)
-        if ((self.onGround() || self.isInWater()) && !feet.equals(from) && !above && feet.distManhattan(next) > 2) {
+        if ((self.onGround() || self.isInWater()) && !feet.equals(from) && !above && feet.distManhattan(next) > 3) {
             if (feet.getY() < next.getY() - 3) {
                 com.rlclones.RLClones.LOGGER.info("TREK-FALL {} {} -> {} at {} {}", self.getGameProfile().getName(), from.toShortString(), next.toShortString(), feet.toShortString(), path);
             }
@@ -223,7 +223,12 @@ public final class Trek {
         } else {
             motor.dare(); // (the plan has seen to the floor)
         }
-        motor.moveToward(to);
+        if (edge && dy < 0) {
+            Vec3 way = new Vec3(to.x - self.getX(), 0, to.z - self.getZ());
+            motor.movePrecisely(self.position().add(way.length() < 0.15 ? way : way.normalize().scale(0.15))); // let down slowly: the swing of a stride goes past a single block
+        } else {
+            motor.moveToward(to);
+        }
         if (next.getY() > self.getY() + 0.6 && Motor.horizontalDistance(self.position(), to) < 1.3) {
             motor.jump();
         }
@@ -254,6 +259,10 @@ public final class Trek {
         }
         Equipment.select(self, slot);
         motor.sneak(true);
+        if (self.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(p))) {
+            motor.moveToward(Vec3.atBottomCenterOf(from)); // we stand in its way ourselves: a step back
+            return;
+        }
         if (motor.placeBlockAt(p)) {
             blocksPlaced++;
         }
