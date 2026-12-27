@@ -216,6 +216,9 @@ public final class Trek {
             return;
         }
         doing = "walks";
+        if (self.isInWater() && self.getY() < next.getY() + 0.4) {
+            motor.jump(); // keeps afloat
+        }
         Vec3 to = Vec3.atBottomCenterOf(next);
         motor.lookAt(to.add(0, 1.2, 0));
         if (edge && dy >= 0 && self.onGround()) {
@@ -323,7 +326,7 @@ public final class Trek {
         queue.add(new Node(first, 0, h0));
         long found = first;
         int foundH = h0;
-        while (!queue.isEmpty() && closed.size() < MAX_NODES) {
+        while (!queue.isEmpty() && closed.size() < (fails == 0 ? MAX_NODES : 4 * MAX_NODES)) {
             Node n = queue.poll();
             if (!closed.add(n.pos)) {
                 continue;
@@ -351,7 +354,7 @@ public final class Trek {
                             break;
                         }
                         in += 2 + c;
-                        if (holds(down.below())) {
+                        if (holds(down.below()) || water(down)) {
                             relax(n, down, in + danger(down), cost, parent, queue);
                             break;
                         }
@@ -464,7 +467,23 @@ public final class Trek {
         if (water(p.above())) {
             return 0; // swimming
         }
-        return mayPlace && blocks > 0 && st.canBeReplaced() ? PLACE + (st.getFluidState().is(FluidTags.LAVA) ? 6 : 0) + danger(p.above()) : NEVER;
+        return mayPlace && blocks > 0 && st.canBeReplaced() && !insideFrames(p) ? PLACE + (st.getFluidState().is(FluidTags.LAVA) ? 6 : 0) + danger(p.above()) : NEVER;
+    }
+
+    /** Between the frames of an End portal: a block there would keep it shut. */
+    private boolean insideFrames(BlockPos p) {
+        if (level.dimension() != Level.OVERWORLD || p.getY() > 60) {
+            return false;
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            for (int k = 1; k <= 3; k++) {
+                BlockState st = state(p.relative(d, k));
+                if (st != null && st.is(Blocks.END_PORTAL_FRAME)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Lava beside the feet, magma or a campfire under them. */
@@ -485,7 +504,7 @@ public final class Trek {
 
     private boolean holds(BlockPos p) {
         BlockState st = state(p);
-        return st != null && st.isFaceSturdy(level, p, Direction.UP);
+        return st != null && (st.isFaceSturdy(level, p, Direction.UP) || st.is(Blocks.END_PORTAL_FRAME) || st.is(Blocks.DIRT_PATH) || st.is(Blocks.FARMLAND));
     }
 
     private boolean water(BlockPos p) {

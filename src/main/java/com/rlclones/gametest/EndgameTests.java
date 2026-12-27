@@ -150,6 +150,17 @@ public final class EndgameTests {
                 bag.add(s);
             }
             land(c, over, 103000 + i % 4 * 150, 100000 + i / 4 * 150);
+        } else if (stage.equals("pearls")) {
+            bag.add(new ItemStack(Items.BLAZE_ROD, 7));
+            var nether = server.getLevel(net.minecraft.world.level.Level.NETHER);
+            BlockPos wood = nether.findClosestBiome3d(b -> b.is(net.minecraft.world.level.biome.Biomes.WARPED_FOREST), new BlockPos(0, 60, 0), 3000, 32, 64).getFirst();
+            com.rlclones.RLClones.LOGGER.info("QUEST-TRACE warped forest at {}", wood);
+            BlockPos at = wood.offset(-90 + i, 0, 0).atY(40);
+            nether.getChunk(at);
+            while (at.getY() < 110 && !(nether.getBlockState(at).isAir() && nether.getBlockState(at.above()).isAir() && nether.getBlockState(at.below()).isSolid())) {
+                at = at.above();
+            }
+            c.teleportTo(nether, at.getX() + 0.5, at.getY(), at.getZ() + 0.5, 0, 0);
         } else if (stage.equals("eyes")) {
             bag.add(new ItemStack(Items.ENDER_EYE, 16));
             BlockPos hold = over.findNearestMapStructure(net.minecraft.tags.StructureTags.EYE_OF_ENDER_LOCATED, BlockPos.ZERO, 100, false);
@@ -172,7 +183,7 @@ public final class EndgameTests {
     /** Not a test: how far geared clones get from a stage on, told by the QUEST lines of the log. Only with "stage ..." in soak.flag. */
     @GameTest(template = ARENA, timeoutTicks = 200000, batch = "endgame-soak")
     public static void endgameSoak(GameTestHelper h) {
-        String line = CloneGameTests.soakLine("stage (dig|nether|eyes|end)");
+        String line = CloneGameTests.soakLine("stage (dig|nether|pearls|eyes|end)");
         if (line == null) {
             h.succeed();
             return;

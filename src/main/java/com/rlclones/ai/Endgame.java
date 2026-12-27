@@ -164,7 +164,7 @@ public final class Endgame {
         if (frame != null && eyes >= missing) {
             return Stage.FRAMES;
         }
-        if (eyes >= EYES || eyes > 0 && site != null) {
+        if (eyes >= EYES || eyes > 0 && (site != null || stage == Stage.STRONGHOLD && eyes >= 8)) { // (some break on the way, and there are frames that have theirs)
             return Stage.STRONGHOLD;
         }
         if (eyes + Math.min(powder, pearls) >= EYES) {
@@ -245,6 +245,12 @@ public final class Endgame {
         }
         if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS) {
             tidyBag();
+        }
+        if (!holdsGround() && self.onGround() && self.getHealth() < self.getMaxHealth() * 0.75f && FoodAid.foodItems(self) > 0
+                && Senses.threats(self.controller().perception(), self, now, 12).isEmpty() && eat()) {
+            note = "a bite, for the wounds";
+            motor.stop();
+            return true;
         }
         if (level().dimension() == Level.NETHER && !holdsGround() && moreBlocks()) {
             return true;
@@ -392,6 +398,8 @@ public final class Endgame {
         double bestBricks = Double.MAX_VALUE;
         bricks = null;
         spawner = null;
+        BlockPos wood = warpedForest();
+        forest = wood == null ? forest : wood;
         for (int cx = (me.getX() >> 4) - 8; cx <= (me.getX() >> 4) + 8; cx++) {
             for (int cz = (me.getZ() >> 4) - 8; cz <= (me.getZ() >> 4) + 8; cz++) {
                 LevelChunk chunk = level().getChunkSource().getChunkNow(cx, cz);
@@ -473,6 +481,9 @@ public final class Endgame {
     private Direction window = Direction.NORTH;
     private boolean shut;
     private int buildTicks;
+    /** Ticks without a blaze in view, and how far from the spawner the next fort goes. */
+    private int quiet;
+    private int range = 14;
     /** The fort stands where they met us, not by the spawner; till this tick (and as long as there is somebody to fight). */
     private boolean camp;
     /** Cells of the wall no block will go into (a blaze or a friend is in them) and the ticks lost on them. */
@@ -612,12 +623,19 @@ public final class Endgame {
         if (foe == null) {
             note = "waits for blazes";
             stopDrawing();
+            if (++quiet > 900 && !camp) { // none comes into view from here: nearer to it
+                quiet = 0;
+                range = range <= 8 ? 14 : range - 3;
+                nest = null;
+                return true;
+            }
             if (self.getFoodData().getFoodLevel() < 18 && eat()) {
                 return true;
             }
             motor.lookAt(Vec3.atCenterOf(hole));
             return true;
         }
+        quiet = 0;
         note = "fights " + foe.getType().toShortString() + " " + (int) foe.distanceTo(self) + " away";
         if (motor.withinReach(foe) || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
             stopDrawing();
@@ -655,7 +673,7 @@ public final class Endgame {
             if (hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && !hit.getBlockPos().equals(spawner)) {
                 continue;
             }
-            double score = -Math.abs(d - 14) - Math.sqrt(p.distSqr(self.blockPosition())) /* (on our side of it: the way there does not lead past them) */;
+            double score = -Math.abs(d - range) - Math.sqrt(p.distSqr(self.blockPosition())) /* (on our side of it: the way there does not lead past them) */;
             for (Direction s : Direction.Plane.HORIZONTAL) {
                 score -= level().getBlockState(p.relative(s)).canBeReplaced() && level().getBlockState(p.relative(s).below()).canBeReplaced() ? 1 : 0;
                 score += level().getBlockState(p.relative(s)).canBeReplaced() ? 0 : 0.5;
@@ -692,28 +710,48 @@ public final class Endgame {
         if (level().dimension() != Level.NETHER) {
             return rest(now, 1200, "no endermen about");
         }
-        BlockPos wood = warpedForest();
-        if (wood != null) {
-            note = "to the warped forest at " + wood.toShortString();
-            return trek.to(wood, 8) != Trek.Status.FAILED || rest(now, 200, "no way to the forest");
+        if (forest == null && now - lookedAt >= 60) {
+            lookedAt = now;
+            forest = warpedForest();
+        }
+        if (forest != null) {
+            note = "through the warped forest, to " + forest.toShortString();
+            if (trek.to(forest, 4) != Trek.Status.WORKING) {
+                forest = null; // on to another part of it
+            }
+            return true;
         }
         return roam(now, 64);
     }
 
-    /** The nearest warped forest in the loaded land (endermen are thick there); null when we stand in one: then a walk through it. */
+    /** A warped forest seen on the way. */
+    @Nullable
+    private BlockPos forest;
+
+    /** A piece of ground of a warped forest in the loaded land (endermen are thick there): any one of it when we are in it already, else the nearest. */
     @Nullable
     private BlockPos warpedForest() {
         BlockPos me = self.blockPosition();
-        if (level().getBiome(me).is(Biomes.WARPED_FOREST)) {
-            return null;
-        }
+        boolean inIt = level().getBiome(me).is(Biomes.WARPED_FOREST);
         BlockPos best = null;
+        double bestScore = Double.MAX_VALUE;
         for (int dx = -112; dx <= 112; dx += 16) {
             for (int dz = -112; dz <= 112; dz += 16) {
                 BlockPos p = me.offset(dx, 0, dz);
-                if (level().getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4) != null && level().getBiome(p).is(Biomes.WARPED_FOREST)
-                        && (best == null || p.distSqr(me) < best.distSqr(me))) {
-                    best = p;
+                LevelChunk chunk = level().getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4);
+                if (chunk == null || !level().getBiome(p.atY(60)).is(Biomes.WARPED_FOREST)) {
+                    continue;
+                }
+                for (int y = 100; y > 32; y--) {
+                    BlockPos q = p.atY(y);
+                    if (chunk.getBlockState(q).is(Blocks.WARPED_NYLIUM) && !chunk.getBlockState(q.above()).blocksMotion()) {
+                        double score = inIt ? self.getRandom().nextDouble() : p.distSqr(me);
+                        if (score < bestScore && q.distSqr(me) > 100) {
+                            bestScore = score;
+                            best = q.above();
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -773,6 +811,24 @@ public final class Endgame {
                 return true;
             }
             Vec3 to = flat.normalize();
+            if (firstWayTo != null) { // two eyes from two places: where their ways cross is the stronghold
+                double cross = firstWayTo.x * to.z - firstWayTo.z * to.x;
+                Vec3 between = thrownFrom.subtract(firstFrom);
+                double t = (between.x * to.z - between.z * to.x) / cross;
+                if (Math.abs(cross) > 0.01 && t > 0 && t < 6000) {
+                    way = BlockPos.containing(firstFrom.add(firstWayTo.scale(t)));
+                    com.rlclones.RLClones.LOGGER.info("QUEST {} the ways of two eyes cross at {}", self.getGameProfile().getName(), way.toShortString());
+                    firstWayTo = null;
+                    return true;
+                }
+            }
+            firstFrom = thrownFrom;
+            firstWayTo = to;
+            if (lastWay == null) {
+                lastWay = to;
+                way = BlockPos.containing(self.position().add(to.yRot((float) (Math.PI / 2)).scale(80))); // aside, for the second throw
+                return true;
+            }
             if (lastWay != null && to.dot(lastWay) < 0) {
                 stride = Math.max(24, stride / 2); // past it
             }
@@ -781,7 +837,7 @@ public final class Endgame {
         }
         if (site != null) {
             note = "digs down to the stronghold " + site.toShortString();
-            Trek.Status st = trek.to(site, 6);
+            Trek.Status st = approach(site, 6);
             if (st == Trek.Status.WORKING) {
                 return true;
             }
@@ -793,18 +849,21 @@ public final class Endgame {
                 way = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, way);
             }
             note = "after the eye to " + way.toShortString();
-            Trek.Status st = trek.to(way, 6);
-            if (st != Trek.Status.WORKING) {
+            Trek.Status st = approach(way, 6);
+            if (st == Trek.Status.ARRIVED) {
                 way = null;
             }
-            return true;
+            return st != Trek.Status.FAILED || rest(now, 600, "no way after the eye"); // (not another eye for it)
         }
-        if (!self.onGround() || self.isUsingItem()) {
+        if (!self.onGround() && !self.isInWater() || self.isUsingItem()) {
             return true;
         }
         if (!level().canSeeSky(self.blockPosition().above())) {
-            note = "up to the sky first";
-            return trek.to(level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, self.blockPosition()), 2) != Trek.Status.FAILED || rest(now, 400, "no way up to the sky");
+            if (clearing == null || stageTicks % 200 == 0) {
+                clearing = openSky();
+            }
+            note = "up to the open sky at " + clearing.toShortString();
+            return trek.to(clearing, 0.6) != Trek.Status.FAILED || rest(now, 400, "no way up to the sky");
         }
         int slot = slotOf(Items.ENDER_EYE);
         if (slot < 0) {
@@ -825,6 +884,62 @@ public final class Endgame {
             }
         }
         return rest(now, 1200, "the eye did not fly");
+    }
+
+    /** Where the sky is open nearest to here (not the top of the tree above us); straight up when there is no such place. */
+    private BlockPos openSky() {
+        BlockPos me = self.blockPosition();
+        BlockPos best = null;
+        for (BlockPos q : BlockPos.betweenClosed(me.offset(-16, 0, -16), me.offset(16, 0, 16))) {
+            BlockPos p = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, q);
+            if (level().canSeeSky(p) && Math.abs(p.getY() - me.getY()) < 24 && (best == null || p.distSqr(me) < best.distSqr(me))) {
+                best = p;
+            }
+        }
+        return best == null ? level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, me) : best;
+    }
+
+    @Nullable
+    private BlockPos clearing;
+    /** Where the last eye was thrown and which way it flew. */
+    @Nullable
+    private Vec3 firstFrom;
+    @Nullable
+    private Vec3 firstWayTo;
+    /** A place on dry land to go down from when there is no way straight to it (a stronghold under the sea), and how many were tried. */
+    @Nullable
+    private BlockPos detour;
+    private int detours;
+
+    private Trek.Status approach(BlockPos to, double near) {
+        if (detour != null) {
+            Trek.Status st = trek.to(detour, 2);
+            if (st == Trek.Status.WORKING) {
+                return st;
+            }
+            detour = st == Trek.Status.ARRIVED && detour.getY() > to.getY() + 8 ? detour.atY(to.getY()) : null; // on land: straight down to its depth; down there: across
+            return Trek.Status.WORKING;
+        }
+        Trek.Status st = trek.to(to, near);
+        if (st != Trek.Status.FAILED) {
+            return st;
+        }
+        BlockPos me = self.blockPosition();
+        int skip = detours++ % 12;
+        for (int i = 0; i < 160; i++) { // (rings of sixteen, twelve blocks apart)
+            double a = i * Math.PI / 8;
+            double r = 12 + i / 16 * 12;
+            BlockPos p = me.offset((int) (Math.cos(a) * r), 0, (int) (Math.sin(a) * r));
+            if (!level().hasChunkAt(p)) {
+                continue;
+            }
+            p = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p);
+            if (level().getFluidState(p.below()).isEmpty() && Math.abs(p.getY() - me.getY()) < 60 && skip-- == 0) {
+                detour = p;
+                return Trek.Status.WORKING;
+            }
+        }
+        return Trek.Status.FAILED;
     }
 
     private int slotOf(Item item) {
@@ -896,7 +1011,7 @@ public final class Endgame {
         }
         note = missing + " frames without an eye, next " + p.toShortString();
         if (self.getEyePosition().distanceTo(Vec3.atCenterOf(p)) > 3.8) {
-            return trek.to(p.above(), 2.5) != Trek.Status.FAILED || rest(now, 400, "no way to the frame");
+            return approach(p.above(), 2.5) != Trek.Status.FAILED || rest(now, 400, "no way to the frame");
         }
         motor.stop();
         motor.lookAt(Vec3.atCenterOf(p));
@@ -922,7 +1037,7 @@ public final class Endgame {
         note = "into the End at " + p.toShortString();
         double away = Motor.horizontalDistance(self.position(), Vec3.atCenterOf(p));
         if (away > 2.2 || Math.abs(self.getY() - p.getY()) > 2.5) {
-            return trek.to(p.above(), 2) != Trek.Status.FAILED || rest(now, 600, "no way to the End portal");
+            return approach(p.above(), 2) != Trek.Status.FAILED || rest(now, 600, "no way to the End portal");
         }
         motor.dare();
         motor.moveToward(Vec3.atCenterOf(p));
@@ -1097,7 +1212,7 @@ public final class Endgame {
     /** A bite, so that wounds close (they do from eighteen on). */
     private boolean eat() {
         int food = Equipment.bestFoodSlot(self);
-        if (food < 0 || !self.getFoodData().needsFood()) {
+        if (food < 0 || self.getFoodData().getFoodLevel() > (self.getHealth() < self.getMaxHealth() * 0.5f && self.getFoodData().getSaturationLevel() <= 0 ? 19 : 17)) { // (the food has to last)
             return false;
         }
         if (self.isUsingItem() && !self.getUseItem().isEdible()) {
@@ -1147,8 +1262,12 @@ public final class Endgame {
                 motor.stop();
                 Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(p)));
                 motor.mine(p);
-                if (motor.mineDebug().startsWith("aim")) {
-                    stubborn.put(p.immutable(), 40);
+                if (!p.equals(quarry)) {
+                    quarry = p.immutable();
+                    quarryTicks = 0;
+                }
+                if (++quarryTicks > 40) {
+                    stubborn.put(quarry, 40); // out of reach, or behind something
                 }
                 return true;
             }
@@ -1158,6 +1277,9 @@ public final class Endgame {
     }
 
     private boolean gathering;
+    @Nullable
+    private BlockPos quarry;
+    private int quarryTicks;
 
     private double gap(Entity e) {
         Vec3 from = self.getEyePosition();
