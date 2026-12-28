@@ -174,6 +174,27 @@ public final class FlowTests {
         });
     }
 
+    /** A step up, and a mind that walks only while the feet are on the ground: the hop is carried through all the same. */
+    @GameTest(template = "arena", timeoutTicks = 120, batch = "flow")
+    public static void getsUpAStepWithoutAThoughtInTheAir(GameTestHelper h) {
+        room(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(9, 2, 4), new BlockPos(13, 2, 10))) {
+            h.setBlock(p, Blocks.STONE);
+        }
+        ClonePlayer c = CloneGameTests.clone(h, 8.69, 7.5, -90f, false);
+        Vec3 goal = h.absoluteVec(new Vec3(11.5, 3, 7.5));
+        h.onEachTick(() -> {
+            if (c.onGround()) {
+                c.controller().motor().navigate(goal, 0.5, false);
+            }
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.relativeVec(c.position()).x > 10, "up the step: " + h.relativeVec(c.position()));
+            finish(h, c);
+        });
+    }
+
     /** At the foot of a wall two high with the goal beyond it: hopping is no headway, however long it goes on. */
     @GameTest(template = "arena", timeoutTicks = 200, batch = "flow")
     public static void hoppingAtAWallIsNoHeadway(GameTestHelper h) {

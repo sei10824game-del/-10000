@@ -450,6 +450,9 @@ public final class Motor {
 
     // ------------------------------------------------------------------ going on without a new thought
 
+    /** The way of the hop we are in, up a step: held till we land. */
+    private Vec3 hopDir;
+    private long hopAt;
     private Vec3 walkGoal;
     private double walkArrive;
     private boolean walkRun;
@@ -1917,6 +1920,11 @@ public final class Motor {
         if(breakingPos!=null && (lastMineCall>mineNow || lastMineCall<mineNow-1 || !self.isAlive() || self.isRemoved() || breakingLevel!=self.level()
                 || BlockClaims.takenByOther(self.level(),breakingPos,self.getUUID(),mineNow)))resetMining();
         keepIntent();
+        if (self.onGround() || self.isInWater() || self.onClimbable() || mineNow - hopAt > 12) {
+            hopDir = null;
+        } else if (hopDir != null && moveDir == null && forward == 0 && strafe == 0) {
+            moveDir = hopDir; // (many a mind walks only while its feet are on the ground: without a push in the air the hop came down where it began)
+        }
         boating.tick();
         ladderAssist();
         flight();
@@ -2084,6 +2092,10 @@ public final class Motor {
         }
         if(jump && self.onGround() && !self.isInWater() && !self.isInLava() && !self.onClimbable() && !PillarSpace.clear(self,0.6))jump=false;
         self.setJumping(jump);
+        if (jump && self.onGround() && moveDir != null && (self.horizontalCollision || walks)) {
+            hopDir = moveDir;
+            hopAt = mineNow;
+        }
         if (self.isPassenger() && self.getVehicle() instanceof net.minecraft.world.entity.animal.horse.AbstractHorse steed && steed.isAlive() && steed.isSaddled()
                 && steed.getControllingPassenger() == self && !self.level().isClientSide) {
             // a rider on a saddled horse is steered by the client that rides it (it sends the horse's moves); a clone has no client, so the horse is told here to take
