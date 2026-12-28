@@ -1406,7 +1406,7 @@ public final class Crafting {
         boolean woodShort = woodUnits(p) < 10 && tierOf(p, PickaxeItem.class) == 1;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
-            if (s.isEmpty() || s.is(ItemTags.LOGS) || !AbstractFurnaceBlockEntity.isFuel(s)) {
+            if (s.isEmpty() || s.is(ItemTags.LOGS) || s.is(Items.BLAZE_ROD) /* (burns, and is what it went to the Nether for) */ || !AbstractFurnaceBlockEntity.isFuel(s)) {
                 continue;
             }
             if (woodShort && (s.is(ItemTags.PLANKS) || s.is(Items.STICK) || s.is(Items.CRAFTING_TABLE))) {

@@ -151,7 +151,7 @@ public final class Endgame {
             if (eyes + powder < EYES) {
                 return spawner != null ? Stage.RODS : Stage.FORTRESS;
             }
-            return eyes + pearls < EYES && (forest != null || restocked && (stage != Stage.PEARLS || stageTicks < 24000)) ? Stage.PEARLS : Stage.GO_HOME; // (the rods are brought home first when no warped forest was seen)
+            return eyes + pearls < EYES && (forest != null && stage != Stage.PEARLS || stageTicks < 24000 && (stage == Stage.PEARLS || restocked)) ? Stage.PEARLS : Stage.GO_HOME; // (the rods are brought home first when no warped forest was seen)
         }
         if (dim != Level.OVERWORLD) {
             return Stage.NONE;
@@ -757,7 +757,7 @@ public final class Endgame {
         if (walls(shut)) {
             return true;
         }
-        if (now % 400 == 0) {
+        if (now % 100 == 0) {
             stubborn.clear();
         }
         motor.stop();
@@ -818,7 +818,7 @@ public final class Endgame {
         // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us)
         for (BlockPos p : new BlockPos[]{nest.relative(window), hole, nest.relative(left), nest.above().relative(left), nest.relative(right), nest.above().relative(right),
                 nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2)}) {
-            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 40) {
+            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 9 /* (three tries, then the others first: they shoot meanwhile) */) {
                 stubborn.merge(p, 1, Integer::sum);
                 note = "builds the fort";
                 stopDrawing();

@@ -162,6 +162,29 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(9, 2, 7), 0.5);
     }
 
+    /** The first pearl becomes an eye, and not one of the blaze rods is lost over it. */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-trek")
+    public static void makesAnEyeAndLosesNoRod(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        c.getInventory().add(new ItemStack(Items.BLAZE_ROD, 7));
+        c.getInventory().add(new ItemStack(Items.ENDER_PEARL));
+        c.getInventory().add(new ItemStack(Items.RAW_IRON, 3)); // (and nothing else to fire the furnace with but wood)
+        c.getInventory().add(new ItemStack(Items.FURNACE));
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            var bag = c.getInventory();
+            h.assertTrue(bag.countItem(Items.ENDER_EYE) == 1 && bag.countItem(Items.RAW_IRON) == 0, "an eye, and the iron in the furnace (" + c.controller().option() + ")");
+            int left = 2 * bag.countItem(Items.BLAZE_ROD) + bag.countItem(Items.BLAZE_POWDER);
+            if (left != 13) {
+                StringBuilder all = new StringBuilder();
+                bag.items.forEach(s -> all.append(s).append(", "));
+                h.fail("powder for thirteen more left, not " + left + ": " + all);
+            }
+            finish(h, c);
+        });
+    }
+
     /** What it is after next follows from its bag. */
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
     public static void theBagSaysWhatIsNext(GameTestHelper h) {
