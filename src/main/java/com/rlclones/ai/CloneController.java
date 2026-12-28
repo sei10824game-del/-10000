@@ -6208,14 +6208,14 @@ public final class CloneController {
             }
             Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(blockTarget)));
         }
-        blockTicks++;
+        blockTicks += passed; // (ticks, not thoughts: in a crowd it stood for a minute and more at a tree out of reach)
         if (!BlockClaims.claim(self.level(), blockTarget, self.getUUID(), now())) {
             motor.resetMining();
             oreWorkLearning.cancel();
             releaseHarvestTarget(); // another clone got there first (the same moment): look for another block
             return false;
         }
-        if ((blockTicks & 7) == 1) {
+        if (passed > 1 || (blockTicks & 7) == 1) {
             Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(blockTarget))); // the right tool for the job
         }
         if (blockTicks > 240 && !motor.miningCommitted()) {
