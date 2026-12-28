@@ -3061,7 +3061,7 @@ public final class CloneController {
         if (now < noPickUntil && !hasPickFor(null) && !self.isCreative()) {
             mask &= ~(Option.MINE.bit() | Option.QUARRY.bit() | Option.STAIRS.bit() | Option.SHAFT.bit());
         }
-        if (defense.rescuePending(now) && !com.rlclones.clone.CloneManager.coward() && forcedOption != Option.FLEE) mask |= Option.FIGHT.bit();
+        if ((defense.rescuePending(now) || defense.battle(now) != null) && !com.rlclones.clone.CloneManager.coward() && forcedOption != Option.FLEE) mask |= Option.FIGHT.bit();
         if ((mask & BUSY_OPTIONS) != 0) {
             int idle = Option.STAIRS.bit() | Option.ACHIEVE.bit() | Option.SHAFT.bit();
             if (digPending(now) || stoneDig(mask)) {
@@ -3636,6 +3636,13 @@ public final class CloneController {
         if (!hunt && !miningEmergency(now) && !hostileWithin(3.5,now) && defense.rescueTick(now)) {
             if(action!=null)closeCombatStep(false,false);
             ground.end(false); fightBestAt=now; fightBlocked=0;
+            return false;
+        }
+        if (!hunt && Senses.threats(perception, self, now, 24).isEmpty() && defense.goToBattle(now)) {
+            if (action != null) closeCombatStep(false, false);
+            ground.end(false);
+            fightBestAt = now;
+            fightBlocked = 0;
             return false;
         }
         if(!hunt&&target!=null){Entity pursuer=nearestPursuer(now);if(pursuer!=null&&pursuer!=target)switchCombatTarget(pursuer,now);}

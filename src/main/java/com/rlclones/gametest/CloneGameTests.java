@@ -7956,7 +7956,7 @@ public final class CloneGameTests {
         return null;
     }
 
-    private static int soakClones() {
+    static int soakClones() {
         String line = soakLine("clones \\d{1,4}");
         return line == null ? SOAK_CLONES : Math.max(1, Math.min(2000, Integer.parseInt(line.substring(7))));
     }
