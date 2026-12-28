@@ -106,6 +106,82 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(2, 2, 9), 0.6);
     }
 
+    /** Lava in the cell it was about to dig into: shut out with a block and gone round, not stood before until it is here (three of four died of that). */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-trek")
+    public static void shutsOutLavaThatRunsIn(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 4; x <= 11; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 8; y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.STONE);
+                }
+            }
+        }
+        var poured = new boolean[1];
+        h.onEachTick(() -> {
+            BlockPos ahead = h.relativePos(c.blockPosition()).east();
+            if (!poured[0] && ahead.getX() >= 6) {
+                poured[0] = true;
+                h.setBlock(ahead, Blocks.LAVA);
+            }
+        });
+        trek(h, c, new BlockPos(12, 2, 7), 1);
+    }
+
+    /** At the bottom of a flooded shaft with a lid of rock on it: out through the lid before the air is gone. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void digsOutOfAFloodedShaft(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 6; y++) {
+                    h.setBlock(new BlockPos(x, y, z), x == 6 && z == 7 && y >= 2 && y <= 5 ? Blocks.WATER : Blocks.STONE);
+                }
+            }
+        }
+        var in = h.absoluteVec(new net.minecraft.world.phys.Vec3(6.5, 2, 7.5));
+        c.teleportTo(in.x, in.y, in.z);
+        trek(h, c, new BlockPos(6, 7, 7), 1.5);
+    }
+
+    /** What it is after next follows from its bag. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
+    public static void theBagSaysWhatIsNext(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        var bag = c.getInventory();
+        java.util.function.BiConsumer<com.rlclones.ai.Endgame.Stage, String> is = (stage, why) -> {
+            var now = c.controller().endgame().stage();
+            h.assertTrue(now == stage, why + ": " + now + " and not " + stage);
+        };
+        h.runAfterDelay(20, () -> {
+            is.accept(com.rlclones.ai.Endgame.Stage.NONE, "no food and no wood");
+            bag.add(new ItemStack(Items.BREAD, 8));
+            bag.add(new ItemStack(Items.OAK_LOG, 4));
+            is.accept(com.rlclones.ai.Endgame.Stage.IRON, "a stone pickaxe, food, wood and blocks");
+            bag.add(new ItemStack(Items.IRON_PICKAXE));
+            is.accept(com.rlclones.ai.Endgame.Stage.DIAMONDS, "an iron pickaxe");
+            bag.clearContent();
+            bag.add(new ItemStack(Items.ENDER_EYE, 13));
+            is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "thirteen eyes");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** Three pieces of raw iron, far from any furnace: the pickaxe is made of them where it stands (soak: ten of twelve had one after 27000 ticks, two before). */
+    @GameTest(template = ARENA, timeoutTicks = 2000, batch = "endgame-trek")
+    public static void makesTheIronPickaxeOnTheSpot(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.setAiEnabled(true);
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.RAW_IRON, 3), new ItemStack(Items.COAL, 4), new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 4)}) {
+            c.getInventory().add(s);
+        }
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().contains(new ItemStack(Items.IRON_PICKAXE)), "an iron pickaxe (" + c.controller().option() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
     /** Down through solid rock. */
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
     public static void digsItsWayDown(GameTestHelper h) {

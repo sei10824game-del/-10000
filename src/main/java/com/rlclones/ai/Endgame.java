@@ -278,6 +278,12 @@ public final class Endgame {
         if (level().dimension() == Level.NETHER && !holdsGround() && moreBlocks()) {
             return true;
         }
+        if (needsCover()) {
+            return coverTick(now);
+        }
+        if (passesBy() && self.onGround() && ward()) {
+            return true;
+        }
         if (trek.onEdge() && roof == null) {
             var foe = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, self.getBoundingBox().inflate(10, 3, 10), e -> e.isAlive() && e.getTarget() == self && !(e instanceof net.minecraft.world.entity.FlyingMob)));
             Direction to = foe == null ? null : Direction.getNearest(foe.getX() - self.getX(), 0, foe.getZ() - self.getZ());
@@ -633,7 +639,18 @@ public final class Endgame {
 
     /** Walled in by a blaze spawner (or on the way there), or on the dragon's island: the fight is run from here, not by the usual one, which loses to six of them in the open. */
     public boolean holdsGround() {
-        return underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (roof != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+        if (self.tickCount != heldAt) {
+            heldAt = self.tickCount;
+            held = holds();
+        }
+        return held;
+    }
+
+    private int heldAt = -1;
+    private boolean held;
+
+    private boolean holds() {
+        return needsCover() || passesBy() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (roof != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
     }
 
     /** Out of arrows, and only one or two of them about: out with the sword, as the usual fight does it. */
@@ -730,32 +747,8 @@ public final class Endgame {
         }
         shut = health < (shut ? 0.9f : 0.6f) && canHeal();
         BlockPos hole = nest.above().relative(window);
-        Direction left = window.getClockWise();
-        Direction right = window.getCounterClockWise();
-        Direction back = window.getOpposite();
-        // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us)
-        for (BlockPos p : new BlockPos[]{nest.relative(window), hole, nest.relative(left), nest.above().relative(left), nest.relative(right), nest.above().relative(right),
-                nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2)}) {
-            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 40) {
-                stubborn.merge(p, 1, Integer::sum);
-                note = "builds the fort";
-                stopDrawing();
-                if (self.getBoundingBox().intersects(new AABB(p))) {
-                    motor.movePrecisely(middle); // (not where we stand ourselves)
-                    return true;
-                }
-                motor.stop();
-                int slot = Equipment.pillarBlockSlot(self);
-                if (slot >= 0 && ++buildTicks % 3 == 0) {
-                    Equipment.select(self, slot);
-                    if (!motor.placeBlockAt(p) && level().getBlockState(p.below()).canBeReplaced()) {
-                        motor.placeBlockAt(p.below()); // over the edge: something for it to stand on first
-                    }
-                }
-                if (slot >= 0) {
-                    return true;
-                }
-            }
+        if (walls(shut)) {
+            return true;
         }
         if (now % 400 == 0) {
             stubborn.clear();
@@ -806,6 +799,86 @@ public final class Endgame {
             return true;
         }
         return shoot(foe, now);
+    }
+
+    /** Two blocks high all round the nest and one over it, but for the window (with it when it is shut); true while a block is still to go up. */
+    private boolean walls(boolean shut) {
+        BlockPos hole = nest.above().relative(window);
+        Vec3 middle = Vec3.atBottomCenterOf(nest);
+        Direction left = window.getClockWise();
+        Direction right = window.getCounterClockWise();
+        Direction back = window.getOpposite();
+        // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us)
+        for (BlockPos p : new BlockPos[]{nest.relative(window), hole, nest.relative(left), nest.above().relative(left), nest.relative(right), nest.above().relative(right),
+                nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2)}) {
+            if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 40) {
+                stubborn.merge(p, 1, Integer::sum);
+                note = "builds the fort";
+                stopDrawing();
+                if (self.getBoundingBox().intersects(new AABB(p))) {
+                    motor.movePrecisely(middle); // (not where we stand ourselves)
+                    return true;
+                }
+                motor.stop();
+                int slot = Equipment.pillarBlockSlot(self);
+                if (slot >= 0 && ++buildTicks % 3 == 0) {
+                    Equipment.select(self, slot);
+                    if (!motor.placeBlockAt(p) && level().getBlockState(p.below()).canBeReplaced()) {
+                        motor.placeBlockAt(p.below()); // over the edge: something for it to stand on first
+                    }
+                }
+                if (slot >= 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Badly hurt with somebody after us on the way through the Nether: walled in where we stand until it is healed, as anybody would. */
+    private boolean needsCover() {
+        if (level().dimension() != Level.NETHER || stage == Stage.RODS || roof != null || !underWay()) {
+            return covered = false;
+        }
+        float health = self.getHealth() / self.getMaxHealth();
+        if (covered) {
+            return covered = health < 0.9f && canHeal();
+        }
+        return health < 0.5f && canHeal() && blocks() >= 10 && self.onGround() && !after(16, e -> true).isEmpty();
+    }
+
+    private boolean covered;
+
+    private boolean coverTick(long now) {
+        if (!covered) {
+            covered = true;
+            campHere(now, self.blockPosition().north());
+        }
+        note = "heals between four walls";
+        if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(nest)) > 0.6 && Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(nest)) < 1.5) {
+            motor.movePrecisely(Vec3.atBottomCenterOf(nest));
+        } else if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(nest)) >= 1.5) {
+            covered = false; // knocked out of it
+        } else if (!walls(true)) {
+            motor.stop();
+            stopDrawing();
+            eat();
+        }
+        return true;
+    }
+
+    /** Those who are after us, this near. */
+    private List<net.minecraft.world.entity.Mob> after(double radius, java.util.function.Predicate<net.minecraft.world.entity.Mob> which) {
+        return level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, self.getBoundingBox().inflate(radius), e -> e.isAlive() && e.getTarget() == self && which.test(e));
+    }
+
+    /** Only blazes and ghasts after us, on the way past: no fight with them on the brink of a lava sea (two of eight went into it), the shield up and on. */
+    private boolean passesBy() {
+        if (level().dimension() != Level.NETHER || stage != Stage.FORTRESS && stage != Stage.PEARLS && stage != Stage.GO_HOME) {
+            return false;
+        }
+        List<net.minecraft.world.entity.Mob> all = after(24, e -> !(e instanceof EnderMan));
+        return !all.isEmpty() && all.stream().allMatch(e -> e instanceof Blaze || e instanceof net.minecraft.world.entity.monster.Ghast || e.distanceTo(self) > 12);
     }
 
     /**

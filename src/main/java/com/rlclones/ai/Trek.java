@@ -294,6 +294,14 @@ public final class Trek {
             steps.clear();
             return false;
         }
+        BlockPos under = self.blockPosition().below();
+        if (self.isUnderWater() && !self.onGround() && blocks > 0) { // afloat it takes five times as long, more than there is air for: something to stand on
+            if (water(under)) {
+                put(under);
+                return false;
+            }
+            motor.dive();
+        }
         doing = "digs " + p.toShortString() + " " + level.getBlockState(p).getBlock().getDescriptionId();
         motor.stop();
         budget = Math.max(budget, 160 + 2 * Math.min(1000, digTicks.getOrDefault(level.getBlockState(p), 0)));
@@ -516,8 +524,8 @@ public final class Trek {
         }
         for (Direction d : Direction.values()) {
             BlockState by = state(p.relative(d));
-            if (by == null || !by.getFluidState().isEmpty() && d != Direction.DOWN) {
-                return NEVER; // lava or water behind it
+            if (by == null || !by.getFluidState().isEmpty() && d != Direction.DOWN && !(dived && by.getFluidState().is(FluidTags.WATER))) {
+                return NEVER; // lava or water behind it (under water already there is no other way out than through the wet rock)
             }
         }
         if (Bases.get(self.getServer()).nearest(level.dimension(), Vec3.atCenterOf(p), 8) != null) {
