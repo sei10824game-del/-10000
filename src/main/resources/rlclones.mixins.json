@@ -24,6 +24,7 @@
     "EntityDataReadMixin",
     "InventoryReadMixin",
     "CloneMenuMixin",
+    "CraftingGridMixin",
     "PathNeighbourMixin",
     "TargetingRangeMixin",
     "ChunkLookupMixin",
@@ -34,7 +35,13 @@
     "PlayerSaving",
     "CloneSavingMixin",
     "LocalMobCapMixin",
+    "ChunkCompanyMixin",
+    "MobRoom",
     "MobDespawnMixin",
+    "TemptedMixin",
+    "EntityLookupMixin",
+    "SpawnDistanceMixin",
+    "MobAtRestMixin",
     "CloneRecipeAdvancementMixin"
   ]
 }

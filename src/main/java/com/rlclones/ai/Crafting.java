@@ -130,11 +130,11 @@ public final class Crafting {
     }
 
     public boolean hasWork() {
-        // asked by this clone and by each clone watching it: worked out once a tick (again if the bag / its view changed)
+        // asked by this clone and by each clone watching it: worked out again if the bag changed, or half a second later (a table come in sight, a furnace done)
         long now = self.level().getGameTime();
         int inv = self.getInventory().getTimesChanged();
-        long seen = perception.lastUpdate();
-        if (now == workTick && inv == workInv && seen == workSeen && forcedTarget == workForced && workRecipeGeneration == recipeGeneration) {
+        long age = now - workTick;
+        if (age >= 0 && (age == 0 ? perception.lastUpdate() == workSeen : age < 10 && !workCached) && inv == workInv && forcedTarget == workForced && workRecipeGeneration == recipeGeneration) {
             return workCached;
         }
         workCached = plan(self) != null || smeltWork() || furnaceReady() || stationToPlace() != null || doneFurnace() != null;
@@ -142,7 +142,7 @@ public final class Crafting {
         workForced = forcedTarget;
         workTick = now;
         workInv = inv;
-        workSeen = seen;
+        workSeen = perception.lastUpdate();
         return workCached;
     }
 
@@ -1948,6 +1948,35 @@ public final class Crafting {
             // A player can always lay out an unknown recipe by hand; the book just saves the clicks.
             self.awardRecipes(List.<Recipe<?>>of(recipe));
         }
+        laying = recipe;
+        try {
+            layOut(menu, book);
+        } finally {
+            laying = null;
+        }
+        if (menu instanceof InventoryMenu) {
+            stage = 0;
+        } else {
+            // stay at the table for the next recipe if it also needs the table
+            CraftingRecipe next = plan(self);
+            if (next != null) {
+                recipe = next;
+            } else {
+                stage = 0;
+            }
+        }
+    }
+
+    /** The recipe being laid out just now: until it is all there nobody has to look through every recipe of the game for each thing put down (CraftingGridMixin). */
+    @Nullable
+    private CraftingRecipe laying;
+
+    @Nullable
+    public CraftingRecipe laying() {
+        return laying;
+    }
+
+    private void layOut(AbstractContainerMenu menu, RecipeBookMenu<?> book) {
         book.handlePlacement(false, recipe, self);
         ItemStack result = menu.getSlot(0).getItem();
         if (!result.isEmpty()) {
@@ -1962,15 +1991,6 @@ public final class Crafting {
         }
         if (menu instanceof InventoryMenu) {
             clearInventoryGrid();
-            stage = 0;
-        } else {
-            // stay at the table for the next recipe if it also needs the table
-            CraftingRecipe next = plan(self);
-            if (next != null) {
-                recipe = next;
-            } else {
-                stage = 0;
-            }
         }
     }
 

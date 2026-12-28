@@ -492,6 +492,10 @@ public final class Motor {
                 && (!walks || path != null && !path.isDone() && stuckCount == 0 && !lavaNear(self.blockPosition()));
     }
 
+    public boolean walks() {
+        return walks;
+    }
+
     /** One tick of the same again: the same walk, the same block, the same look. */
     public void goOn() {
         if (walks) {

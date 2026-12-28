@@ -9072,6 +9072,20 @@ public final class CloneGameTests {
         if (spawning.get()) {
             spawning.set(false, level.getServer()); // (the other tests rely on dark arenas staying free of monsters)
         }
+        if (soakLine("mobs") != null || soakLine("night") != null) { // what a crowd costs with monsters about (in the caves by day, everywhere by night)
+            spawning.set(true, level.getServer());
+        }
+        if (soakLine("night") != null) {
+            level.setDayTime(level.getDayTime() / 24000L * 24000L + 14000L);
+        }
+        java.util.Map<String, ClonePlayer> byName = new java.util.HashMap<>(); // (by name and one at a time it took as long as the thinking of fifty clones)
+        java.util.function.Function<String, ClonePlayer> find = n -> {
+            ClonePlayer c = byName.get(n);
+            if (c == null || c.isRemoved()) {
+                byName.put(n, c = manager(h).byName(n));
+            }
+            return c;
+        };
         // The game test server leaves both at 0: only the chunk a clone stands in would be alive (a boat in the next one stood still for good). 10 is what a real server has.
         level.getServer().getPlayerList().setViewDistance(10);
         level.getServer().getPlayerList().setSimulationDistance(10);
@@ -9121,7 +9135,7 @@ public final class CloneGameTests {
             try {
                 probe.tick(tick[0], names.size());
                 for (String n : names) {
-                    ClonePlayer live = manager(h).byName(n);
+                    ClonePlayer live = find.apply(n);
                     if (live != null && live.isAlive()) {
                         SoakProbe.hops(live, tick[0]);
                     }
@@ -9129,7 +9143,7 @@ public final class CloneGameTests {
                 if (tick[0] % 1200 == 0) {
                     int k = 0;
                     for (String n : names) {
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         if (live != null && live.isAlive()) {
                             soakAnimal(level, live, tick[0] / 1200 + k++);
                         }
@@ -9137,7 +9151,7 @@ public final class CloneGameTests {
                 }
                 if (tick[0] % 200 == 0) {
                     for (String n : names) {
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         if (live == null || !live.isAlive()) {
                             gone.putIfAbsent(n, tick[0]);
                             continue;
@@ -9179,7 +9193,7 @@ public final class CloneGameTests {
                     level.getServer().getPlayerList().setSimulationDistance(0);
                     for (String n : names) {
                         var m = first.getOrDefault(n, java.util.Map.of());
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         RLClones.LOGGER.info("SOAK-CLONE {} steps={} gone@{} | {}", n, m, gone.get(n), live == null ? "-" : soakBag(live) + " | " + Progression.describe(live)
                                 + " stairs=" + live.controller().stairs().stepsDug + "g" + live.controller().stairs().giveUps + "a" + live.controller().stairs().abandoned
                                 + " tunnel=" + live.controller().stairs().tunnelDug + " esc=" + live.controller().escapeStarts + " cd=" + live.controller().churnCooldowns
@@ -9191,7 +9205,7 @@ public final class CloneGameTests {
                     }
                     java.util.Map<String, Integer> escapes = new java.util.TreeMap<>();
                     for (String n : names) {
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         if (live != null) {
                             live.controller().escapeReasons.forEach((k, v) -> escapes.merge(k, v, Integer::sum));
                         }
@@ -9199,7 +9213,7 @@ public final class CloneGameTests {
                     java.util.Map<String, Integer> gate = new java.util.TreeMap<>();
                     java.util.Map<String, Integer> stairEnds = new java.util.TreeMap<>();
                     for (String n : names) {
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         if (live != null) {
                             live.controller().digGate.forEach((k, v) -> gate.merge(k, v, Integer::sum));
                             live.controller().stairs().ends.forEach((k, v) -> stairEnds.merge(k, v, Integer::sum));
@@ -9207,7 +9221,7 @@ public final class CloneGameTests {
                     }
                     int[] feat = new int[9]; // lava buckets, beds set, sites found, ore tips given/got, clones knowing a village
                     for (String n : names) {
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         if (live != null) {
                             var ctl = live.controller();
                             feat[0] += ctl.lavaScoop().scooped;
@@ -9260,7 +9274,7 @@ public final class CloneGameTests {
                     RLClones.LOGGER.info("SOAK-SUMMARY ticks={} clones={} gone={} full_diamond_armor={}/{} errors={} reached={}", total, names.size(), gone.size(), full, names.size(),
                             CloneManager.errors(), reached);
                     for (String n : names) {
-                        ClonePlayer live = manager(h).byName(n);
+                        ClonePlayer live = find.apply(n);
                         if (live != null) {
                             manager(h).remove(live, true, Component.literal("soak finished"));
                         }

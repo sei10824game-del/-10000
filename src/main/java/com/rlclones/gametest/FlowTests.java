@@ -338,4 +338,86 @@ public final class FlowTests {
         }
         return CloneGameTests.clone(h, 4.5, 7.5, -90f, false);
     }
+
+    /** Where another mob may come up is worked out the short way: the same answers as by the game's own rule, chunk for chunk. */
+    @GameTest(template = "arena", timeoutTicks = 40, batch = "mobcap")
+    public static void roomForMobsIsAsTheGameCountsIt(GameTestHelper h) {
+        java.util.List<ClonePlayer> all = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            ClonePlayer c = CloneGameTests.clone(h, 3.5 + i * 2, 7.5, 0f, false);
+            c.setPos(c.getX() + i * 90, c.getY() + 40, c.getZ() + i * 40);
+            all.add(c);
+        }
+        h.runAfterDelay(2, () -> {
+            var map = h.getLevel().getChunkSource().chunkMap;
+            var random = net.minecraft.util.RandomSource.create(5);
+            var counted = new net.minecraft.world.level.LocalMobCapCalculator(map);
+            var counts = new java.util.HashMap<net.minecraft.server.level.ServerPlayer, int[]>();
+            var middle = h.absolutePos(BlockPos.ZERO);
+            int yes = 0;
+            int no = 0;
+            for (int round = 0; round < 6; round++) {
+                for (int i = 0; i < 60; i++) {
+                    var kind = random.nextInt(3) == 0 ? net.minecraft.world.entity.MobCategory.CREATURE : net.minecraft.world.entity.MobCategory.MONSTER;
+                    var where = all.get(random.nextInt(4) * random.nextInt(2)).chunkPosition(); // (most of them round the first)
+                    counted.addMob(where, kind);
+                    map.getPlayersCloseForSpawning(where).forEach(p -> counts.computeIfAbsent(p, q -> new int[8])[kind.ordinal()]++);
+                }
+                for (int x = -14; x <= 26; x++) {
+                    for (int z = -14; z <= 18; z++) {
+                        var at = new net.minecraft.world.level.ChunkPos((middle.getX() >> 4) + x, (middle.getZ() >> 4) + z);
+                        for (var kind : java.util.List.of(net.minecraft.world.entity.MobCategory.MONSTER, net.minecraft.world.entity.MobCategory.CREATURE)) {
+                            boolean want = map.getPlayersCloseForSpawning(at).stream().anyMatch(p -> !counts.containsKey(p) || counts.get(p)[kind.ordinal()] < kind.getMaxInstancesPerChunk());
+                            h.assertTrue(counted.canSpawn(kind, at) == want, "round " + round + " " + kind + " at " + at + ": " + !want + ", by the game's rule " + want);
+                            if (want) {
+                                yes++;
+                            } else if (!map.getPlayersCloseForSpawning(at).isEmpty()) {
+                                no++;
+                            }
+                        }
+                    }
+                }
+            }
+            h.assertTrue(yes > 20 && no > 5, "both answers came up: " + yes + " / " + no);
+            finish(h, all.toArray(ClonePlayer[]::new));
+            h.succeed();
+        });
+    }
+
+    /** Who is in a box: the short way and the long way name the same ones in the same order (round x, y and z of zero too, where the order turns). */
+    @GameTest(template = "arena", timeoutTicks = 60, batch = "lookup")
+    public static void findsTheSameEntitiesTheShortWay(GameTestHelper h) {
+        var storage = new net.minecraft.world.level.entity.EntitySectionStorage<net.minecraft.world.entity.Entity>(net.minecraft.world.entity.Entity.class, key -> net.minecraft.world.level.entity.Visibility.TICKING);
+        var random = net.minecraft.util.RandomSource.create(7);
+        for (int i = 0; i < 3000; i++) {
+            var e = net.minecraft.world.entity.EntityType.ARMOR_STAND.create(h.getLevel());
+            int wide = i % 2 == 0 ? 90 : 900;
+            e.setPos((random.nextDouble() - 0.5) * wide, (random.nextDouble() - 0.4) * 120, (random.nextDouble() - 0.5) * wide);
+            storage.getOrCreateSection(net.minecraft.core.SectionPos.asLong(e.blockPosition())).add(e);
+        }
+        int found = 0;
+        for (int i = 0; i < 4000; i++) {
+            double x = (random.nextDouble() - 0.5) * (i % 2 == 0 ? 40 : 900);
+            double y = (random.nextDouble() - 0.4) * 120;
+            double z = (random.nextDouble() - 0.5) * (i % 2 == 0 ? 40 : 900);
+            var box = new net.minecraft.world.phys.AABB(x, y, z, x + random.nextDouble() * 30, y + random.nextDouble() * 20, z + random.nextDouble() * 30);
+            var got = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+            storage.getEntities(box, e -> {
+                got.add(e);
+                return net.minecraft.util.AbortableIterationConsumer.Continuation.CONTINUE;
+            });
+            // the long way: all sections in the order of their numbers
+            var want = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+            for (int sx = net.minecraft.core.SectionPos.posToSectionCoord(box.minX - 2); sx <= net.minecraft.core.SectionPos.posToSectionCoord(box.maxX + 2); sx++) {
+                int at = sx;
+                storage.getAllChunksWithExistingSections().longStream().filter(k -> net.minecraft.world.level.ChunkPos.getX(k) == at)
+                        .flatMap(storage::getExistingSectionPositionsInChunk).sorted().forEach(k ->
+                        storage.getSection(k).getEntities().filter(e -> e.getBoundingBox().intersects(box)).forEach(want::add));
+            }
+            h.assertTrue(got.equals(want), "box " + box + ": " + got.size() + " / " + want.size());
+            found += want.size();
+        }
+        h.assertTrue(found > 1000, "something was there to be found: " + found);
+        h.succeed();
+    }
 }

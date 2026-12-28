@@ -179,7 +179,7 @@ public final class Perception {
         // (what lies further out is a few ticks late in turning up; the entities themselves are read live)
         boolean full = range <= NEAR || updates++ % FAR_EVERY == 0;
         double reach = full ? range : NEAR;
-        java.util.function.Predicate<Entity> wanted = e -> e.isAlive() && !e.isSpectator()
+        java.util.function.Predicate<Entity> wanted = e -> e.distanceToSqr(eye) < (reach + 8) * (reach + 8) && e.isAlive() && !e.isSpectator()
                 && (e instanceof LivingEntity || e instanceof ItemEntity || e instanceof PrimedTnt || e instanceof net.minecraft.world.entity.AreaEffectCloud
                 || isRetrievable(e));
         candidates.clear();

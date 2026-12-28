@@ -64,8 +64,8 @@ public final class AgentWatcher {
 
     public void update(long now) {
         int watched = 0;
-        // (a clone learns from what it sees itself: fewer to watch, eight for up to 50 of us and two from 200 on, only when the server cannot keep up)
-        int most = com.rlclones.clone.CloneManager.pace() > 1 ? Math.max(2, Math.min(MAX_WATCHED, 400 / self.level().players().size())) : MAX_WATCHED;
+        // (a clone learns from what it sees itself: fewer to watch, eight for up to 50 of us, two at 200, one at 400, only when the server cannot keep up)
+        int most = com.rlclones.clone.CloneManager.pace() > 1 ? Math.max(1, Math.min(MAX_WATCHED, 400 / self.level().players().size())) : MAX_WATCHED;
         seen.clear();
         float weight = (float) Config.get(Config.IMITATION_WEIGHT, 0.8);
         for (Perception.Seen s : perception.visible()) {

@@ -692,14 +692,20 @@ public final class CloneController {
             return false;
         }
         return !com.rlclones.clone.Pace.thinks(now + self.getId(), pace)
-                && calm && !escaping && ("strategy".equals(idleWhy) || "mining-commit".equals(idleWhy)) && now - lastThreatSeen > 40 && now > alarmUntil
-                && option != null && option != Option.FIGHT && option != Option.FLEE && option != Option.HUNT
-                && self.hurtTime == 0 && self.isAlive() && !self.isOnFire() && self.onGround() && !self.isInWater() && !self.isInLava()
+                && calm && !escaping && CAN_WAIT.contains(idleWhy) && now - lastThreatSeen > 40 && now > alarmUntil
+                && option != null && option != Option.FIGHT && option != Option.FLEE
+                && (option != Option.HUNT || target != null && target.distanceToSqr(self) > 14) // (on the way to the prey; the kill is for the mind)
+                && self.hurtTime == 0 && self.isAlive() && !self.isOnFire()
+                && (self.onGround() || self.fallDistance < 1 && motor.walks()) // (half a walk is hops)
+                && (!self.isInWater() || motor.walks() && self.getAirSupply() > 100) && !self.isInLava()
                 && !self.isPassenger() && !self.isUsingItem() && !self.isCreative() && !ClonePlayer.playersFight()
                 && motor.steady(option == Option.REST || option == Option.FARM); // (those two count waiting in ticks, not in thoughts)
     }
 
-    /** No enemy in sight at the last look. */
+    /** What a clone may be busy with and go on without a thought: its plan, and the walk to a thing dropped or a block left over. */
+    private static final java.util.Set<String> CAN_WAIT = java.util.Set.of("strategy", "mining-commit", "item:dropReflex", "item:scaffoldCleanup", "item:strayBlockReflex");
+
+    /** No enemy near, and none after us, at the last look. */
     private boolean calm;
 
     private void tickInner() {
@@ -721,8 +727,8 @@ public final class CloneController {
             perception.update(now);
             calm = true;
             for (Perception.Seen seen : perception.visibleOthers()) {
-                if (seen.entity instanceof Mob m && Senses.isHostileTo(m, self)) {
-                    calm = false;
+                if (seen.entity instanceof Mob m && (m.distanceToSqr(self) < 32 * 32 || m.getTarget() == self) && Senses.isHostileTo(m, self)) {
+                    calm = false; // (what is further off is no reason to fight or flee yet)
                     break;
                 }
             }
@@ -929,7 +935,7 @@ public final class CloneController {
             if (reflexAt == null || self.position().distanceToSqr(reflexAt) > 4) {
                 reflexAt = self.position();
                 heldTicks = 0;
-            } else if (++heldTicks > 400) {
+            } else if ((heldTicks += passed) > 400) {
                 heldTicks = 0;
                 reflexRestUntil = now + 600; // it gets nowhere: the plan has its turn (two clones of a soak were held for twenty minutes by a drop behind ore)
             }
@@ -2566,7 +2572,7 @@ public final class CloneController {
                 return false;
             }
         }
-        if (++strayTicks > 300 || !level.getBlockState(strayBlock).is(net.minecraft.tags.BlockTags.PLANKS)) {
+        if ((strayTicks += passed) > 300 || !level.getBlockState(strayBlock).is(net.minecraft.tags.BlockTags.PLANKS)) {
             if (strayTicks > 300) {
                 strayIgnored.add(strayBlock);
             }
@@ -2619,10 +2625,15 @@ public final class CloneController {
     public int dropPickups;
 
     /** True while walking to an item within six blocks (up to three seconds each; one that cannot be reached is left for ten seconds). */
+    /** (Every 8 and every 4 ticks, or with the first thought after that.) */
+    private long oresLookedAt;
+    private long dropsLookedAt;
+
     private boolean dropReflex(long now) {
-        if (((now + self.getId()) & 3) != 0 && dropTarget < 0) {
+        if (((now + self.getId()) & 3) != 0 && now - dropsLookedAt < 4 && dropTarget < 0) {
             return false;
         }
+        dropsLookedAt = now;
         if (self.getInventory().getFreeSlot() < 0 || self.isUsingItem() || !self.onGround()) {
             dropTarget = -1;
             return false;
@@ -2639,7 +2650,7 @@ public final class CloneController {
             dropWalkTicks = 0;
         }
         if(dropWalkTicks>10 && motor.clearWorkObstruction(item.position().add(0,.2,0),null)) {dropWalkTicks++;return true;}
-        if (++dropWalkTicks > 160 || motor.stuckCount() > 4) {
+        if ((dropWalkTicks += passed) > 160 || motor.stuckCount() > 4) {
             dropIgnored.put(item.getId(), now + 2400);
             dropTarget = -1;
             return false;
@@ -5937,9 +5948,10 @@ public final class CloneController {
             return true;
         }
         if (reflexOre == null) {
-            if (((now + self.getId()) & 7) != 0 || self.onClimbable() || !self.onGround() || self.isInWater() || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            if (((now + self.getId()) & 7) != 0 && now - oresLookedAt < 8 || self.onClimbable() || !self.onGround() || self.isInWater() || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
                 return false;
             }
+            oresLookedAt = now;
             Vec3 eye = self.getEyePosition();
             double bestD = (Motor.BLOCK_REACH - 0.3) * (Motor.BLOCK_REACH - 0.3);
             for (var e : perception.blocks().entrySet()) {
@@ -6083,7 +6095,7 @@ public final class CloneController {
             scaffold.remove(top);
             return !scaffold.isEmpty();
         }
-        if (++cleanupTicks > 600 || top.distSqr(self.blockPosition()) > 40 * 40) {
+        if ((cleanupTicks += passed) > 600 || top.distSqr(self.blockPosition()) > 40 * 40) {
             traceHarvest("scaf-left" + top.toShortString());
             scaffold.clear();
             cleanupTicks = 0;
