@@ -850,7 +850,8 @@ public final class Endgame {
         if (covered) {
             return covered = health < 0.9f && canHeal();
         }
-        return health < 0.5f && canHeal() && blocks() >= 10 && self.onGround() && !after(16, e -> true).isEmpty();
+        return health < 0.5f && canHeal() && blocks() >= 10 && self.onGround()
+                && !after(16, e -> stage != Stage.PEARLS || !(e instanceof EnderMan) /* (from them up on a post: ten blocks of wall are ten blows) */).isEmpty();
     }
 
     private boolean covered;
@@ -954,6 +955,10 @@ public final class Endgame {
     @Nullable
     private BlockPos post;
     private int height;
+    /** Where the next one goes, on the way there. */
+    @Nullable
+    private BlockPos foot;
+    private int footTicks;
     /** The cell of the last hop, where the next block goes. */
     @Nullable
     private BlockPos hop;
@@ -983,14 +988,26 @@ public final class Endgame {
         if (post != null) {
             return postTick(man, angry, now);
         }
-        if (man != null && self.onGround() && blocks() >= 8 && (angry || self.getHealth() >= self.getMaxHealth() * 0.8f)) {
+        if (man != null && blocks() >= 8 && (angry || self.getHealth() >= self.getMaxHealth() * 0.8f)) {
+            if (!self.onGround() && !self.onClimbable() && !self.isInWater() && !self.isInLava()) {
+                return true; // land first (each hop on the way there it had thought of the forest again, and never arrived)
+            }
             BlockPos here = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ());
-            BlockPos foot = postPlace(here);
-            if (foot != null && !foot.equals(here) && trek.to(foot, 0.7) == Trek.Status.WORKING) {
-                note = "to a place for a post, " + foot.toShortString();
-                return true;
+            if (foot == null || footTicks++ > 100 || foot.distSqr(here) > 100) {
+                foot = postPlace(here);
+                footTicks = 0;
+            }
+            if (foot != null && !foot.equals(here)) {
+                if (angry && motor.withinReach(man) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+                    return strike(man); // a blow whenever the sword is ready, and on
+                }
+                if (trek.to(foot, 0.7) == Trek.Status.WORKING) {
+                    note = "to a place for a post, " + foot.toShortString();
+                    return true;
+                }
             }
             if (foot != null) {
+                foot = null;
                 post = here;
                 height = Math.max(2, postHeight(here));
                 hop = null;
@@ -1030,7 +1047,7 @@ public final class Endgame {
                 return 0;
             }
         }
-        for (int h = 2; h <= 4 && free(foot.above(h + 2)); h++) {
+        for (int h = 2; h <= 3 /* (from higher up the sword does not reach them) */ && free(foot.above(h + 2)); h++) {
             boolean reached = false;
             for (BlockPos p : BlockPos.betweenClosed(foot.offset(-1, h - 1, -1), foot.offset(1, h + 1, 1))) {
                 reached |= (p.getX() != foot.getX() || p.getZ() != foot.getZ()) && level().getBlockState(p.below()).blocksMotion() && free(p) && free(p.above()) && free(p.above(2));
@@ -1059,10 +1076,14 @@ public final class Endgame {
             cost += h - 2;
             int holes = 0;
             for (BlockPos q : BlockPos.betweenClosed(p.offset(-1, -1, -1), p.offset(1, -1, 1))) {
-                holes += level().getBlockState(q).blocksMotion() || level().getBlockState(q.below()).blocksMotion() ? 0 : level().getFluidState(q).isEmpty() ? 1 : 9;
+                int deep = 0;
+                while (deep < 5 && !level().getBlockState(q.below(deep)).blocksMotion()) {
+                    deep = level().getFluidState(q.below(deep)).isEmpty() ? deep + 1 : 9;
+                }
+                cost += deep > 1 ? 0.5 : 0;
+                holes += deep > 4 ? 1 : 0;
             }
-            cost += holes;
-            if (holes < 4 /* (never on a bridge: one blow in the middle of the hop, and down it goes) */ && cost < bestCost) {
+            if (holes < 3 /* (never on a bridge: one blow in the middle of the hop, and down it goes) */ && cost < bestCost) {
                 bestCost = cost;
                 best = p.immutable();
             }
@@ -1083,7 +1104,7 @@ public final class Endgame {
             return true;
         }
         if (!self.onGround() || self.getY() < post.getY() + height - 0.05) {
-            note = "up on a post, out of the endermen's reach";
+            note = "up on a post, " + after(32, e -> e instanceof EnderMan).size() + " after us";
             int slot = Equipment.pillarBlockSlot(self);
             if (slot < 0 || ++climbing > 100) {
                 post = null;

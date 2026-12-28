@@ -225,19 +225,56 @@ public final class EndgameTests {
     /** An enderman after it: up on a post of two blocks, where it cannot be hit, and down on it with the sword. */
     @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-trek")
     public static void fightsAnEndermanFromAPost(GameTestHelper h) {
+        enderman(h, 12, 14);
+    }
+
+    /** The same with the enderman at its throat already. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-trek")
+    public static void fightsAnEndermanThatIsUponIt(GameTestHelper h) {
+        enderman(h, 4, 8);
+    }
+
+    /** Two of them, one on each side. */
+    @GameTest(template = ARENA, timeoutTicks = 1600, batch = "endgame-trek")
+    public static void fightsTwoEndermen(GameTestHelper h) {
+        var other = h.spawn(net.minecraft.world.entity.EntityType.ENDERMAN, new BlockPos(7, 2, 9));
+        h.onEachTick(() -> {
+            if (other.isAlive() && h.getLevel().getNearestPlayer(h.absoluteVec(new Vec3(7.5, 2, 7.5)).x, h.absoluteVec(new Vec3(7.5, 2, 7.5)).y, h.absoluteVec(new Vec3(7.5, 2, 7.5)).z, 7, false) instanceof ClonePlayer c) {
+                keepIn(h, other);
+                other.setTarget(c);
+            }
+        });
+        enderman(h, 9, 6);
+    }
+
+    /** Gone off out of the box, from where it could not come back: in again. */
+    private static void keepIn(GameTestHelper h, net.minecraft.world.entity.Mob man) {
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        if (Math.abs(man.getX() - at.x) > 6.5 || Math.abs(man.getZ() - at.z) > 2.5 || Math.abs(man.getY() - at.y) > 7) {
+            Vec3 in = h.absoluteVec(new Vec3(12.5, 2, 7.5));
+            man.teleportTo(in.x, in.y, in.z);
+        }
+    }
+
+    private static void enderman(GameTestHelper h, int x, float health) {
         ClonePlayer c = corridor(h);
         kit(c);
-        var man = h.spawn(net.minecraft.world.entity.EntityType.ENDERMAN, new BlockPos(12, 2, 7));
+        var man = h.spawn(net.minecraft.world.entity.EntityType.ENDERMAN, new BlockPos(x, 2, 7));
         man.setPersistenceRequired();
+        Vec3 stand = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        if (x > 5 && x < 12) {
+            c.moveTo(stand.x, stand.y, stand.z);
+        }
         h.onEachTick(() -> {
             if (c.isAlive() && man.isAlive()) {
+                keepIn(h, man);
                 man.setTarget(c);
                 c.controller().endgame().huntEndermen(h.getLevel().getGameTime());
                 c.controller().motor().tick();
             }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(c.isAlive() && !man.isAlive() && c.getHealth() >= 14, "it is dead and we are well (" + c.getHealth() + ", the enderman " + man.getHealth() + " at "
+            h.assertTrue(c.isAlive() && !man.isAlive() && c.getHealth() >= health, "it is dead and we are well (" + c.getHealth() + ", the enderman " + man.getHealth() + " at "
                     + man.position().subtract(c.position()) + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
