@@ -41,6 +41,8 @@ public final class Ledge {
     private final Perception perception;
     private final Motor motor;
 
+    /** Those seen down there, and when. */
+    private final java.util.Map<LivingEntity, Long> known = new java.util.LinkedHashMap<>();
     private int quiet;
     private int waited;
     private long lastTick;
@@ -63,6 +65,7 @@ public final class Ledge {
     public Say tick(Entity target, long now) {
         if (now - lastTick > 40) {
             quiet = waited = 0;
+            known.clear();
         }
         if (!target.isAlive() || target.getY() > self.getY() - CLEAR || !self.onGround() || self.isInWater() || self.isPassenger() || now < alone) {
             return Say.NOTHING;
@@ -73,12 +76,19 @@ public final class Ledge {
                 continue;
             }
             if (e.getY() <= self.getY() - CLEAR) {
-                below.add(e);
+                known.put(e, now);
             } else if (e.distanceTo(self) < 6) {
                 debug = "one up here";
                 return Say.NOTHING; // that one first, the ordinary way
             }
         }
+        // (crouched on the brink one sees but the foremost of them: the others are still there, and heard)
+        for (net.minecraft.world.entity.Mob m : self.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, target.getBoundingBox().inflate(6, 3, 6),
+                m -> m.isAlive() && m.getY() <= self.getY() - CLEAR && Senses.isHostileTo(m, self))) {
+            known.put(m, now);
+        }
+        known.entrySet().removeIf(k -> now - k.getValue() > 600 || !k.getKey().isAlive() || k.getKey().getY() > self.getY() - CLEAR || k.getKey().distanceToSqr(target) > 144);
+        below.addAll(known.keySet());
         if (below.isEmpty()) {
             return Say.NOTHING;
         }
@@ -133,15 +143,15 @@ public final class Ledge {
             debug = "lets them come";
             return hold(target);
         }
+        if (lower(below)) {
+            debug = "digs down within reach";
+            return Say.HOLD;
+        }
         int ready = company(target);
-        if (ready >= need) {
+        if (ready >= need && motor.pathTo(target.position()) != null) {
             GOES.add(new Go(self.level().dimension(), target.position(), now + 160));
             debug = "down, all together: " + ready + " to " + below.size();
             motor.navigate(target.position(), 1.5, true);
-            return Say.HOLD;
-        }
-        if (lower(below)) {
-            debug = "digs down within reach";
             return Say.HOLD;
         }
         if (waited > PATIENCE) {
@@ -158,9 +168,15 @@ public final class Ledge {
         return shotAt == self.level().getGameTime();
     }
 
+    /** In sight on the brink: they gather at the foot of it. */
     private Say hold(Entity target) {
         motor.sneak(true);
-        motor.stop();
+        BlockPos brink = brink(target);
+        if (brink != null && Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(brink)) > 0.3) {
+            motor.movePrecisely(Vec3.atBottomCenterOf(brink));
+        } else {
+            motor.stop();
+        }
         motor.lookAt(target);
         return Say.HOLD;
     }
@@ -220,16 +236,60 @@ public final class Ledge {
         return best;
     }
 
-    /** They stand at the foot of it, and it is too high for the sword: a step down into our own floor. */
+    /** The cell on the brink nearest to them, up here; null when we stand on it or there is none. */
+    @org.jetbrains.annotations.Nullable
+    private BlockPos brink(Entity target) {
+        BlockPos feet = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ());
+        BlockPos best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-4, 0, -4), feet.offset(4, 0, 4))) {
+            double far = Motor.horizontalDistance(Vec3.atBottomCenterOf(p), target.position());
+            if (far < bestDistance && solid(p.below()) && free(p) && free(p.above()) && overDrop(p)) {
+                bestDistance = far;
+                best = p.immutable();
+            }
+        }
+        return best;
+    }
+
+    private boolean overDrop(BlockPos p) {
+        for (var d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos q = p.relative(d);
+            if (free(q) && free(q.above()) && free(q.below()) && free(q.below(2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** They stand at the foot of it, and it is too high for the sword: a step down into our own floor, on the brink. */
     private boolean lower(List<LivingEntity> below) {
-        BlockPos floor = BlockPos.containing(self.getX(), self.getY() - 0.2, self.getZ());
         double top = below.stream().mapToDouble(Entity::getY).max().orElse(self.getY());
-        if (self.getY() - top < 3.5 || self.getY() - top > 8 || !solid(floor.below()) || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)
-                || below.stream().noneMatch(e -> Motor.horizontalDistance(e.position(), self.position()) < 3) || !motor.canClearWorkBlock(floor)) {
+        BlockPos feet = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ()), floor = feet.below();
+        var state = self.level().getBlockState(floor);
+        Vec3 middle = Vec3.atBottomCenterOf(feet);
+        if (free(floor) && solid(floor.below()) && Motor.horizontalDistance(self.position(), middle) < 0.8 && self.getY() - top > 2.5) {
+            motor.movePrecisely(middle); // dug: in (not held up by the rim of the next block, as one is who crouches)
+            return true;
+        }
+        var bases = com.rlclones.clone.Bases.get(self.getServer());
+        if (self.getY() - top < 3.5 || self.getY() - top > 8 || !overDrop(feet) || !solid(floor.below()) || below.stream().noneMatch(e -> Motor.horizontalDistance(e.position(), self.position()) < 3)
+                || !Config.get(Config.ALLOW_BLOCK_BREAKING, true) || state.hasBlockEntity() || state.getDestroySpeed(self.level(), floor) < 0 || state.getDestroySpeed(self.level(), floor) > 5
+                || !Equipment.canHarvest(self, state) || bases.isStairTread(self.level().dimension(), floor) || bases.nearest(self.level().dimension(), self.position(), 8) != null) {
             return false;
         }
+        for (var d : net.minecraft.core.Direction.values()) {
+            if (!self.level().getFluidState(floor.relative(d)).isEmpty()) {
+                return false;
+            }
+        }
+        if (Motor.horizontalDistance(self.position(), middle) > 0.15) {
+            motor.sneak(true);
+            motor.movePrecisely(middle);
+            return true;
+        }
         motor.stop();
-        Equipment.select(self, Equipment.bestToolSlot(self, self.level().getBlockState(floor)));
+        Equipment.select(self, Equipment.bestToolSlot(self, state));
         motor.mine(floor);
         return true;
     }

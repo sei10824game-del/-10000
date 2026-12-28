@@ -101,4 +101,47 @@ public final class LedgeTests {
             finish(h, all.toArray(new ClonePlayer[0]));
         });
     }
+
+    /** Five blocks up the sword does not reach them: down through our own floor until it does, not into the middle of them. */
+    @GameTest(template = "arena", timeoutTicks = 2400, batch = "ledge")
+    public static void digsDownWithinReachOfThem(GameTestHelper h) {
+        List<Zombie> crowd = pit(h, 3, 9, false);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(0, 1, 3), new BlockPos(14, 11, 11))) {
+            boolean shell = p.getX() == 0 || p.getX() == 14 || p.getZ() == 3 || p.getZ() == 11 || p.getY() == 1 || p.getY() == 11;
+            h.setBlock(p, shell ? Blocks.BEDROCK : p.getX() <= 5 && p.getY() < 7 ? Blocks.STONE : Blocks.AIR);
+        }
+        ClonePlayer c = fighter(h, 7.5);
+        Vec3 up = h.absoluteVec(new Vec3(4.5, 7, 7.5));
+        c.teleportTo(up.x, up.y, up.z);
+        c.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        double floor = h.absoluteVec(new Vec3(0, 2, 0)).y;
+        h.onEachTick(() -> {
+            long left = crowd.stream().filter(Zombie::isAlive).count();
+            if (left > 1 && c.isAlive() && c.getY() < floor + 1.5) {
+                h.fail("among them, " + left + " left (hp " + c.getHealth() + ")");
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && crowd.stream().noneMatch(Zombie::isAlive), "all dead and we are not (" + c.isAlive() + ", " + c.getHealth() + " at " + (c.getY() - floor) + ", left "
+                    + crowd.stream().filter(Zombie::isAlive).map(z -> z.getHealth() + " at " + z.position().subtract(c.position())).toList() + ", " + c.controller().option() + " " + c.controller().ledge().debug + ")");
+            finish(h, c);
+        });
+    }
+
+    /** On the flat, an iron sword against three: back out of their reach while the sword is not ready, and in again (without that it had half its health left on the average, now four fifths). */
+    @GameTest(template = "arena", timeoutTicks = 1600, batch = "ledge")
+    public static void keepsThreeOfThemAtArmsLength(GameTestHelper h) {
+        List<Zombie> crowd = pit(h, 3, 11, false);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 2, 4), new BlockPos(5, 8, 10))) {
+            h.setBlock(p, Blocks.AIR);
+        }
+        ClonePlayer c = fighter(h, 7.5);
+        Vec3 at = h.absoluteVec(new Vec3(3.5, 2, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && crowd.stream().noneMatch(Zombie::isAlive), "all dead and we are not (" + c.getHealth() + ")");
+            h.assertTrue(c.controller().stepsBack > 0, "it stepped back out of their reach between the blows");
+            finish(h, c);
+        });
+    }
 }

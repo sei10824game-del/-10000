@@ -4004,8 +4004,50 @@ public final class CloneController {
         return null;
     }
 
+    /** Ticks in a row stepping back got us nowhere (a wall behind us). */
+    private int cornered;
+    /** Steps back between two blows (tests). */
+    public int stepsBack;
+
+    /**
+     * Our sword reaches three blocks, their fists one and a half: while it is not ready for a full blow yet, out of their reach; then the next one from as far as it goes.
+     * Not with the shield up, from shooters (they only gain by it) or from what is quicker than we are.
+     */
+    private boolean keepsOff(Entity t) {
+        if (option != Option.FIGHT || forcedAction != null || !self.onGround() || self.isInWater() || self.isUsingItem() || self.getAttackStrengthScale(0.5f) >= 0.85f
+                || action != CombatAction.APPROACH && action != CombatAction.ATTACK && action != CombatAction.SPRINT_ATTACK && action != CombatAction.HOLD
+                && action != CombatAction.STRAFE_LEFT && action != CombatAction.STRAFE_RIGHT) {
+            return false;
+        }
+        Vec3 away = Vec3.ZERO;
+        for (Perception.Seen s : Senses.threats(perception, self, now(), 4)) {
+            if (!ground.highUseful(s.entity) || s.entity instanceof LivingEntity e && e.isBaby()) {
+                return false;
+            }
+            double g = Senses.gap(self, s.entity);
+            if (g < 2.2) {
+                away = away.add(self.position().subtract(s.entity.position()).multiply(1, 0, 1).normalize().scale(2.4 - g));
+            }
+        }
+        if (away.lengthSqr() < 0.01) {
+            return false;
+        }
+        cornered = self.horizontalCollision || self.getDeltaMovement().horizontalDistanceSqr() < 0.0004 ? cornered + 1 : Math.max(0, cornered - 1);
+        if (cornered > 12) {
+            cornered = cornered > 40 ? 0 : cornered;
+            return false; // the back to the wall: the ordinary fight for a while
+        }
+        motor.moveToward(self.position().add(away.normalize().scale(2)));
+        motor.lookAt(t);
+        stepsBack++;
+        return true;
+    }
+
     private void executeAction() {
         Entity t = target;
+        if (keepsOff(t)) {
+            return;
+        }
         double gap = Senses.gap(self, t);
         // Horizontal movement alone cannot close the vertical gap to a fish below us.
         // Keep the learned combat action and the motor's normal air-supply safety check.
