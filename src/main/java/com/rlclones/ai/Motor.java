@@ -1212,12 +1212,8 @@ public final class Motor {
             mineDebug = "aim " + hit.getType() + " " + (hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().subtract(pos).toShortString()
                     + " " + level.getBlockState(hit.getBlockPos()) : "") + " from " + self.blockPosition().subtract(pos).toShortString()
                     + " yaw=" + (int) self.getYRot() + " pitch=" + (int) self.getXRot();
-            BlockPos before = hit.getBlockPos();
-            BlockState seen = level.getBlockState(before);
-            if (hit.getType() == HitResult.Type.BLOCK && seen.getDestroySpeed(level, before) == 0 && seen.getCollisionShape(level, before).isEmpty()
-                    && self.getBoundingBox().intersects(new AABB(before)) && self.mayInteract(level, before)) {
-                self.gameMode.destroyBlock(before); // a torch in our own cell: with the eyes in it every look ended there, and nothing was ever dug
-                self.swing(InteractionHand.MAIN_HAND);
+            if (hit.getType() == HitResult.Type.BLOCK && self.getBoundingBox().intersects(new AABB(hit.getBlockPos()))) {
+                pluck(hit.getBlockPos()); // a torch in our own cell: with the eyes in it every look ended there, and nothing was ever dug
             }
             return false;
         }
@@ -1488,7 +1484,22 @@ public final class Motor {
     /** The cell a block goes into when pillaring up from here: above the block that holds us, which on an edge is not the one below the middle of our feet. */
     public BlockPos pillarBase() {
         BlockPos feet = self.blockPosition();
-        return self.level().getBlockState(feet.below()).isAir() ? self.getOnPos().above() : feet;
+        BlockPos base = self.level().getBlockState(feet.below()).isAir() ? self.getOnPos().above() : feet;
+        if (!self.level().getBlockState(base).canBeReplaced()) {
+            pluck(base); // (no block goes where a torch stands: hop after hop for nothing)
+        }
+        return base;
+    }
+
+    /** A torch (a flower, a lever) in a cell of ours is taken out by hand. */
+    private boolean pluck(BlockPos p) {
+        BlockState st = self.level().getBlockState(p);
+        if (st.isAir() || st.getDestroySpeed(self.level(), p) != 0 || !st.getCollisionShape(self.level(), p).isEmpty() || st.hasBlockEntity()
+                || !Config.get(Config.ALLOW_BLOCK_BREAKING, true) || !self.mayInteract(self.level(), p) || !self.gameMode.destroyBlock(p)) {
+            return false;
+        }
+        self.swing(InteractionHand.MAIN_HAND);
+        return true;
     }
 
     /** Right-click the top face of {@code against} with the main hand item (e.g. placing a block on it). */
@@ -1924,6 +1935,7 @@ public final class Motor {
             hopDir = null;
         } else if (hopDir != null && moveDir == null && forward == 0 && strafe == 0) {
             moveDir = hopDir; // (many a mind walks only while its feet are on the ground: without a push in the air the hop came down where it began)
+            trackProgress(true);
         }
         boating.tick();
         ladderAssist();

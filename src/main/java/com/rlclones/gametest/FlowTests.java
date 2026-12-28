@@ -195,6 +195,26 @@ public final class FlowTests {
         });
     }
 
+    /** At the bottom of a shaft with a torch where the first block of the pillar goes: it is taken out, and up it goes. */
+    @GameTest(template = "arena", timeoutTicks = 500, batch = "flow")
+    public static void pillarsUpFromATorch(GameTestHelper h) {
+        room(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(5, 1, 5), new BlockPos(9, 4, 9))) {
+            h.setBlock(p, p.getX() == 7 && p.getZ() == 7 && p.getY() > 1 ? Blocks.AIR : Blocks.BEDROCK);
+        }
+        h.setBlock(new BlockPos(7, 2, 7), Blocks.TORCH);
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(h.relativeVec(c.position()).y > 3.9, "out of the shaft: " + h.relativeVec(c.position()) + " " + c.controller().escapeWhy);
+            finish(h, c);
+        });
+    }
+
     /** At the foot of a wall two high with the goal beyond it: hopping is no headway, however long it goes on. */
     @GameTest(template = "arena", timeoutTicks = 200, batch = "flow")
     public static void hoppingAtAWallIsNoHeadway(GameTestHelper h) {
