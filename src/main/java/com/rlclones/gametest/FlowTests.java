@@ -114,6 +114,66 @@ public final class FlowTests {
         mines(h, 8.5, 2, 7.5, new BlockPos(8, 2, 8), new BlockPos(8, 3, 8), new BlockPos(7, 2, 8));
     }
 
+    /** Aground in a boat, and with other things to do than to walk: it gets out (it sat there for good, looking straight ahead). */
+    private static void leavesTheBoat(GameTestHelper h, String option) {
+        room(h);
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        var boat = h.spawn(net.minecraft.world.entity.EntityType.BOAT, new BlockPos(7, 2, 7));
+        h.assertTrue(c.startRiding(boat, true), "in the boat");
+        c.controller().forcedOption = CloneGameTests.opt(option);
+        c.setAiEnabled(true);
+        h.runAtTickTime(200, () -> {
+            h.assertTrue(!c.isPassenger(), "still in the boat after ten seconds: " + c.controller().option() + " " + c.controller().motor().boating().state());
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 260, batch = "flow")
+    public static void leavesTheBoatToDigStairs(GameTestHelper h) {
+        leavesTheBoat(h, "STAIRS");
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 260, batch = "flow")
+    public static void leavesTheBoatToRest(GameTestHelper h) {
+        leavesTheBoat(h, "REST");
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 260, batch = "flow")
+    public static void leavesTheBoatToCraft(GameTestHelper h) {
+        leavesTheBoat(h, "CRAFT");
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 260, batch = "flow")
+    public static void leavesTheBoatToQuarry(GameTestHelper h) {
+        leavesTheBoat(h, "QUARRY");
+    }
+
+    /** In a gap one block high (the stream washes one in there), flat on the belly, a torch in the face: it digs itself free and stands. */
+    @GameTest(template = "arena", timeoutTicks = 260, batch = "flow")
+    public static void standsUpInALowGap(GameTestHelper h) {
+        room(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 2, 4), new BlockPos(13, 4, 10))) {
+            h.setBlock(p, p.getY() == 2 && p.getZ() == 7 && p.getX() >= 6 && p.getX() <= 8 ? Blocks.AIR : Blocks.STONE);
+        }
+        h.setBlock(new BlockPos(7, 2, 7), Blocks.TORCH);
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.setPose(net.minecraft.world.entity.Pose.SWIMMING);
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        h.runAtTickTime(5, () -> {
+            h.assertTrue(c.getPose() == net.minecraft.world.entity.Pose.SWIMMING, "flat on the belly: " + c.getPose());
+            c.setAiEnabled(true);
+        });
+        h.runAtTickTime(200, () -> {
+            h.assertTrue(c.getPose() == net.minecraft.world.entity.Pose.STANDING, "on its feet: " + c.getPose() + " " + c.controller().option() + " " + h.relativeVec(c.position()) + " " + c.controller().motor().mineDebug());
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** At the foot of a wall two high with the goal beyond it: hopping is no headway, however long it goes on. */
     @GameTest(template = "arena", timeoutTicks = 200, batch = "flow")
     public static void hoppingAtAWallIsNoHeadway(GameTestHelper h) {

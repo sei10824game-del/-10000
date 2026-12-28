@@ -67,10 +67,32 @@ public final class Boating {
     /**
      * Called by {@link Motor#navigate} every tick. Returns true when boating took care of the movement this tick.
      */
+    private long handledAt;
+
+    /**
+     * Every tick. Only {@link #handle} paddles and lands, and that is called by who walks somewhere: who took up something else in the boat (digging,
+     * crafting, resting) sat in it for good. After a second aground, three on the water (a meal is eaten in it), it gets out.
+     */
+    public void tick() {
+        if (self.getVehicle() instanceof Boat b && self.level().getGameTime() - handledAt > (b.isInWater() ? 60 : 20)) {
+            getOut(b);
+        }
+    }
+
+    private void getOut(Boat b) {
+        b.setPaddleState(false, false);
+        self.stopRiding();
+        boat = b;
+        state = State.BREAK;
+        iceTrip = false;
+        stateTicks = 0;
+    }
+
     /** Where each ride ended and why (diagnostics, tests). */
     public final StringBuilder tripLog = new StringBuilder();
 
     public boolean handle(Vec3 goal, double arrive) {
+        handledAt = self.level().getGameTime();
         if (cooldown > 0) {
             cooldown--;
         }
@@ -187,20 +209,15 @@ public final class Boating {
             if (tripLog.length() < 300) {
                 tripLog.append(String.format(java.util.Locale.ROOT, "[out %.1f,%.1f d%.1f %s]", b.getX(), b.getZ(), dist, stuck > 10 ? "stuck" : "there"));
             }
-            b.setPaddleState(false, false);
-            self.stopRiding();
-            boat = b;
-            state = State.BREAK;
             if(iceTrip)cooldown=80;
-            iceTrip=false;
-            stateTicks = 0;
+            getOut(b);
             return true;
         }
         return true;
     }
 
     private boolean breakBoat() {
-        if (++stateTicks > 120 || boat == null) {
+        if (++stateTicks > 120 || boat == null || boat.distanceTo(self) > 12 /* (left behind long ago) */) {
             state = State.NONE;
             return false;
         }

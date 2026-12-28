@@ -1209,6 +1209,13 @@ public final class Motor {
             mineDebug = "aim " + hit.getType() + " " + (hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().subtract(pos).toShortString()
                     + " " + level.getBlockState(hit.getBlockPos()) : "") + " from " + self.blockPosition().subtract(pos).toShortString()
                     + " yaw=" + (int) self.getYRot() + " pitch=" + (int) self.getXRot();
+            BlockPos before = hit.getBlockPos();
+            BlockState seen = level.getBlockState(before);
+            if (hit.getType() == HitResult.Type.BLOCK && seen.getDestroySpeed(level, before) == 0 && seen.getCollisionShape(level, before).isEmpty()
+                    && self.getBoundingBox().intersects(new AABB(before)) && self.mayInteract(level, before)) {
+                self.gameMode.destroyBlock(before); // a torch in our own cell: with the eyes in it every look ended there, and nothing was ever dug
+                self.swing(InteractionHand.MAIN_HAND);
+            }
             return false;
         }
         if (!self.mayInteract(level, pos) || self.blockActionRestricted(level, pos, self.gameMode.getGameModeForPlayer())) {
@@ -1910,6 +1917,7 @@ public final class Motor {
         if(breakingPos!=null && (lastMineCall>mineNow || lastMineCall<mineNow-1 || !self.isAlive() || self.isRemoved() || breakingLevel!=self.level()
                 || BlockClaims.takenByOther(self.level(),breakingPos,self.getUUID(),mineNow)))resetMining();
         keepIntent();
+        boating.tick();
         ladderAssist();
         flight();
         waterEscape();

@@ -2425,6 +2425,20 @@ public final class CloneController {
         return !st.isAir() && st.isSuffocating(level, p) && st.isCollisionShapeFullBlock(level, p);
     }
 
+    /** Flat on the belly in a gap one block high: the block that keeps us from standing up, or null. (Nothing else gets anywhere like that: paths are made for one who stands.) */
+    @javax.annotation.Nullable
+    private BlockPos lowCeiling() {
+        net.minecraft.world.phys.AABB up = self.getDimensions(net.minecraft.world.entity.Pose.STANDING).makeBoundingBox(self.position()).deflate(1.0E-3);
+        ServerLevel level = self.serverLevel();
+        for (BlockPos p : BlockPos.betweenClosed(BlockPos.containing(up.minX, self.getY() + 0.7, up.minZ), BlockPos.containing(up.maxX, up.maxY, up.maxZ))) {
+            var shape = level.getBlockState(p).getCollisionShape(level, p);
+            if (!shape.isEmpty() && shape.bounds().move(p).intersects(up)) {
+                return p.immutable();
+            }
+        }
+        return null;
+    }
+
     /**
      * Buried (gravel or sand came down on us): like a player - step out sideways where there is room, otherwise dig
      * the block out of the face, then the one at the feet, again as more comes down, until the head is free.
@@ -2434,8 +2448,9 @@ public final class CloneController {
             return false;
         }
         BlockPos feet = self.blockPosition();
-        BlockPos head = BlockPos.containing(self.getEyePosition());
-        boolean inHead = suffocates(head);
+        BlockPos low = self.getPose() == net.minecraft.world.entity.Pose.SWIMMING && !self.isUnderWater() ? lowCeiling() : null;
+        BlockPos head = low != null ? low : BlockPos.containing(self.getEyePosition());
+        boolean inHead = low != null || suffocates(head);
         boolean inFeet = !head.equals(feet) && suffocates(feet);
         if (!inHead && !inFeet) {
             if (self.isInWall()) {
