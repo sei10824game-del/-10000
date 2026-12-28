@@ -42,6 +42,7 @@ public final class Trek {
     private double near;
     private final ArrayDeque<BlockPos> steps = new ArrayDeque<>();
     private BlockPos from;
+    private boolean fallen;
     private int stepTicks;
     private int fails;
     private double best;
@@ -134,10 +135,13 @@ public final class Trek {
             return ++fails >= 6 ? Status.FAILED : Status.WORKING;
         }
         boolean above = feet.getX() == next.getX() && feet.getZ() == next.getZ() && feet.getY() > next.getY(); // (on the edge, about to drop)
+        if (!above && feet.getY() < next.getY() - 3 && !fallen) {
+            fallen = true;
+            com.rlclones.RLClones.LOGGER.info("TREK-FALL {} {} -> {} at {} {}", self.getGameProfile().getName(), from.toShortString(), next.toShortString(), feet.toShortString(), path);
+        } else if (self.onGround()) {
+            fallen = false;
+        }
         if ((self.onGround() || self.isInWater()) && !feet.equals(from) && !above && feet.distManhattan(next) > 3) {
-            if (feet.getY() < next.getY() - 3) {
-                com.rlclones.RLClones.LOGGER.info("TREK-FALL {} {} -> {} at {} {}", self.getGameProfile().getName(), from.toShortString(), next.toShortString(), feet.toShortString(), path);
-            }
             trouble = "off the way " + from.toShortString() + " -> " + next.toShortString() + " at " + feet.toShortString() + around(feet);
             steps.clear(); // pushed off the way
             return Status.WORKING;
@@ -150,6 +154,11 @@ public final class Trek {
     private int budget = 160;
     /** The last ticks along an edge, for the log when one falls all the same. */
     private final StringBuilder path = new StringBuilder();
+    /** On a bridge or a ledge over a deadly drop, in the middle of a step. */
+    public boolean onEdge() {
+        return edge && !steps.isEmpty() && self.onGround() && overDrop(self.blockPosition());
+    }
+
     /** A deadly drop beside this step: crouched, as nobody slips off an edge that way. */
     private boolean edge;
 
