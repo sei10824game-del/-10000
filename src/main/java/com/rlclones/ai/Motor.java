@@ -1315,7 +1315,7 @@ public final class Motor {
             return false; // tried long enough: just dig
         }
         BlockPos feet = self.blockPosition();
-        if (dryTicks == 1) {
+        if (dryTicks == 1 || drySpot != null && !self.level().getFluidState(drySpot).isEmpty()) { // (the water runs on)
             drySpot = drySpot(pos, feet);
         }
         BlockPos best = drySpot;
@@ -1342,9 +1342,9 @@ public final class Motor {
         Vec3 target = Vec3.atCenterOf(pos);
         BlockPos best = null;
         double bestD = 1e9;
-        for (int dx = -3; dx <= 3; dx++) {
+        for (int dx = -4; dx <= 4; dx++) {
             for (int dy = -1; dy <= 2; dy++) {
-                for (int dz = -3; dz <= 3; dz++) {
+                for (int dz = -4; dz <= 4; dz++) {
                     BlockPos c = feet.offset(dx, dy, dz);
                     if (c.equals(pos) || c.above().equals(pos) || !level.getBlockState(c.below()).isFaceSturdy(level, c.below(), Direction.UP)
                             || !level.getBlockState(c).getCollisionShape(level, c).isEmpty() || !level.getBlockState(c.above()).getCollisionShape(level, c.above()).isEmpty()
@@ -1361,7 +1361,8 @@ public final class Motor {
             }
         }
         // (one behind the very wall we dig in is none: four seconds of pushing against it)
-        return best != null && pathTo(Vec3.atBottomCenterOf(best)) != null ? best : null;
+        Path way = best == null ? null : pathTo(Vec3.atBottomCenterOf(best));
+        return way != null && way.getNodeCount() <= Math.sqrt(bestD) + 3 ? best : null;
     }
 
     private static final double[][] FACE_POINTS = {{0, 0, 0}, {0, 0.45, 0}, {0.45, 0, 0}, {-0.45, 0, 0}, {0, 0, 0.45}, {0, 0, -0.45}, {0, -0.45, 0}};

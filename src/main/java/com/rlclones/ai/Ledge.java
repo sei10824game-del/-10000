@@ -118,7 +118,7 @@ public final class Ledge {
             }
         }
         if (victim != null) {
-            quiet = 0;
+            quiet = waited = 0;
             debug = "hits from the edge";
             motor.sneak(true);
             if (best > 0.04) {
@@ -186,7 +186,8 @@ public final class Ledge {
         int n = 0;
         for (Player p : self.level().players()) {
             if (p == self || p instanceof ClonePlayer c && c.isAiEnabled() && c.isAlive() && Senses.isAllyOf(c, self) && c.getHealth() >= c.getMaxHealth() * 0.5f
-                    && c.distanceToSqr(target) < 256 && c.controller().option() == Option.FIGHT) {
+                    && c.distanceToSqr(target) < 256 && c.controller().option() == Option.FIGHT
+                    && c.controller().target() != null && c.controller().target().distanceToSqr(target) < 100 /* (not one with a fight of its own behind the next wall) */) {
                 n++;
             }
         }
