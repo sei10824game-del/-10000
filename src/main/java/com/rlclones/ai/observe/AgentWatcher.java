@@ -76,11 +76,12 @@ public final class AgentWatcher {
                 continue; // the learning link: what it does, it has taught our common brain itself (each onlooker would teach it the same thing once more)
             }
             // (visible is nearest first: in a crowd of hundreds the nearest few are the ones worth learning from. A human is watched wherever he stands)
-            if (agent instanceof com.rlclones.clone.ClonePlayer && ++watched > most) {
+            // Those already watched are watched on: in a melee the nearest eight change every time, and a new one tells nothing until two seconds later.
+            Trace t = traces.get(agent.getUUID());
+            if (agent instanceof com.rlclones.clone.ClonePlayer && (t == null ? traces.size() >= most : ++watched > most)) {
                 continue;
             }
             seen.add(agent.getUUID());
-            Trace t = traces.get(agent.getUUID());
             if (t == null) {
                 t = new Trace();
                 t.tick = now;

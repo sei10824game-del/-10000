@@ -490,8 +490,8 @@ public final class Senses {
         int threat = threatLevel(observer, agent, brain, now);
         boolean items = queries.items();
         boolean resource = queries.logs() || queries.ores();
-        boolean ally = nearestAlly(observer, agent, observerSelf, now, 48) != null
-                || (observerSelf != agent && observerSelf.distanceTo(agent) < 48);
+        boolean ally = observerSelf != agent && observerSelf.distanceTo(agent) < 48
+                || nearestAlly(observer, agent, observerSelf, now, 48) != null;
         boolean animals = queries.animals();
         return StrategyState.encode(hp, food, threat, queries.food(), items, resource, ally, isDark(agent), Equipment.isArmed(agent), animals);
     }
@@ -525,7 +525,7 @@ public final class Senses {
             mask |= Option.HUNT.bit();
         }
         // never while swimming: a crafting table cannot be put on water
-        boolean craft = agent.onGround() && !agent.isInWater() && (agent instanceof com.rlclones.clone.ClonePlayer c ? c.controller().crafting().hasWork()
+        boolean craft = agent.onGround() && !agent.isInWater() && (agent instanceof com.rlclones.clone.ClonePlayer c ? c.controller().crafting().hasWork(agent == observerSelf ? 0 : 40)
                 : agent instanceof ServerPlayer sp && Crafting.plan(sp) != null);
         if (craft) {
             mask |= Option.CRAFT.bit();

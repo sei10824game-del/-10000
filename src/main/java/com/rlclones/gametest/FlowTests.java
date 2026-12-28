@@ -236,4 +236,34 @@ public final class FlowTests {
             h.succeed();
         });
     }
+
+    /** No way to the goal: not searched for over and over from the same spot; but once the wall is open, gone through soon. */
+    @GameTest(template = "arena", timeoutTicks = 500, batch = "vainway")
+    public static void asksSeldomForAWayThatIsNotThere(GameTestHelper h) {
+        room(h);
+        for (int z = 0; z <= 14; z++) {
+            for (int y = 2; y <= 6; y++) {
+                h.setBlock(new BlockPos(9, y, z), Blocks.BEDROCK);
+            }
+        }
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, -90f, false);
+        Vec3 goal = h.absoluteVec(new Vec3(12.5, 2, 7.5));
+        int[] before = {0};
+        h.onEachTick(() -> {
+            c.controller().motor().navigate(goal, 1.0, false);
+            c.controller().motor().tick();
+        });
+        h.runAtTickTime(40, () -> before[0] = com.rlclones.ai.Motor.pathsComputed);
+        h.runAtTickTime(240, () -> {
+            int asked = com.rlclones.ai.Motor.pathsComputed - before[0];
+            h.assertTrue(asked <= 8, "searches in ten seconds: " + asked);
+            h.setBlock(new BlockPos(9, 2, 5), Blocks.AIR);
+            h.setBlock(new BlockPos(9, 3, 5), Blocks.AIR);
+            h.runAfterDelay(140, () -> {
+                h.assertTrue(c.position().distanceTo(goal) < 2.5, "through the opening: " + h.relativeVec(c.position()) + " " + c.controller().motor().debug());
+                finish(h, c);
+                h.succeed();
+            });
+        });
+    }
 }

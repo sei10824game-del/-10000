@@ -123,6 +123,12 @@ public final class Crafting {
     @Nullable
     private Item workForced;
 
+    /** For the onlookers: an answer up to {@code old} ticks old will do. */
+    public boolean hasWork(int old) {
+        long age = self.level().getGameTime() - workTick;
+        return age >= 0 && age < old ? workCached : hasWork();
+    }
+
     public boolean hasWork() {
         // asked by this clone and by each clone watching it: worked out once a tick (again if the bag / its view changed)
         long now = self.level().getGameTime();

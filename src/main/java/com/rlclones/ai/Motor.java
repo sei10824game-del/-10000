@@ -116,6 +116,17 @@ public final class Motor {
     private int failedPaths;
     @Nullable
     private BlockPos failedFrom;
+    /** Where we stood when the way found led nowhere; the next search waits until we or the goal have moved, a block was dug or laid by us, or two seconds. */
+    private BlockPos vainFrom;
+    private static final int VAIN_WAIT = 40;
+
+    /** Our own hands changed the world: a way may be there now. */
+    private void wayMayHaveOpened() {
+        if (vainFrom != null) {
+            vainFrom = null;
+            repathTimer = 0;
+        }
+    }
     private Vec3 progressAnchor;
     private double footing;
     private Vec3 roundAnchor;
@@ -640,6 +651,10 @@ public final class Motor {
             else repathTimer--;
         }
         boolean goalMoved = pathGoal == null || pathGoal.distanceToSqr(goal) > 4.0;
+        if (vainFrom != null && repathTimer <= VAIN_WAIT - 10 && (goalMoved || vainFrom.distManhattan(self.blockPosition()) > 2)) {
+            vainFrom = null;
+            repathTimer = 0;
+        }
         if ((path == null || path.isDone() || goalMoved) && repathTimer <= 0 && (self.onGround() || self.isInWater())) {
             long pp = Prof.t();
             path = computePath(goal, arrive);
@@ -650,7 +665,10 @@ public final class Motor {
                     : path == null ? 1 : 0;
             failedFrom = path == null ? here : null;
             pathGoal = goal;
-            repathTimer = path == null ? 20 << Math.max(0, failedPaths - 1) : 10;
+            // A way that ends where we already stand: asked for anew every half second, these were six tenths of all the time spent on ways.
+            boolean vain = path != null && !path.canReach() && path.getEndNode() != null && path.getEndNode().asBlockPos().distManhattan(here) <= 2;
+            vainFrom = vain ? here : null;
+            repathTimer = path == null ? 20 << Math.max(0, failedPaths - 1) : vain ? VAIN_WAIT : 10;
         }
         Vec3 steer = goal;
         if (path != null && !path.isDone() && !(self.isInWater() && !path.canReach())) { // (in open water: straight for the goal)
@@ -947,7 +965,9 @@ public final class Motor {
                     jump(); // never hop forward at a deadly edge
                 }
                 path = null;
-                repathTimer = 0;
+                if (vainFrom == null) {
+                    repathTimer = 0;
+                }
             } else {
                 stuckCount = 0;
             }
@@ -1260,6 +1280,7 @@ public final class Motor {
         if (breakProgress >= 1.0F) {
             level.destroyBlockProgress(self.getId(), pos, -1);
             self.gameMode.destroyBlock(pos);
+            wayMayHaveOpened();
             boolean removed = level.getBlockState(pos).isAir() || !level.getBlockState(pos).is(state.getBlock());
             if (removed && self instanceof com.rlclones.clone.ClonePlayer clone && clone.controller() != null)
                 clone.controller().onConfirmedMining(state, pos);
@@ -1448,6 +1469,7 @@ public final class Motor {
             }
             lookAt(hitVec);
             self.resetLastActionTime();
+            wayMayHaveOpened();
             InteractionResult r = self.gameMode.useItemOn(self, level, self.getMainHandItem(), InteractionHand.MAIN_HAND,
                     new BlockHitResult(hitVec, face, support, false));
             if (r.consumesAction()) {
@@ -1473,6 +1495,7 @@ public final class Motor {
         self.setYHeadRot(yaw);
         self.setXRot(Mth.clamp(pitch, -89f, 89f));
         self.resetLastActionTime();
+        wayMayHaveOpened();
         InteractionResult r = self.gameMode.useItemOn(self, self.level(), self.getMainHandItem(), InteractionHand.MAIN_HAND,
                 new BlockHitResult(hit, face, against, false));
         if (r.consumesAction()) {
@@ -1511,6 +1534,7 @@ public final class Motor {
         ItemStack stack = self.getMainHandItem();
         BlockHitResult hit = new BlockHitResult(new Vec3(against.getX() + 0.5, against.getY() + 1.0, against.getZ() + 0.5), Direction.UP, against, false);
         self.resetLastActionTime();
+        wayMayHaveOpened();
         InteractionResult r = self.gameMode.useItemOn(self, self.level(), stack, InteractionHand.MAIN_HAND, hit);
         if (r.consumesAction()) {
             self.swing(InteractionHand.MAIN_HAND);
