@@ -6610,7 +6610,7 @@ public final class CloneGameTests {
 
     // ------------------------------------------------------------------ AC round 10
 
-    private static com.rlclones.ai.strategy.Option opt(String name) {
+    static com.rlclones.ai.strategy.Option opt(String name) {
         return com.rlclones.ai.strategy.Option.valueOf(name);
     }
 
@@ -6634,7 +6634,7 @@ public final class CloneGameTests {
     }
 
     /** The clone has seen these blocks already (what it would notice in its first look round anyway). */
-    private static void seen(GameTestHelper h, ClonePlayer c, BlockPos... rel) {
+    static void seen(GameTestHelper h, ClonePlayer c, BlockPos... rel) {
         for (BlockPos p : rel) {
             c.controller().perception().noteBlock(h.absolutePos(p));
         }
@@ -9120,6 +9120,12 @@ public final class CloneGameTests {
             tick[0]++;
             try {
                 probe.tick(tick[0], names.size());
+                for (String n : names) {
+                    ClonePlayer live = manager(h).byName(n);
+                    if (live != null && live.isAlive()) {
+                        SoakProbe.hops(live, tick[0]);
+                    }
+                }
                 if (tick[0] % 1200 == 0) {
                     int k = 0;
                     for (String n : names) {

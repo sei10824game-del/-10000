@@ -190,7 +190,6 @@ public final class Endgame {
         return now >= restUntil && stage() != Stage.NONE;
     }
 
-    /** There is something to do in the Nether: no going home after a look round. */
     /** Down for diamonds: once begun nothing of the rest (the furnace, the chest, the trees) calls it back up. */
     public boolean digs() {
         Stage s = stage();
@@ -998,10 +997,11 @@ public final class Endgame {
                     return true;
                 }
             }
-            if (foot != null) {
-                foot = null;
+            int high = foot == null ? 0 : postHeight(here);
+            foot = null; // (there, or no way to it: another one next time)
+            if (high > 0) {
                 post = here;
-                height = Math.max(2, postHeight(here));
+                height = high;
                 hop = null;
                 climbing = postTicks = idle = 0;
                 trek.reset();

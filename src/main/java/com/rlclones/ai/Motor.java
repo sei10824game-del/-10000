@@ -117,6 +117,9 @@ public final class Motor {
     @Nullable
     private BlockPos failedFrom;
     private Vec3 progressAnchor;
+    private double footing;
+    private Vec3 roundAnchor;
+    private int rounds;
     private int progressTimer;
     private int stuckCount;
 
@@ -754,6 +757,7 @@ public final class Motor {
         stuckCount = 0;
         progressAnchor = null;
         progressTimer = 0;
+        roundAnchor = null;
     }
 
     /** The path finder found no way to the goal just now (a gap, a wall): a known jump may be taken without waiting to get stuck. */
@@ -914,16 +918,27 @@ public final class Motor {
         if (!moving) {
             return;
         }
+        boolean climbing = self.onClimbable() || self.isInWater();
         if (progressAnchor == null) {
             progressAnchor = self.position();
             progressTimer = 0;
+            footing = self.getY();
+        }
+        if (self.onGround() || climbing) {
+            footing = self.getY(); // (the height last stood at: measured from the top of a hop the landing was "a block further", and who hopped at a wall was never stuck)
         }
         if (++progressTimer >= 20) {
             // hopping against a wall is no progress: only ground covered counts (or height gained on a ladder / swimming)
-            boolean climbing = self.onClimbable() || self.isInWater();
-            double moved = climbing ? self.position().distanceTo(progressAnchor) : horizontalDistance(self.position(), progressAnchor)
-                    + (self.onGround() ? Math.max(0, Math.abs(self.getY() - progressAnchor.y) - 0.4) : 0);
-            if (moved < 0.5) {
+            Vec3 stands = new Vec3(self.getX(), footing, self.getZ());
+            double moved = climbing ? self.position().distanceTo(progressAnchor) : horizontalDistance(stands, progressAnchor)
+                    + Math.max(0, Math.abs(footing - progressAnchor.y) - 0.4);
+            if (roundAnchor == null || stands.distanceTo(roundAnchor) > 1.5 || lastGoal == null || stands.distanceTo(lastGoal) < 2.5) {
+                roundAnchor = stands;
+                rounds = 0;
+            } else {
+                rounds++; // up a step and down it again, to and fro: for five seconds no further from the spot
+            }
+            if (moved < 0.5 || rounds >= 5) {
                 stuckCount++;
                 if (!atEdge && !noHop) {
                     jump(); // never hop forward at a deadly edge
@@ -933,7 +948,7 @@ public final class Motor {
             } else {
                 stuckCount = 0;
             }
-            progressAnchor = self.position();
+            progressAnchor = stands;
             progressTimer = 0;
         }
     }
@@ -1223,6 +1238,9 @@ public final class Motor {
         }
         mineStep = progress;
         lastProgressAt = lastMineCall;
+        if (mineStand == null) {
+            mineStand = self.position();
+        }
         if (instant || self.tickCount % 4 == 0) {
             self.swing(InteractionHand.MAIN_HAND);
         }
@@ -1270,6 +1288,16 @@ public final class Motor {
     }
 
     private int dryTicks;
+    private BlockPos drySpot;
+    /** Where we stood when we began on this block. */
+    private Vec3 mineStand;
+
+    /** Water one can stand in with the head out: who digs there stands (afloat digging is five times slower, and every hop was carried off by the stream). */
+    private boolean wading() {
+        BlockPos feet = BlockPos.containing(self.getX(), self.getY() + 0.01, self.getZ());
+        BlockPos floor = water(feet) ? feet : feet.below();
+        return !water(floor.above()) && self.level().getBlockState(floor.below()).isFaceSturdy(self.level(), floor.below(), Direction.UP);
+    }
 
     /**
      * R-22: digging in water is 5x slower, afloat another 5x. Step to a dry spot in reach of {@code pos} (solid floor, feet and
@@ -1280,8 +1308,31 @@ public final class Motor {
         if (++dryTicks > 80) {
             return false; // tried long enough: just dig
         }
-        ServerLevel level = self.serverLevel();
         BlockPos feet = self.blockPosition();
+        if (dryTicks == 1) {
+            drySpot = drySpot(pos, feet);
+        }
+        BlockPos best = drySpot;
+        if (best != null) {
+            moveToward(Vec3.atBottomCenterOf(best));
+            if (best.getY() > feet.getY()) {
+                jump();
+            }
+            return true;
+        }
+        if (wading() || !self.onGround() && !water(feet.above(2))) {
+            return false; // head out of it with a floor under us, or at the surface with nothing under: dig
+        }
+        if (!self.onGround()) {
+            dive(); // (down to stand on something, but not past the end of the breath)
+            return true;
+        }
+        return false;
+    }
+
+    @javax.annotation.Nullable
+    private BlockPos drySpot(BlockPos pos, BlockPos feet) {
+        ServerLevel level = self.serverLevel();
         Vec3 target = Vec3.atCenterOf(pos);
         BlockPos best = null;
         double bestD = 1e9;
@@ -1303,21 +1354,8 @@ public final class Motor {
                 }
             }
         }
-        if (best != null) {
-            moveToward(Vec3.atBottomCenterOf(best));
-            if (best.getY() > feet.getY()) {
-                jump();
-            }
-            return true;
-        }
-        if (!self.onGround() && !water(feet.above(2))) {
-            return false; // at the surface with nothing under: dig
-        }
-        if (!self.onGround()) {
-            dive(); // (down to stand on something, but not past the end of the breath)
-            return true;
-        }
-        return false;
+        // (one behind the very wall we dig in is none: four seconds of pushing against it)
+        return best != null && pathTo(Vec3.atBottomCenterOf(best)) != null ? best : null;
     }
 
     private static final double[][] FACE_POINTS = {{0, 0, 0}, {0, 0.45, 0}, {0.45, 0, 0}, {-0.45, 0, 0}, {0, 0, 0.45}, {0, 0, -0.45}, {0, -0.45, 0}};
@@ -1339,6 +1377,7 @@ public final class Motor {
 
     public void resetMining() {
         dryTicks = 0;
+        mineStand = null;
         if (breakingPos != null && breakingLevel!=null) {
             if(breakStage>=0)breakingLevel.destroyBlockProgress(self.getId(),breakingPos,-1);
             BlockClaims.releaseActive(breakingLevel,breakingPos,self.getUUID());
@@ -1905,6 +1944,10 @@ public final class Motor {
         self.setYHeadRot(newYaw);
         self.setXRot(newPitch);
 
+        boolean wades = self.isInWater() && breakingPos != null && self.level().getGameTime() - lastMineCall <= 1 && wading();
+        if (wades && mineStand != null && moveDir == null && forward == 0 && strafe == 0 && horizontalDistance(self.position(), mineStand) > 0.15) {
+            moveToward(mineStand); // the stream carries us off: against it
+        }
         // movement relative to the new facing
         float zza = forward;
         float xxa = strafe;
@@ -2004,7 +2047,7 @@ public final class Motor {
                 jump = false;
                 self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
                 dives++;
-            } else {
+            } else if (!wades) {
                 // swim: keep the head above the surface; with forward input this also climbs out onto a ledge
                 jump = true;
             }

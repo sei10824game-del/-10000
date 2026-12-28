@@ -66,7 +66,52 @@ final class SoakProbe {
                 cc.crafting().debug(), cc.expedition().debug(), cc.motor().debug(), cc.motor().mineDebug, around(c, at));
     }
 
+    private static final class Hops {
+        net.minecraft.world.phys.Vec3 at;
+        int since, hops;
+        double far;
+        boolean stood;
+        final StringBuilder way = new StringBuilder();
+    }
+
+    private static final java.util.Map<String, Hops> HOPS = new java.util.HashMap<>();
+    private static final java.util.Map<String, Integer> HOPPED = new java.util.TreeMap<>();
+    private static final java.util.Set<String> HOP_TOLD = new java.util.HashSet<>();
+
+    /** Every tick per clone: five hops and more in five seconds and not a block further, dry on the ground: a step it does not get up. */
+    static void hops(com.rlclones.clone.ClonePlayer c, int tick) {
+        String name = c.getGameProfile().getName();
+        Hops s = HOPS.get(name);
+        if (s == null || tick - s.since >= 100 || c.isInWater() || c.onClimbable()) {
+            var cc = c.controller();
+            if (s != null && tick - s.since == 100 && s.hops >= 5 && s.far < 0.9 && Math.abs(c.getY() - s.at.y) < 1.9 /* (not one that builds itself up) */ && !c.isInWater() && !c.onClimbable()) {
+                String why = cc.option() + "/" + cc.idleWhy;
+                HOPPED.merge(why, 100, Integer::sum);
+                if (HOP_TOLD.add(name + why + c.blockPosition())) {
+                    com.rlclones.RLClones.LOGGER.info("SOAK-HOPS t={} {} at {} hops={} far={} opt={} yaw={} sneak={} brakes={} edge={} | motor {} | esc={} stairs={} | {}\n{}", tick, name, c.position(), s.hops, round(s.far), why, (int) c.getYRot(),
+                            c.isShiftKeyDown(), cc.motor().hazardBrakes, cc.motor().edgeSneaks, cc.motor().debug(), cc.escapeStarts, cc.stairs().debug, cc.stairs().recent, around(c, c.blockPosition()) + "\nWAY " + s.way);
+                }
+            }
+            s = new Hops();
+            s.at = c.position();
+            s.since = tick;
+            HOPS.put(name, s);
+        }
+        s.far = Math.max(s.far, com.rlclones.ai.Motor.horizontalDistance(c.position(), s.at));
+        if (s.stood && !c.onGround() && c.getDeltaMovement().y > 0.2) {
+            s.hops++;
+        }
+        s.stood = c.onGround();
+        if ((tick - s.since) % 5 == 0) {
+            s.way.append(String.format(java.util.Locale.ROOT, " %.2f,%.2f,%.2f%s%s[%s]", c.getX() % 100, c.getY(), c.getZ() % 100, c.onGround() ? "g" : "", c.horizontalCollision ? "w" : "", c.controller().motor().mineDebug));
+        }
+    }
+
     static void stoodSummary() {
+        com.rlclones.RLClones.LOGGER.info("SOAK-HOPPEDTICKS (ticks spent hopping on the spot) {}", HOPPED);
+        HOPS.clear();
+        HOPPED.clear();
+        HOP_TOLD.clear();
         com.rlclones.RLClones.LOGGER.info("SOAK-STOODTICKS (ticks spent on one spot beyond two minutes) {}", STOOD_TICKS);
         STOOD.clear();
         STOOD_TICKS.clear();
