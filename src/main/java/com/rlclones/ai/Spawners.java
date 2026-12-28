@@ -201,6 +201,11 @@ public final class Spawners {
                 && self.getFoodData().getFoodLevel() >= 10 && slotOf(Items.TORCH) >= 0;
     }
 
+    /** Blazes come out of this one: where the rods are from, so nobody lights it or digs it away (four hunts of six ended with the cage broken by a hunter). */
+    static boolean ofBlazes(@javax.annotation.Nullable net.minecraft.world.level.block.entity.BlockEntity e) {
+        return e instanceof SpawnerBlockEntity s && s.saveWithoutMetadata().getCompound("SpawnData").getCompound("entity").getString("id").equals("minecraft:blaze");
+    }
+
     @javax.annotation.Nullable
     private BlockPos find() {
         BlockPos c = self.blockPosition();
@@ -208,7 +213,7 @@ public final class Spawners {
         for (SpawnerBlockEntity s : cages(level(), c, 17)) {
             BlockPos p = s.getBlockPos();
             if (Math.abs(p.getX() - c.getX()) <= 12 && Math.abs(p.getZ() - c.getZ()) <= 12 && Math.abs(p.getY() - c.getY()) <= 5
-                    && level().getBlockState(p).is(Blocks.SPAWNER) && !HANDLED.contains(p.asLong()) && (!open || sees(p))) {
+                    && level().getBlockState(p).is(Blocks.SPAWNER) && !HANDLED.contains(p.asLong()) && (!open || sees(p)) && !ofBlazes(s)) {
                 return p.immutable();
             }
         }

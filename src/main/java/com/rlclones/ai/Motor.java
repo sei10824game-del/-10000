@@ -1205,6 +1205,10 @@ public final class Motor {
         }
         ServerLevel level = self.serverLevel();
         BlockState state = level.getBlockState(pos);
+        if (state.is(net.minecraft.world.level.block.Blocks.SPAWNER) && Spawners.ofBlazes(level.getBlockEntity(pos))) {
+            mineDebug = "a cage of blazes is kept";
+            return false;
+        }
         boolean repairingTread = !stairWork && self.getServer() != null && isTread(pos);
         if (repairingTread && (!clearingWork && !state.is(net.minecraftforge.common.Tags.Blocks.ORES)
                 || !Config.get(Config.ALLOW_BLOCK_PLACING, true) || Equipment.pillarBlockSlot(self) < 0

@@ -125,6 +125,37 @@ public final class PackTests {
         });
     }
 
+    /** The cage the blaze rods come from is not dug away, whatever for; another one is. */
+    @GameTest(template = "arena", timeoutTicks = 700, batch = "cage3")
+    public static void keepsTheCageOfBlazes(GameTestHelper h) {
+        BlockPos[] cages = {new BlockPos(7, 2, 9), new BlockPos(7, 2, 5)};
+        EntityType<?>[] kinds = {EntityType.BLAZE, EntityType.ZOMBIE};
+        for (int i = 0; i < 2; i++) {
+            h.setBlock(cages[i], Blocks.SPAWNER);
+            var cage = (net.minecraft.world.level.block.entity.SpawnerBlockEntity) h.getBlockEntity(cages[i]);
+            cage.setEntityId(kinds[i], h.getLevel().random);
+            var tag = cage.saveWithoutMetadata();
+            tag.putShort("RequiredPlayerRange", (short) 0); // (nobody comes out)
+            cage.load(tag);
+        }
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
+        boolean[] gone = {false};
+        h.onEachTick(() -> {
+            if (c.isAlive()) {
+                gone[0] |= h.getTick() > 200 && h.getBlockState(cages[1]).isAir();
+                c.controller().motor().mine(h.absolutePos(cages[h.getTick() > 200 ? 1 : 0]));
+                c.controller().motor().tick();
+            }
+        });
+        h.runAtTickTime(600, () -> {
+            h.assertTrue(gone[0], "the one of zombies is dug away");
+            h.assertTrue(h.getBlockState(cages[0]).is(Blocks.SPAWNER), "the one of blazes is still there");
+            CloneGameTests.finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** The weapon goes by who is in front of it: Smite for the undead, the better blade for the rest, an axe where a shield is up. */
     @GameTest(template = "arena", timeoutTicks = 60, batch = "weapon")
     public static void takesTheWeaponThatFitsTheEnemy(GameTestHelper h) {

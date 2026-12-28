@@ -537,8 +537,7 @@ public final class Endgame {
                     continue;
                 }
                 for (var e : chunk.getBlockEntities().entrySet()) {
-                    if (e.getValue() instanceof SpawnerBlockEntity s && e.getKey().distSqr(me) < bestSpawner
-                            && s.saveWithoutMetadata().getCompound("SpawnData").getCompound("entity").getString("id").equals("minecraft:blaze")) {
+                    if (e.getValue() instanceof SpawnerBlockEntity && e.getKey().distSqr(me) < bestSpawner && Spawners.ofBlazes(e.getValue())) {
                         bestSpawner = e.getKey().distSqr(me);
                         spawner = e.getKey().immutable();
                     }
@@ -840,6 +839,10 @@ public final class Endgame {
             note = "heals behind the shut window";
             stopDrawing();
             eat();
+            return true;
+        }
+        if (level().getBlockState(hole).is(Blocks.SPAWNER)) {
+            window = window.getClockWise(); // (not through the cage itself)
             return true;
         }
         if (!level().getBlockState(hole).getCollisionShape(level(), hole).isEmpty()) {
