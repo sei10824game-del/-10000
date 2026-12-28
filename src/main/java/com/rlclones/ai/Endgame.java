@@ -949,6 +949,7 @@ public final class Endgame {
     /** Where the next roof goes up. */
     @Nullable
     private BlockPos level;
+    private int levelTicks;
     @Nullable
     private EnderMan stared;
     private int stares;
@@ -977,8 +978,9 @@ public final class Endgame {
             BlockPos here = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ());
             if (!angry && level == null) {
                 level = levelGround(here);
+                levelTicks = 0;
             }
-            if (!angry && !here.equals(level) && trek.to(level, 0.9) == Trek.Status.WORKING) {
+            if (!angry && !here.equals(level) && ++levelTicks < 300 /* (else right here) */ && trek.to(level, 0.9) == Trek.Status.WORKING) {
                 note = "to level ground for a roof, " + level.toShortString();
                 return true;
             }
@@ -1683,9 +1685,18 @@ public final class Endgame {
 
     /** Netherrack to build with, from the walls round about. */
     private boolean moreBlocks() {
-        if (blocks() >= (gathering ? 64 : 20) || !self.onGround()) {
+        long now = level().getGameTime();
+        int have = blocks();
+        if (have >= (gathering ? 64 : 20) || !self.onGround() || now < quarryRest) {
             gathering = false;
             return false;
+        }
+        if (!gathering || have > quarried) {
+            quarried = have;
+            quarrySince = now;
+        } else if (now - quarrySince > 400) {
+            quarryRest = now + 2400; // nothing comes of it here
+            trek.reset();
         }
         gathering = true;
         BlockPos feet = self.blockPosition();
@@ -1698,7 +1709,7 @@ public final class Endgame {
                 if (wet) {
                     continue;
                 }
-                note = "digs netherrack to build with";
+                note = "digs netherrack to build with (" + motor.mineDebug() + ", " + (p.getX() - feet.getX()) + " " + (p.getY() - feet.getY()) + " " + (p.getZ() - feet.getZ()) + ")";
                 motor.stop();
                 Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(p)));
                 motor.mine(p);
@@ -1720,6 +1731,9 @@ public final class Endgame {
     @Nullable
     private BlockPos quarry;
     private int quarryTicks;
+    private int quarried;
+    private long quarrySince;
+    private long quarryRest;
 
     private double gap(Entity e) {
         Vec3 from = self.getEyePosition();

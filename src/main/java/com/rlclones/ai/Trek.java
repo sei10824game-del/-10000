@@ -94,7 +94,7 @@ public final class Trek {
             return Status.ARRIVED;
         }
         if (steps.isEmpty()) {
-            if (!self.onGround() && !self.isInWater()) {
+            if (!self.onGround() && !self.isInWater() && !self.onClimbable() /* (in the vines nobody ever lands) */) {
                 return Status.WORKING; // land first
             }
             if (!plan(feet)) {
