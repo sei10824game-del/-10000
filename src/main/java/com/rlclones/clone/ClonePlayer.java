@@ -224,6 +224,20 @@ public class ClonePlayer extends ServerPlayer {
         }
     }
 
+    @Override
+    public void makeStuckInBlock(net.minecraft.world.level.block.state.BlockState state, Vec3 speed) {
+        super.makeStuckInBlock(state, speed);
+        com.rlclones.ai.util.Sticky.felt(state.getBlock(), speed);
+        caughtAt = level().getGameTime();
+    }
+
+    private long caughtAt = Long.MIN_VALUE / 2;
+
+    /** Held fast by a web or the like just now. */
+    public boolean caught() {
+        return level().getGameTime() - caughtAt <= 1;
+    }
+
     public boolean isAiEnabled() {
         return aiEnabled;
     }

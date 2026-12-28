@@ -959,7 +959,8 @@ public final class Motor {
             } else {
                 rounds++; // up a step and down it again, to and fro: for five seconds no further from the spot
             }
-            if (moved < 0.5 || rounds >= 5) {
+            boolean held = self instanceof com.rlclones.clone.ClonePlayer clone && clone.caught(); // (in a web half a block a second is good going)
+            if (moved < (held ? 0.2 : 0.5) || rounds >= (held ? 15 : 5)) {
                 stuckCount++;
                 if (!atEdge && !noHop) {
                     jump(); // never hop forward at a deadly edge

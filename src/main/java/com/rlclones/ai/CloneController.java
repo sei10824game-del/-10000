@@ -823,7 +823,7 @@ public final class CloneController {
         boolean quietMeal = option == Option.EAT && self.isUsingItem() && self.getUseItem().isEdible()
                 && !threatened && !escaping;
         boolean cloudBusy = !escaping && effects.tick(now, threatened); // effects on us learned; bad lingering clouds left
-        boolean itemBusy = by("buriedReflex", buriedReflex(now) || doorBreath.tick(now) || pits.tick(now, option) || (!quietMeal && persona.tick(now, option, threatened)) || cloudBusy || tellReflex(now) || consumables.tick(now, threatened, option == Option.FIGHT ? target : null));
+        boolean itemBusy = by("buriedReflex", buriedReflex(now) || webReflex(now) || doorBreath.tick(now) || pits.tick(now, option) || (!quietMeal && persona.tick(now, option, threatened)) || cloudBusy || tellReflex(now) || consumables.tick(now, threatened, option == Option.FIGHT ? target : null));
         if (!itemBusy && !escaping && option != Option.FIGHT) itemBusy = by("sizeTactics", sizeTactics.recover(now));
         if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && !threatened) itemBusy = by("tunnelBarricade", tunnelBarricade.recover(now));
         if (!itemBusy && !escaping && option == Option.FIGHT) itemBusy = by("anchorAttack", anchorAttack.tick(target, now));
@@ -2448,6 +2448,39 @@ public final class CloneController {
      * Buried (gravel or sand came down on us): like a player - step out sideways where there is room, otherwise dig
      * the block out of the face, then the one at the feet, again as more comes down, until the head is free.
      */
+    /** Webs cut from inside (tests, soak). */
+    public int websCut;
+
+    /** Caught in a web: with a sword or shears it is gone in half a second. (By hand it takes twenty: then rather on through it, three seconds.) */
+    public boolean webReflex(long now) {
+        if (!self.caught() || self.isCreative() || self.isPassenger() || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            return false;
+        }
+        ServerLevel level = self.serverLevel();
+        BlockPos web = null;
+        for (BlockPos p : BlockPos.betweenClosed(BlockPos.containing(self.getX() - 0.29, self.getY() + 0.01, self.getZ() - 0.29), BlockPos.containing(self.getX() + 0.29, self.getY() + self.getBbHeight(), self.getZ() + 0.29))) {
+            if (com.rlclones.ai.util.Sticky.is(level.getBlockState(p).getBlock()) && self.mayInteract(level, p)
+                    && (web == null || p.distToCenterSqr(self.getEyePosition()) < web.distToCenterSqr(self.getEyePosition()))) {
+                web = p.immutable();
+            }
+        }
+        if (web == null || option == Option.FIGHT && target != null && self.getAttackStrengthScale(0.5f) >= 0.9f && motor.withinReach(target) && !Motor.red(target)) {
+            return false; // (first the blow that is ready)
+        }
+        BlockState st = level.getBlockState(web);
+        int tool = Equipment.bestToolSlot(self, st);
+        float speed = tool < 0 ? 1 : self.getInventory().items.get(tool).getDestroySpeed(st);
+        if (st.getDestroySpeed(level, web) < 0 || st.getDestroySpeed(level, web) * 30 / speed > 40 || tool < 0 && st.requiresCorrectToolForDrops()) {
+            return false;
+        }
+        Equipment.select(self, tool);
+        motor.stop();
+        if (motor.mine(web)) {
+            websCut++;
+        }
+        return true;
+    }
+
     private boolean buriedReflex(long now) {
         if (self.isCreative() || self.isSpectator() || self.isPassenger()) {
             return false;

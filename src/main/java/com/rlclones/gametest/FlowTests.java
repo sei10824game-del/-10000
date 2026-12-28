@@ -266,4 +266,76 @@ public final class FlowTests {
             });
         });
     }
+
+    /** Webs fill a passage: with a sword cut through, three of them in a few seconds. Wading through them took ten. */
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "webs1")
+    public static void cutsItsWayThroughWebs(GameTestHelper h) {
+        ClonePlayer c = webs(h, true);
+        c.getInventory().add(new ItemStack(Items.STONE_SWORD));
+        Vec3 goal = h.absoluteVec(new Vec3(12.5, 2, 7.5));
+        h.onEachTick(() -> {
+            if (!c.controller().webReflex(h.getLevel().getGameTime())) {
+                c.controller().motor().navigate(goal, 1.0, false);
+            }
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.position().distanceTo(goal) < 1.6, "through the webs: " + h.relativeVec(c.position()) + " cut " + c.controller().websCut + " " + c.controller().motor().debug());
+            h.assertTrue(h.getTick() < 150 && c.controller().websCut >= 2, "quickly: " + h.getTick() + " ticks, cut " + c.controller().websCut);
+            finish(h, c);
+        });
+    }
+
+    /** Webs in the straight way, but room beside them: round them, never caught. */
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "webs2")
+    public static void walksRoundWebs(GameTestHelper h) {
+        ClonePlayer c = webs(h, false);
+        Vec3 goal = h.absoluteVec(new Vec3(12.5, 2, 7.5));
+        boolean[] caught = {false};
+        h.onEachTick(() -> {
+            caught[0] |= c.caught();
+            c.controller().motor().navigate(goal, 1.0, false);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.position().distanceTo(goal) < 1.6, "there: " + h.relativeVec(c.position()) + " " + c.controller().motor().debug());
+            h.assertTrue(!caught[0], "without touching one");
+            finish(h, c);
+        });
+    }
+
+    /** With bare hands and no way round: on through it, slowly, and not to and fro. */
+    @GameTest(template = "arena", timeoutTicks = 700, batch = "webs3")
+    public static void wadesThroughWebsWithBareHands(GameTestHelper h) {
+        ClonePlayer c = webs(h, true);
+        Vec3 goal = h.absoluteVec(new Vec3(12.5, 2, 7.5));
+        h.onEachTick(() -> {
+            if (!c.controller().webReflex(h.getLevel().getGameTime())) {
+                c.controller().motor().navigate(goal, 1.0, false);
+            }
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.position().distanceTo(goal) < 1.6, "through the webs: " + h.relativeVec(c.position()) + " " + c.controller().motor().debug());
+            com.rlclones.RLClones.LOGGER.info("WEBS by hand t{}", h.getTick());
+            finish(h, c);
+        });
+    }
+
+    private static ClonePlayer webs(GameTestHelper h, boolean passage) {
+        room(h);
+        for (int x = 7; x <= 9; x++) {
+            for (int z = 1; z <= 13; z++) {
+                for (int y = 2; y <= 4; y++) {
+                    boolean way = z == 7;
+                    if (way && y < 4) {
+                        h.setBlock(new BlockPos(x, y, z), Blocks.COBWEB);
+                    } else if (passage) {
+                        h.setBlock(new BlockPos(x, y, z), Blocks.BEDROCK);
+                    }
+                }
+            }
+        }
+        return CloneGameTests.clone(h, 4.5, 7.5, -90f, false);
+    }
 }
