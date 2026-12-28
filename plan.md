@@ -1227,4 +1227,4 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
 - 軽量化: 行けない所への探し直しが経路探索の時間の約6割だった → `Motor.vainFrom`(自分か目的地が動く・自分で掘る/置く・2秒 のどれかまで待つ)。テスト `FlowTests.asksSeldom…`。
 - 軽量化2(400体): 重かったのは全プレイヤーの総当たりと、世界の幅いっぱいを見る検索。`EntityLookupMixin`(小さい箱は区画を直接引く)、`ChunkCompanyMixin`+`LocalMobCapMixin`(湧き上限)、`TemptedMixin` `MobDespawnMixin` `SpawnDistanceMixin`、`MobAtRestMixin`(止まったモブ)、`CraftingGridMixin`(手作業クラフトの全レシピ検索)。`Pace` は5段まで、考えずに続ける場面は `goesOn`。
   - 測定は自然湧きを入れて行う: `soak.flag` に `mobs`(昼)か `night`。湧きを切った測定では上の半分が見えない。
-  - 結果(CPU ms/tick、2コアずつ並べて): 夜 直す前300体 81.7 / 直した後400体 76.1。昼 58.8 / 60.3(2回平均)。残りは平らで、突出した所はない。
+  - 結果(CPU ms/tick、2コアずつ並べて): いずれも2回平均で、夜 直す前300体 76.3 / 直した後400体 76.0。昼 58.8 / 60.3。残りは平らで、突出した所はない。
