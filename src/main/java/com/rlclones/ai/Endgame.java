@@ -108,7 +108,7 @@ public final class Endgame {
     /** The last pickaxe is gone, or the good one is all there is. */
     public boolean needsPickaxe() {
         int pick = Progression.pickLevel(self);
-        return pick < 0 || pick == 2 && count(Items.DIAMOND) >= 3 || Equipment.wantsStonePickaxe(self);
+        return pick < 1 || pick == 2 && count(Items.DIAMOND) >= 3 || Equipment.wantsStonePickaxe(self);
     }
 
     private int blocks() {
@@ -151,12 +151,15 @@ public final class Endgame {
             if (eyes + powder < EYES) {
                 return spawner != null ? Stage.RODS : Stage.FORTRESS;
             }
-            return eyes + pearls < EYES ? Stage.PEARLS : Stage.GO_HOME;
+            return eyes + pearls < EYES && (forest != null || restocked && (stage != Stage.PEARLS || stageTicks < 24000)) ? Stage.PEARLS : Stage.GO_HOME; // (the rods are brought home first when no warped forest was seen)
         }
         if (dim != Level.OVERWORLD) {
             return Stage.NONE;
         }
         int pick = Progression.pickLevel(self);
+        if (pick < 1 && (stage == Stage.IRON || stage == Stage.DIAMONDS) && Crafting.makeable(self, Items.STONE_PICKAXE)) {
+            return stage; // (worn out down there: another one of the stone all round, not the long way up)
+        }
         Stage dig = pick == 2 && count(Items.DIAMOND) < 3 ? Stage.DIAMONDS
                 : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
         if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || stage == Stage.IRON && dig == Stage.DIAMONDS && !spentForDig() || lacksForDig().isEmpty())) {
@@ -199,11 +202,15 @@ public final class Endgame {
         if (now < craftRest || holdsGround() || !needsPickaxe() || !self.controller().crafting().toolsPending()) {
             return false;
         }
-        craftRest = now + 600;
+        craftRest = now + (Progression.pickLevel(self) < 1 ? 100 : 600);
         return true;
     }
 
+    /** Counted out for the dragon: not to be given away as samples. */
+    static final Set<Item> PRECIOUS = Set.of(Items.BLAZE_ROD, Items.BLAZE_POWDER, Items.ENDER_PEARL, Items.ENDER_EYE, Items.DIAMOND);
     private long craftRest;
+    /** Home once with the rods: the next trip is for the pearls. */
+    private boolean restocked;
 
     public boolean staysInNether() {
         Stage s = stage();
@@ -215,6 +222,7 @@ public final class Endgame {
     }
 
     public void onDimensionChanged() {
+        restocked = level().dimension() == Level.OVERWORLD ? count(Items.BLAZE_ROD) + count(Items.BLAZE_POWDER) > 0 : restocked;
         dry = 0;
         trek.reset();
         spawner = null;
@@ -632,6 +640,10 @@ public final class Endgame {
     private boolean swordTurn() {
         return count(Items.ARROW) == 0 && self.getHealth() >= self.getMaxHealth() * (nest == null ? 0.6f : 0.85f)
                 && level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive).size() <= 2;
+    }
+
+    public boolean onBrink() {
+        return stage != Stage.NONE && trek.beside();
     }
 
     /** An enderman is after us, and there are the blocks for a roof. */

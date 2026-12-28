@@ -188,6 +188,11 @@ public final class Trek {
         return edge && !steps.isEmpty() && self.onGround() && overDrop(self.blockPosition());
     }
 
+    /** The same, also in the middle of a hop. */
+    public boolean beside() {
+        return edge && !steps.isEmpty();
+    }
+
     /** A deadly drop beside this step: crouched, as nobody slips off an edge that way. */
     private boolean edge;
 

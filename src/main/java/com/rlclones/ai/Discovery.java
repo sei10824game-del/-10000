@@ -442,7 +442,7 @@ public final class Discovery {
         var inv = self.getInventory();
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
-            if (!s.isEmpty() && keyOf(s).equals(key) && s.getCount() >= 2) {
+            if (!s.isEmpty() && keyOf(s).equals(key) && s.getCount() >= 2 && !Endgame.PRECIOUS.contains(s.getItem())) {
                 Vec3 to = other.getEyePosition().subtract(self.getEyePosition());
                 float yaw = (float) Math.toDegrees(Mth.atan2(to.z, to.x)) - 90.0F;
                 self.setYRot(yaw);

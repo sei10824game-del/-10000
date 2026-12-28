@@ -299,4 +299,17 @@ public class ClonePlayer extends ServerPlayer {
     public Component getTabListDisplayName() {
         return Component.literal("[AI] ").withStyle(ChatFormatting.AQUA).append(Component.literal(getGameProfile().getName()).withStyle(ChatFormatting.WHITE));
     }
+
+    /** Clones do not shove one another off a bridge or a ledge (soak: one with eight blaze rods in the bag went into the lava sea, a friend beside it on the bridge). */
+    @Override
+    public void push(net.minecraft.world.entity.Entity by) {
+        if (by instanceof ClonePlayer c && (onBrink() || c.onBrink())) {
+            return;
+        }
+        super.push(by);
+    }
+
+    private boolean onBrink() {
+        return controller() != null && controller().endgame().onBrink();
+    }
 }
