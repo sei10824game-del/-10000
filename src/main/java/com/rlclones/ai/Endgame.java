@@ -285,7 +285,7 @@ public final class Endgame {
         if (passesBy() && self.onGround() && ward()) {
             return true;
         }
-        if (trek.onEdge() && roof == null) {
+        if (trek.onEdge() && post == null) {
             var foe = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, self.getBoundingBox().inflate(10, 3, 10), e -> e.isAlive() && e.getTarget() == self && !(e instanceof net.minecraft.world.entity.FlyingMob)));
             Direction to = foe == null ? null : Direction.getNearest(foe.getX() - self.getX(), 0, foe.getZ() - self.getZ());
             BlockPos behind = foe == null || to == trek.heading() ? null : self.blockPosition().relative(to);
@@ -313,7 +313,7 @@ public final class Endgame {
             case GO_NETHER, GO_HOME -> portalTick(now);
             case FORTRESS -> fortressTick(now);
             case RODS -> rodsTick(now);
-            case PEARLS -> pearlsTick(now);
+            case PEARLS -> huntEndermen(now);
             case STRONGHOLD -> searchTick(now);
             case FRAMES -> framesTick();
             case GO_END -> endPortalTick(now);
@@ -648,7 +648,7 @@ public final class Endgame {
     private boolean held;
 
     private boolean holds() {
-        return needsCover() || passesBy() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (roof != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+        return needsCover() || passesBy() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (post != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
     }
 
     /** Out of arrows, and only one or two of them about: out with the sword, as the usual fight does it. */
@@ -661,10 +661,10 @@ public final class Endgame {
         return stage != Stage.NONE && trek.beside();
     }
 
-    /** An enderman is after us, and there are the blocks for a roof. */
+    /** An enderman is after us, and there are the blocks for a post. */
     private boolean hunted() {
         EnderMan man = self.getLastHurtByMob() instanceof EnderMan m && self.tickCount - self.getLastHurtByMobTimestamp() < 200 ? m : stared;
-        return man != null && man.isAlive() && man.getTarget() == self && man.distanceTo(self) < 32 && blocks() >= 24;
+        return man != null && man.isAlive() && man.getTarget() == self && man.distanceTo(self) < 32 && blocks() >= 8;
     }
 
     /** On the road through the Nether nobody runs: who does ends in the lava. It fights, or heals between four walls. */
@@ -799,8 +799,7 @@ public final class Endgame {
         if (motor.withinReach(foe) || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
             stopDrawing();
             motor.lookAt(foe);
-            Equipment.select(self, Equipment.bestWeaponSlot(self));
-            if (motor.withinReach(foe) && motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+            if (swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
                 motor.attack(foe);
             }
             return true;
@@ -844,7 +843,7 @@ public final class Endgame {
 
     /** Badly hurt with somebody after us on the way through the Nether: walled in where we stand until it is healed, as anybody would. */
     private boolean needsCover() {
-        if (level().dimension() != Level.NETHER || stage == Stage.RODS || roof != null || !underWay()) {
+        if (level().dimension() != Level.NETHER || stage == Stage.RODS || post != null || !underWay()) {
             return covered = false;
         }
         float health = self.getHealth() / self.getMaxHealth();
@@ -874,15 +873,27 @@ public final class Endgame {
         return true;
     }
 
+    /** The best weapon in hand; true when it is ready for a full blow (one drawn this very tick hits like a fist: what it adds counts from the next one). */
+    private boolean swordReady() {
+        int weapon = Equipment.bestWeaponSlot(self);
+        boolean held = weapon < 0 || self.getMainHandItem() == self.getInventory().getItem(weapon);
+        Equipment.select(self, weapon);
+        return held && self.getAttackStrengthScale(0.5f) >= 0.9f;
+    }
+
     /** Hit from where we stand. */
     private boolean strike(net.minecraft.world.entity.Mob foe) {
         note = "hits " + foe.getType().toShortString();
         stopDrawing();
         motor.stop();
-        motor.lookAt(foe);
-        Equipment.select(self, Equipment.bestWeaponSlot(self));
-        if (motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+        if (foe instanceof EnderMan) {
+            motor.lookAt(new Vec3(foe.getX(), Math.min(self.getEyeY(), foe.getY() + 1.4), foe.getZ())); // (looked in the eye from near it goes off somewhere else)
+        } else {
+            motor.lookAt(foe);
+        }
+        if (swordReady() && motor.canHit(foe)) {
             motor.attack(foe);
+            postTicks = 0;
         }
         return true;
     }
@@ -939,23 +950,23 @@ public final class Endgame {
         return best;
     }
 
-    /** The cell we stand in under a low roof: endermen are three blocks tall and cannot come under it, our sword reaches out. */
+    /** The foot of the post we fight endermen from: they hit from feet to feet and 1.4 blocks at most, our sword reaches down to them. */
     @Nullable
-    private BlockPos roof;
-    private Direction prop = Direction.NORTH;
-    private int roofTicks;
-    /** Ticks under the roof with no enderman in sight. */
+    private BlockPos post;
+    private int height;
+    /** The cell of the last hop, where the next block goes. */
+    @Nullable
+    private BlockPos hop;
+    private int climbing;
+    private int postTicks;
+    /** Ticks on the post with no enderman in sight. */
     private int idle;
-    /** Where the next roof goes up. */
-    @Nullable
-    private BlockPos level;
-    private int levelTicks;
     @Nullable
     private EnderMan stared;
     private int stares;
     private final java.util.Map<java.util.UUID, Long> leftAlone = new java.util.HashMap<>();
 
-    private boolean pearlsTick(long now) {
+    public boolean huntEndermen(long now) {
         EnderMan man = nearest(level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(48, 16, 48),
                 e -> e.isAlive() && now >= leftAlone.getOrDefault(e.getUUID(), 0L) && (e.getTarget() == self || self.hasLineOfSight(e))));
         EnderMan after = nearest(level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(32), e -> e.isAlive() && e.getTarget() == self && (now >= leftAlone.getOrDefault(e.getUUID(), 0L) || self.getLastHurtByMob() == e && self.tickCount - self.getLastHurtByMobTimestamp() < 100)));
@@ -963,35 +974,33 @@ public final class Endgame {
         boolean angry = after != null;
         ItemEntity pearl = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.ENDER_PEARL) && e.isAlive()));
         if (pearl != null && (!angry || pearl.distanceTo(self) < 2)) {
+            post = null;
             note = "a pearl on the ground";
             if (trek.to(pearl.blockPosition(), 1) != Trek.Status.FAILED) {
                 return true;
             }
         }
-        if (roof != null) {
-            return roofTick(man, angry, now);
+        if (post != null) {
+            return postTick(man, angry, now);
         }
-        if (man != null && self.onGround() && blocks() < 24 && !angry && !gathering) {
-            gathering = true; // (for the next one)
-        }
-        if ((man != null || level != null) && self.onGround() && blocks() >= 24 && (angry || self.getHealth() >= self.getMaxHealth() * 0.8f)) {
+        if (man != null && self.onGround() && blocks() >= 8 && (angry || self.getHealth() >= self.getMaxHealth() * 0.8f)) {
             BlockPos here = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ());
-            if (!angry && level == null) {
-                level = levelGround(here);
-                levelTicks = 0;
-            }
-            if (!angry && !here.equals(level) && ++levelTicks < 300 /* (else right here) */ && trek.to(level, 0.9) == Trek.Status.WORKING) {
-                note = "to level ground for a roof, " + level.toShortString();
+            BlockPos foot = postPlace(here);
+            if (foot != null && !foot.equals(here) && trek.to(foot, 0.7) == Trek.Status.WORKING) {
+                note = "to a place for a post, " + foot.toShortString();
                 return true;
             }
-            level = null;
-            roof = here;
-            prop = man == null ? prop : Direction.getNearest(self.getX() - man.getX(), 0, self.getZ() - man.getZ());
-            roofTicks = 0;
-            idle = 0;
-            stubborn.clear();
-            trek.reset();
-            return true;
+            if (foot != null) {
+                post = here;
+                height = Math.max(2, postHeight(here));
+                hop = null;
+                climbing = postTicks = idle = 0;
+                trek.reset();
+                return true;
+            }
+            if (angry && motor.withinReach(man)) {
+                return strike(man); // no room for one
+            }
         }
         if (level().dimension() != Level.NETHER) {
             return rest(now, 1200, "no endermen about");
@@ -1010,20 +1019,46 @@ public final class Endgame {
         return roam(now, 64);
     }
 
-    /** The place close by with the least to fill and to dig for a roof. */
-    private BlockPos levelGround(BlockPos here) {
-        BlockPos best = here;
+    private boolean free(BlockPos p) {
+        return !level().getBlockState(p).blocksMotion() && level().getFluidState(p).isEmpty();
+    }
+
+    /** How high a post on this cell must be so that no enderman beside it gets at us; 0 when there is no room for one. */
+    private int postHeight(BlockPos foot) {
+        for (int y = 0; y < 4; y++) {
+            if (!free(foot.above(y))) {
+                return 0;
+            }
+        }
+        for (int h = 2; h <= 4 && free(foot.above(h + 2)); h++) {
+            boolean reached = false;
+            for (BlockPos p : BlockPos.betweenClosed(foot.offset(-1, h - 1, -1), foot.offset(1, h + 1, 1))) {
+                reached |= (p.getX() != foot.getX() || p.getZ() != foot.getZ()) && level().getBlockState(p.below()).blocksMotion() && free(p) && free(p.above()) && free(p.above(2));
+            }
+            if (!reached) {
+                return h;
+            }
+        }
+        return 0;
+    }
+
+    /** The nearest place for a post, best with ground all round it for them to come up to; null when there is none. */
+    @Nullable
+    private BlockPos postPlace(BlockPos here) {
+        BlockPos best = null;
         double bestCost = 1e9;
-        for (BlockPos p : BlockPos.betweenClosed(here.offset(-7, -3, -7), here.offset(7, 3, 7))) {
-            if (level().getBlockState(p).blocksMotion() || level().getBlockState(p.above()).blocksMotion() || !level().getBlockState(p.below()).blocksMotion()) {
+        for (BlockPos p : BlockPos.betweenClosed(here.offset(-6, -3, -6), here.offset(6, 3, 6))) {
+            double cost = Math.sqrt(p.distSqr(here));
+            if (cost >= bestCost || !level().getBlockState(p.below()).blocksMotion()) {
                 continue;
             }
-            double cost = Math.sqrt(p.distSqr(here)) * 0.7;
-            for (BlockPos q : BlockPos.betweenClosed(p.offset(-2, -1, -2), p.offset(2, 2, 2))) {
-                var st = level().getBlockState(q);
-                int up = q.getY() - p.getY();
-                boolean near = Math.max(Math.abs(q.getX() - p.getX()), Math.abs(q.getZ() - p.getZ())) < 2;
-                cost += !st.getFluidState().isEmpty() ? 20 : up < 0 ? near && !st.blocksMotion() ? 1 : 0 : st.blocksMotion() && (up == 1 || up == 0 && near) ? 1.5 : 0;
+            int h = postHeight(p);
+            if (h == 0) {
+                continue;
+            }
+            cost += h - 2;
+            for (BlockPos q : BlockPos.betweenClosed(p.offset(-1, -1, -1), p.offset(1, -1, 1))) {
+                cost += level().getBlockState(q).blocksMotion() || level().getBlockState(q.below()).blocksMotion() ? 0 : level().getFluidState(q).isEmpty() ? 0.5 : 5;
             }
             if (cost < bestCost) {
                 bestCost = cost;
@@ -1033,120 +1068,45 @@ public final class Endgame {
         return best;
     }
 
-    /** No lava or water behind it that would come in when it is dug away. */
-    private boolean dry(BlockPos p) {
-        for (Direction d : Direction.values()) {
-            if (!level().getFluidState(p.relative(d)).isEmpty()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private boolean legsInSight(EnderMan man) {
-        Vec3 eye = self.getEyePosition();
-        AABB box = man.getBoundingBox();
-        Vec3 at = new Vec3(man.getX(), net.minecraft.util.Mth.clamp(eye.y, box.minY + box.getYsize() * 0.2, box.maxY - box.getYsize() * 0.1), man.getZ()); // (where Motor.lookAt aims)
-        return level().clip(new net.minecraft.world.level.ClipContext(eye, at, net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, self))
-                .getType() == net.minecraft.world.phys.HitResult.Type.MISS;
-    }
-
-    private boolean roofTick(@Nullable EnderMan man, boolean angry, long now) {
+    private boolean postTick(@Nullable EnderMan man, boolean angry, long now) {
         boolean other = self.getLastHurtByMob() != null && !(self.getLastHurtByMob() instanceof EnderMan) && self.tickCount - self.getLastHurtByMobTimestamp() < 100;
-        if (self.getLastHurtByMob() instanceof EnderMan e && self.tickCount - self.getLastHurtByMobTimestamp() == 0) {
-            StringBuilder b = new StringBuilder();
-            for (int y = 2; y >= -1; y--) {
-                for (BlockPos p : BlockPos.betweenClosed(roof.offset(-2, y, -2), roof.offset(2, y, 2))) {
-                    b.append(level().getBlockState(p).blocksMotion() ? '#' : '.');
-                }
-                b.append(' ');
-            }
-            com.rlclones.RLClones.LOGGER.info("ROOF-HIT {} t{} me {} man {} {}", self.getGameProfile().getName(), roofTicks, self.position().subtract(Vec3.atBottomCenterOf(roof)),
-                    e.position().subtract(Vec3.atBottomCenterOf(roof)), b);
-        }
         idle = man == null ? idle + 1 : 0;
-        if (angry && ++roofTicks > 400) {
+        if (angry && ++postTicks > 400) {
             leftAlone.put(man.getUUID(), now + 2400); // it cannot come to us (in a hole, across the lava): on to the next one
-            roofTicks = 0;
+            postTicks = 0;
         }
-        if (idle > 300 || other || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(roof)) > 8) {
-            roof = null;
-            forest = null;
+        Vec3 middle = Vec3.atBottomCenterOf(post);
+        if (idle > 100 || other || Motor.horizontalDistance(self.position(), middle) > 0.75) { // (knocked off it: the next one right where we are, it is only two blocks)
+            post = null;
             return true;
         }
-        if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(roof)) > 1.2) {
-            note = "back under the roof";
-            if (trek.to(roof, 0.9) != Trek.Status.WORKING) {
-                roof = null;
-            }
-            return true;
-        }
-        Vec3 middle = Vec3.atBottomCenterOf(roof);
-        if (man != null && motor.withinReach(man) && angry && legsInSight(man)) {
-            note = "hits the enderman from under the roof";
-            motor.lookAt(man);
-            Equipment.select(self, Equipment.bestWeaponSlot(self));
-            if (motor.canHit(man) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
-                motor.attack(man);
-                roofTicks = 0;
-            }
-            return true;
-        }
-        // the prop behind us with the roof on it, three by three; and the ground under it level, or they would stand lower and fit
-        List<BlockPos> cells = new ArrayList<>(List.of(roof.relative(prop), roof.above().relative(prop), roof.above(2).relative(prop), roof.above(2)));
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            cells.add(roof.above(2).relative(d));
-        }
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            cells.add(roof.above(2).relative(d).relative(d.getClockWise()));
-        }
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            cells.add(roof.below().relative(d));
-        }
-        for (Direction d : Direction.Plane.HORIZONTAL) {
-            cells.add(roof.below().relative(d).relative(d.getClockWise()));
-        }
-        for (BlockPos p : cells) {
-            if (level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 20) {
-                stubborn.merge(p, 1, Integer::sum);
-                note = "a roof against the enderman";
-                if (self.getBoundingBox().intersects(new AABB(p))) {
-                    motor.movePrecisely(middle);
-                    return true;
-                }
-                motor.stop();
-                int slot = Equipment.pillarBlockSlot(self);
-                if (slot < 0) {
-                    roof = null;
-                    return true;
-                }
-                if (roofTicks % 3 == 0) {
-                    Equipment.select(self, slot);
-                    motor.placeBlockAt(p);
-                }
+        if (!self.onGround() || self.getY() < post.getY() + height - 0.05) {
+            note = "up on a post, out of the endermen's reach";
+            int slot = Equipment.pillarBlockSlot(self);
+            if (slot < 0 || ++climbing > 100) {
+                post = null;
                 return true;
             }
-        }
-        // the ground round about dug level: on two steps above us they are out of the sword's reach
-        for (BlockPos p : BlockPos.betweenClosed(roof.offset(-2, 0, -2), roof.offset(2, 1, 2))) {
-            if ((p.getY() > roof.getY() || Math.max(Math.abs(p.getX() - roof.getX()), Math.abs(p.getZ() - roof.getZ())) < 2) && level().getBlockState(p).blocksMotion() && dry(p) && !p.equals(roof.relative(prop)) && !p.equals(roof.above().relative(prop))
-                    && stubborn.getOrDefault(p, 0) < 20) {
-                BlockPos q = p.immutable();
-                stubborn.merge(q, 1, Integer::sum);
-                note = "levels the ground under the roof";
-                motor.stop();
-                Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(q)));
-                motor.mine(q);
-                return true;
-            }
-        }
-        if (Motor.horizontalDistance(self.position(), middle) > 0.2) {
+            Equipment.select(self, slot);
             motor.movePrecisely(middle);
-        } else {
-            motor.stop();
+            if (self.onGround()) {
+                if (Motor.horizontalDistance(self.position(), middle) < 0.25) {
+                    hop = BlockPos.containing(self.getX(), self.getY() + 0.2, self.getZ());
+                    self.jumpFromGround();
+                }
+            } else if (hop != null && self.getY() >= hop.getY() + 1) {
+                motor.placeBlockAt(hop);
+            }
+            return true;
+        }
+        climbing = 0;
+        motor.stop();
+        motor.sneak(true);
+        if (man != null && angry && motor.withinReach(man)) {
+            return strike(man);
         }
         if (self.getHealth() < self.getMaxHealth() * 0.9f && eat()) { // (hungry it would neither heal nor stare, and stand here for good)
-            note = "eats under the roof";
+            note = "eats on the post";
             return true;
         }
         Equipment.select(self, Equipment.bestWeaponSlot(self));
@@ -1154,15 +1114,15 @@ public final class Endgame {
             note = "stares at an enderman " + (int) man.distanceTo(self) + " away";
             stares = man == stared ? stares + 1 : 0;
             stared = man;
-            roofTicks = 0;
+            postTicks = 0;
             if (stares > 100) {
                 leftAlone.put(man.getUUID(), now + 1200); // it does not mind
             }
             motor.lookAt(man.getEyePosition());
             return true;
         }
-        note = "waits under the roof" + (man == null ? "" : String.format(java.util.Locale.ROOT, " %.1f %.1f %.1f %s", man.getX() - self.getX(), man.getY() - self.getY(), man.getZ() - self.getZ(), angry));
-        motor.lookAt(middle.add(prop.getStepX(), 0, prop.getStepZ())); // (they do not come on while they are looked at)
+        note = "waits on the post" + (man == null ? "" : String.format(java.util.Locale.ROOT, " %.1f %.1f %.1f %s", man.getX() - self.getX(), man.getY() - self.getY(), man.getZ() - self.getZ(), angry));
+        motor.lookAt(man == null ? self.getEyePosition().add(1, 0, 0) : self.getEyePosition().scale(2).subtract(man.getEyePosition())); // (they do not come on while they are looked at)
         return true;
     }
 
@@ -1535,8 +1495,7 @@ public final class Endgame {
             note = "keeps off " + foe.getType().toShortString();
             stopDrawing();
             motor.lookAt(foe);
-            Equipment.select(self, Equipment.bestWeaponSlot(self));
-            if (motor.withinReach(foe) && motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+            if (swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
                 motor.attack(foe);
             }
             return true;
@@ -1576,8 +1535,7 @@ public final class Endgame {
                 stopDrawing();
                 motor.stop();
                 motor.lookAt(part.getBoundingBox().getCenter());
-                Equipment.select(self, Equipment.bestWeaponSlot(self));
-                if (self.getAttackStrengthScale(0.5f) >= 0.9f) {
+                if (swordReady()) {
                     self.attack(part);
                     self.swing(InteractionHand.MAIN_HAND);
                 }

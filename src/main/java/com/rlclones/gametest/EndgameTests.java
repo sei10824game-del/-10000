@@ -204,6 +204,27 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(12, 2, 7), 1, 4);
     }
 
+    /** An enderman after it: up on a post of two blocks, where it cannot be hit, and down on it with the sword. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-trek")
+    public static void fightsAnEndermanFromAPost(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        var man = h.spawn(net.minecraft.world.entity.EntityType.ENDERMAN, new BlockPos(12, 2, 7));
+        man.setPersistenceRequired();
+        h.onEachTick(() -> {
+            if (c.isAlive() && man.isAlive()) {
+                man.setTarget(c);
+                c.controller().endgame().huntEndermen(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && !man.isAlive() && c.getHealth() >= 14, "it is dead and we are well (" + c.getHealth() + ", the enderman " + man.getHealth() + " at "
+                    + man.position().subtract(c.position()) + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
     /** What it is after next follows from its bag. */
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
     public static void theBagSaysWhatIsNext(GameTestHelper h) {
