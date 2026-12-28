@@ -210,10 +210,14 @@ public final class CloneController {
     private final RangedBow rangedBow;
     private final CombatGround ground;
     private final TeamDefense defense;
+    private final Ledge ledge;
     private final ArmorCoop armorCoop;
     public ArmorCoop armorCoop(){return armorCoop;}
     public void queueArmorCraft(net.minecraft.world.item.Item result){if(option!=null&&option!=Option.FIGHT&&option!=Option.FLEE&&!motor.miningCommitted())finishOption(false);crafting.forcedTarget=result;armorCoop.commission(result);nextOption=Option.CRAFT;}
     public TeamDefense defense(){return defense;}
+    public Ledge ledge() {
+        return ledge;
+    }
     public CombatGround ground(){return ground;}
     public RangedBow rangedBow(){return rangedBow;}
     public Survival survival(){return survival;}
@@ -306,6 +310,7 @@ public final class CloneController {
         rangedBow = new RangedBow(self,motor);
         ground = new CombatGround(self,motor);
         defense = new TeamDefense(self,perception,motor);
+        ledge = new Ledge(self, perception, motor);
         armorCoop = new ArmorCoop(self,motor);
         development = new DevelopmentLearning(self,perception,crafting,storage,lighting,civicWork);
         enemyLastAttack.defaultReturnValue(Long.MIN_VALUE);
@@ -3625,6 +3630,22 @@ public final class CloneController {
             }
             return false; // (a dead one ends the fight on the next look; the drops are picked up as usual)
         }
+        if (!hunt && target != null && forcedAction == null && now >= forceFightUntil) {
+            Ledge.Say say = ledge.tick(target, now);
+            if (say != Ledge.Say.NOTHING) {
+                lastFightId = target.getId();
+                lastFightAt = fightBestAt = now;
+                fightBlocked = 0;
+                ground.end(false);
+                if (action != null && (say == Ledge.Say.HOLD || action != CombatAction.SHOOT)) {
+                    closeCombatStep(false, false);
+                }
+                if (say == Ledge.Say.SHOOT) {
+                    combatTick();
+                }
+                return false;
+            }
+        }
         if (target != null) {
             lastFightId = target.getId();
             lastFightAt = now;
@@ -3847,7 +3868,7 @@ public final class CloneController {
                 }
             }
             CombatAction pick = forcedAction != null ? forcedAction
-                    : ground.exposed()&&(mask&CombatAction.SHOOT.bit())!=0?CombatAction.SHOOT
+                    : (ground.exposed()||ledge.shooting())&&(mask&CombatAction.SHOOT.bit())!=0?CombatAction.SHOOT
                     : free != null && (mask & free.bit()) != 0 ? free : null;
             int a = pick != null && (mask & pick.bit()) != 0 ? pick.ordinal() : brain().chooseCombat(targetType, s, mask);
             if (a < 0) {

@@ -799,7 +799,7 @@ public final class Endgame {
         if (motor.withinReach(foe) || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
             stopDrawing();
             motor.lookAt(foe);
-            if (swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
+            if (motor.swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
                 motor.attack(foe);
             }
             return true;
@@ -874,14 +874,6 @@ public final class Endgame {
         return true;
     }
 
-    /** The best weapon in hand; true when it is ready for a full blow (one drawn this very tick hits like a fist: what it adds counts from the next one). */
-    private boolean swordReady() {
-        int weapon = Equipment.bestWeaponSlot(self);
-        boolean held = weapon < 0 || self.getMainHandItem() == self.getInventory().getItem(weapon);
-        Equipment.select(self, weapon);
-        return held && self.getAttackStrengthScale(0.5f) >= 0.9f;
-    }
-
     /** Hit from where we stand. */
     private boolean strike(net.minecraft.world.entity.Mob foe) {
         note = "hits " + foe.getType().toShortString();
@@ -892,7 +884,7 @@ public final class Endgame {
         } else {
             motor.lookAt(foe);
         }
-        if (swordReady() && motor.canHit(foe)) {
+        if (motor.swordReady() && motor.canHit(foe)) {
             motor.attack(foe);
             postTicks = 0;
         }
@@ -1518,7 +1510,7 @@ public final class Endgame {
             note = "keeps off " + foe.getType().toShortString();
             stopDrawing();
             motor.lookAt(foe);
-            if (swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
+            if (motor.swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
                 motor.attack(foe);
             }
             return true;
@@ -1558,7 +1550,7 @@ public final class Endgame {
                 stopDrawing();
                 motor.stop();
                 motor.lookAt(part.getBoundingBox().getCenter());
-                if (swordReady()) {
+                if (motor.swordReady()) {
                     self.attack(part);
                     self.swing(InteractionHand.MAIN_HAND);
                 }

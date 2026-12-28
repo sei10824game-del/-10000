@@ -963,6 +963,14 @@ public final class Motor {
         return block.getType() == HitResult.Type.MISS;
     }
 
+    /** The best weapon in hand; true when it is ready for a full blow (one drawn this very tick hits like a fist: what it adds counts from the next one). */
+    public boolean swordReady() {
+        int weapon = Equipment.bestWeaponSlot(self);
+        boolean held = weapon < 0 || self.getMainHandItem() == self.getInventory().getItem(weapon);
+        Equipment.select(self, weapon);
+        return held && self.getAttackStrengthScale(0.5f) >= 0.9f;
+    }
+
     public boolean withinReach(Entity target) {
         return self.getEyePosition().distanceTo(closestPoint(target.getBoundingBox(), self.getEyePosition())) <= self.getEntityReach();
     }
