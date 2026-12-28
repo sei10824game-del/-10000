@@ -144,6 +144,24 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(6, 7, 7), 1.5);
     }
 
+    /** Into the purple itself, when that is where it is going. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
+    public static void walksIntoAPortal(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int z = 6; z <= 9; z++) {
+            for (int y = 1; y <= 5; y++) {
+                h.setBlock(new BlockPos(9, y, z), Blocks.OBSIDIAN);
+            }
+        }
+        for (int z = 7; z <= 8; z++) {
+            for (int y = 2; y <= 4; y++) {
+                h.getLevel().setBlock(h.absolutePos(new BlockPos(9, y, z)), Blocks.NETHER_PORTAL.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.NetherPortalBlock.AXIS, net.minecraft.core.Direction.Axis.Z), 18);
+            }
+        }
+        trek(h, c, new BlockPos(9, 2, 7), 0.5);
+    }
+
     /** What it is after next follows from its bag. */
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
     public static void theBagSaysWhatIsNext(GameTestHelper h) {

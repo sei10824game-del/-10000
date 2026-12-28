@@ -460,6 +460,9 @@ public final class Endgame {
     // ------------------------------------------------------------------ through the portal
 
     private boolean portalTick(long now) {
+        if (level().dimension() == Level.NETHER && now - lookedAt >= 200) {
+            lookRound(now); // (a warped forest on the way home is not passed by)
+        }
         var p = bases().nearestPortal(level().dimension(), self.position(), 800);
         if (p == null) {
             return rest(now, 1200, "no portal known");

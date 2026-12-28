@@ -600,7 +600,7 @@ public final class Trek {
     /** Free to walk through as it is. */
     private boolean open(BlockState st, BlockPos p) {
         return st.getCollisionShape(level, p).isEmpty() && !st.getFluidState().is(FluidTags.LAVA) && !(st.getBlock() instanceof BaseFireBlock)
-                && !st.is(Blocks.COBWEB) && !st.is(Blocks.SWEET_BERRY_BUSH) && !st.is(Blocks.NETHER_PORTAL) && !st.is(Blocks.END_PORTAL) && !st.is(Blocks.POWDER_SNOW);
+                && !st.is(Blocks.COBWEB) && !st.is(Blocks.SWEET_BERRY_BUSH) && !(st.is(Blocks.NETHER_PORTAL) && !(goal != null && p.distManhattan(goal) < 3)) /* (into it only on purpose) */ && !st.is(Blocks.END_PORTAL) && !st.is(Blocks.POWDER_SNOW);
     }
 
     /** Null where the land is not there yet (never waited for). */
