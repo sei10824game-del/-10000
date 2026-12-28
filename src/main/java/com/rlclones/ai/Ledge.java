@@ -67,7 +67,7 @@ public final class Ledge {
             quiet = waited = 0;
             known.clear();
         }
-        if (!target.isAlive() || target.getY() > self.getY() - CLEAR || !self.onGround() || self.isInWater() || self.isPassenger() || now < alone) {
+        if (!target.isAlive() || !under(target) || !self.onGround() || self.isInWater() || self.isPassenger() || now < alone) {
             return Say.NOTHING;
         }
         List<LivingEntity> below = new ArrayList<>();
@@ -75,7 +75,7 @@ public final class Ledge {
             if (!(s.entity instanceof LivingEntity e) || !e.isAlive()) {
                 continue;
             }
-            if (e.getY() <= self.getY() - CLEAR) {
+            if (under(e)) {
                 known.put(e, now);
             } else if (e.distanceTo(self) < 6) {
                 debug = "one up here";
@@ -84,10 +84,10 @@ public final class Ledge {
         }
         // (crouched on the brink one sees but the foremost of them: the others are still there, and heard)
         for (net.minecraft.world.entity.Mob m : self.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, target.getBoundingBox().inflate(6, 3, 6),
-                m -> m.isAlive() && m.getY() <= self.getY() - CLEAR && Senses.isHostileTo(m, self))) {
+                m -> m.isAlive() && under(m) && Senses.isHostileTo(m, self))) {
             known.put(m, now);
         }
-        known.entrySet().removeIf(k -> now - k.getValue() > 600 || !k.getKey().isAlive() || k.getKey().getY() > self.getY() - CLEAR || k.getKey().distanceToSqr(target) > 144);
+        known.entrySet().removeIf(k -> now - k.getValue() > 600 || !k.getKey().isAlive() || !under(k.getKey()) || k.getKey().distanceToSqr(target) > 144);
         below.addAll(known.keySet());
         if (below.isEmpty()) {
             return Say.NOTHING;
@@ -161,6 +161,17 @@ public final class Ledge {
         }
         debug = "waits for company, " + ready + " of " + need;
         return hold(target);
+    }
+
+    /** Too far down to hit us. (One of them thrown up by our own blow is still one of them down there: taken for one up here it got a leap at it, over the edge.) */
+    private boolean under(Entity e) {
+        double thrown = !e.onGround() && e instanceof LivingEntity l && known.containsKey(l) ? 1.3 : 0;
+        return e.getY() - thrown <= self.getY() - CLEAR;
+    }
+
+    /** Up here with all of them below, and nobody has hurt us: no reason to run (with no way out that ended in a last stand, down among them). */
+    public boolean holds(long now) {
+        return now - lastTick <= 20 && (self.getLastHurtByMob() == null || self.tickCount - self.getLastHurtByMobTimestamp() > 60);
     }
 
     /** This very tick nothing but a shot will do. */

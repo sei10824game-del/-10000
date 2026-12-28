@@ -3594,6 +3594,25 @@ public final class CloneController {
 
     public int simpleHunts;
 
+    /** All of them at the foot of a drop: hit from the edge, or gone down to together. True: that was this tick's fight. */
+    private boolean fromTheLedge(long now) {
+        Ledge.Say say = forcedAction != null ? Ledge.Say.NOTHING : ledge.tick(target, now);
+        if (say == Ledge.Say.NOTHING) {
+            return false;
+        }
+        lastFightId = target.getId();
+        lastFightAt = fightBestAt = now;
+        fightBlocked = 0;
+        ground.end(false);
+        if (action != null && (say == Ledge.Say.HOLD || action != CombatAction.SHOOT)) {
+            closeCombatStep(false, false);
+        }
+        if (say == Ledge.Say.SHOOT) {
+            combatTick();
+        }
+        return true;
+    }
+
     private boolean runFight(long now, boolean hunt) {
         if (Senses.weaknessDisarmed(self)) {
             if (action != null) closeCombatStep(false, false);
@@ -3645,21 +3664,8 @@ public final class CloneController {
             }
             return false; // (a dead one ends the fight on the next look; the drops are picked up as usual)
         }
-        if (!hunt && target != null && forcedAction == null && now >= forceFightUntil) {
-            Ledge.Say say = ledge.tick(target, now);
-            if (say != Ledge.Say.NOTHING) {
-                lastFightId = target.getId();
-                lastFightAt = fightBestAt = now;
-                fightBlocked = 0;
-                ground.end(false);
-                if (action != null && (say == Ledge.Say.HOLD || action != CombatAction.SHOOT)) {
-                    closeCombatStep(false, false);
-                }
-                if (say == Ledge.Say.SHOOT) {
-                    combatTick();
-                }
-                return false;
-            }
+        if (!hunt && target != null && fromTheLedge(now)) {
+            return false;
         }
         if (target != null) {
             lastFightId = target.getId();
@@ -3821,6 +3827,9 @@ public final class CloneController {
             Equipment.manage(self, true); // weapon in hand, shield in the off hand before the fight starts
             if (!hunt) {
                 brain().knowledge(targetType).encounters++;
+                if (fromTheLedge(now)) {
+                    return false; // (one tick of the ordinary fight was enough for a leap over the edge)
+                }
             }
         }
         if(!hunt&&target!=null&&now>=forceFightUntil&&defense.regroup(target,now)){if(action!=null)closeCombatStep(false,false);return false;}

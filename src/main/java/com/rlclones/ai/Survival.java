@@ -35,7 +35,7 @@ public final class Survival {
                 || enemies>=3&&armor<10&&received>0 || outmatched&&hp<max*.7f&&received>0;
     }
     public boolean retreat(long now,int enemies,boolean outmatched){
-        if(self.isCreative()||enemies==0)return false;
+        if(self.isCreative()||enemies==0||self.controller()!=null&&self.controller().ledge().holds(now))return false;
         if(losing(self.getHealth(),self.getMaxHealth(),sum(now,false),sum(now,true),enemies,self.getArmorValue(),outmatched)){
             holdUntil=now+200;recoverHealth=Math.max(recoverHealth,Math.min(self.getMaxHealth()*.8f,self.getHealth()+4));return true;
         }
