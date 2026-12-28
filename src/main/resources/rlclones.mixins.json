@@ -38,6 +38,7 @@
     "ChunkCompanyMixin",
     "MobRoom",
     "MobDespawnMixin",
+    "FarOffMixin",
     "TemptedMixin",
     "EntityLookupMixin",
     "SpawnDistanceMixin",

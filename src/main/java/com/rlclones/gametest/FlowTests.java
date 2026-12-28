@@ -454,4 +454,45 @@ public final class FlowTests {
             h.succeed();
         });
     }
+
+    /** With the server behind, a beast nobody is near lives on one tick in four; somebody comes by, or it is hurt: on every tick at once. */
+    @GameTest(template = "arena", timeoutTicks = 200, batch = "faroff")
+    public static void whatNobodyIsNearLivesSlowly(GameTestHelper h) {
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, 0f, false);
+        BlockPos high = h.absolutePos(new BlockPos(7, 0, 7)).atY(220);
+        for (BlockPos p : BlockPos.betweenClosed(high.offset(-2, -1, -2), high.offset(2, -1, 2))) {
+            h.getLevel().setBlockAndUpdate(p, Blocks.STONE.defaultBlockState());
+        }
+        for (BlockPos p : BlockPos.betweenClosed(high.offset(-1, 0, -1), high.offset(1, 0, 1))) {
+            if (!p.equals(high)) {
+                h.getLevel().setBlockAndUpdate(p, Blocks.OAK_FENCE.defaultBlockState());
+            }
+        }
+        var cow = net.minecraft.world.entity.EntityType.COW.create(h.getLevel());
+        cow.moveTo(Vec3.atBottomCenterOf(high));
+        h.getLevel().addFreshEntity(cow);
+        int before = com.rlclones.clone.CloneManager.pace();
+        int[] lived = new int[4];
+        h.runAfterDelay(20, () -> {
+            com.rlclones.clone.CloneManager.setPace(4);
+            lived[0] = cow.tickCount;
+        });
+        h.runAfterDelay(60, () -> {
+            lived[1] = cow.tickCount;
+            c.moveTo(Vec3.atBottomCenterOf(high.offset(2, 0, 2)));
+        });
+        h.runAfterDelay(80, () -> lived[2] = cow.tickCount);
+        h.runAfterDelay(120, () -> {
+            lived[3] = cow.tickCount;
+            com.rlclones.clone.CloneManager.setPace(before);
+            cow.discard();
+            for (BlockPos p : BlockPos.betweenClosed(high.offset(-2, -1, -2), high.offset(2, 0, 2))) {
+                h.getLevel().setBlockAndUpdate(p, Blocks.AIR.defaultBlockState());
+            }
+            h.assertTrue(lived[1] - lived[0] >= 8 && lived[1] - lived[0] <= 14, "alone it lived " + (lived[1] - lived[0]) + " of 40 ticks");
+            h.assertTrue(lived[3] - lived[2] == 40, "with company " + (lived[3] - lived[2]) + " of 40");
+            finish(h, c);
+            h.succeed();
+        });
+    }
 }
