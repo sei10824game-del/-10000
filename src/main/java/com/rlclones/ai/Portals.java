@@ -482,12 +482,6 @@ public final class Portals {
     }
 
     // ================================================================== going through
-
-    /** Through this portal, called every tick (the way there is the caller's). */
-    public Status goThrough(BlockPos portal) {
-        return enter(portal);
-    }
-
     /** Walk into the portal and wait there until it takes us. */
     private Status enter(BlockPos portal) {
         if (!isPortal(portal)) {

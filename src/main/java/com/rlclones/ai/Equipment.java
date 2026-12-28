@@ -617,7 +617,7 @@ public final class Equipment {
                 EquipmentSlot slot = armor.getEquipmentSlot();
                 ItemStack worn = p.getItemBySlot(slot);
                 boolean keepElytra = slot == EquipmentSlot.CHEST && isUsableElytra(worn) && (p.isFallFlying() || !p.onGround());
-                if (!keepElytra && (worn.isEmpty() || armorScore(s) > armorScore(worn))) {
+                if (!keepElytra && (worn.isEmpty() || armorScore(p, s) > armorScore(p, worn))) {
                     p.setItemSlot(slot, s.copy());
                     inv.items.set(i, worn.copy());
                 }
@@ -699,6 +699,11 @@ public final class Equipment {
             }
         }
         return -1;
+    }
+
+    /** What it is worth on this one here: in the Nether golden boots come before better ones, as piglins leave alone who wears gold. */
+    private static double armorScore(Player p, ItemStack s) {
+        return armorScore(s) + (s.is(Items.GOLDEN_BOOTS) && p.level().dimension() == net.minecraft.world.level.Level.NETHER ? 100 : 0);
     }
 
     public static double armorScore(ItemStack s) {

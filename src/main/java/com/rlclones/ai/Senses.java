@@ -84,7 +84,7 @@ public final class Senses {
         if (agent != null && agent.getLastHurtByMob() == m) {
             return true;
         }
-        if (e instanceof NeutralMob) {
+        if (e instanceof NeutralMob || e instanceof net.minecraft.world.entity.monster.piglin.Piglin && agent != null && net.minecraft.world.entity.monster.piglin.PiglinAi.isWearingGold(agent)) {
             return false;
         }
         if (e instanceof Enemy) {

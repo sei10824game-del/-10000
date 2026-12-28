@@ -195,7 +195,7 @@ public final class Storage {
             } else if (it instanceof ArmorItem a) {
                 ItemStack worn = p.getItemBySlot(a.getEquipmentSlot());
                 double wornDef = Equipment.armorScore(worn);
-                if (bestArmor.get(a.getEquipmentSlot()) != i || Equipment.armorScore(s) <= wornDef) {
+                if (it != Items.GOLDEN_BOOTS /* (kept for the piglins) */ && (bestArmor.get(a.getEquipmentSlot()) != i || Equipment.armorScore(s) <= wornDef)) {
                     out.add(i);
                 }
             } else if (it instanceof ShieldItem) {

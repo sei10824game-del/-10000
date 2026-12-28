@@ -3089,6 +3089,9 @@ public final class CloneController {
             idleWhy = mask == 0 ? "choose:mask0" : "choose:none";
             return;
         }
+        if (o == Option.FLEE.ordinal() && endgame.standsItsGround()) {
+            o = (mask & Option.FIGHT.bit()) != 0 ? Option.FIGHT.ordinal() : Option.QUEST.ordinal();
+        }
         option = Option.VALUES[o];
         development.start(option);
         String why = "";
@@ -3401,7 +3404,7 @@ public final class CloneController {
         }
         if (option == Option.FIGHT) {
             recheckCorneredExit(now);
-            return com.rlclones.clone.CloneManager.fleeAllowed() && now>=forceFightUntil && survival.retreat(now,Senses.threats(perception,self,now,24).size(),Senses.threatLevel(perception,self,brain(),now)==2);
+            return !endgame.standsItsGround() && com.rlclones.clone.CloneManager.fleeAllowed() && now>=forceFightUntil && survival.retreat(now,Senses.threats(perception,self,now,24).size(),Senses.threatLevel(perception,self,brain(),now)==2);
         }
         if (option == Option.FLEE || option == Option.QUEST && endgame.holdsGround()) {
             return false;

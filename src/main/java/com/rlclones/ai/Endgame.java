@@ -301,15 +301,8 @@ public final class Endgame {
                 }
             }
             if (foe != null && motor.withinReach(foe)) {
-                note = "hits " + foe.getType().toShortString() + " from the bridge";
-                motor.stop();
                 motor.sneak(true);
-                motor.lookAt(foe);
-                Equipment.select(self, Equipment.bestWeaponSlot(self));
-                if (motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
-                    motor.attack(foe);
-                }
-                return true;
+                return strike(foe);
             }
         }
         return switch (s) {
@@ -398,7 +391,7 @@ public final class Endgame {
             }
         }
         ItemEntity gem = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(8, 4, 8),
-                e -> e.isAlive() && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.COAL))));
+                e -> e.isAlive() && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.RAW_GOLD) || e.getItem().is(Items.COAL))));
         if (gem != null) {
             note = "picks up " + gem.getItem().getItem();
             if (trek.to(gem.blockPosition(), 1) != Trek.Status.FAILED) {
@@ -410,6 +403,7 @@ public final class Endgame {
             BlockState st = level().getBlockState(p);
             return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st)
                     && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || st.is(net.minecraftforge.common.Tags.Blocks.ORES_IRON) && (!gems || Vec3.atCenterOf(p).distanceTo(eye) < 5)
+                    || st.is(net.minecraftforge.common.Tags.Blocks.ORES_GOLD) && Vec3.atCenterOf(p).distanceTo(eye) < 5 && count(Items.RAW_GOLD) + count(Items.GOLD_INGOT) < 4 && !Crafting.hasGoldenBoots(self)
                     || st.is(net.minecraftforge.common.Tags.Blocks.ORES_COAL) && count(Items.COAL) < 16 && (count(Items.COAL) == 0 || Vec3.atCenterOf(p).distanceTo(eye) < 5));
         });
         if (ore != null) {
@@ -470,16 +464,16 @@ public final class Endgame {
             return rest(now, 1200, "no portal known");
         }
         note = "to the portal " + p.pos().toShortString();
-        if (self.position().distanceTo(Vec3.atBottomCenterOf(p.pos())) > 5) {
-            return trek.to(p.pos(), 4) != Trek.Status.FAILED || rest(now, 600, "no way to the portal");
-        }
-        if (self.controller().portals().goThrough(p.pos()) == Portals.Status.FAILED) {
-            if (level().getBlockState(p.pos()).is(Blocks.NETHER_PORTAL)) {
-                return trek.to(p.pos(), 0.6) != Trek.Status.FAILED || rest(now, 600, "cannot get into the portal");
-            }
+        double far = self.position().distanceTo(Vec3.atBottomCenterOf(p.pos()));
+        if (far < 16 && !level().getBlockState(p.pos()).is(Blocks.NETHER_PORTAL)) {
             bases().forgetPortal(p);
+            return true;
         }
-        return true;
+        if (far < 0.6) {
+            motor.stop(); // standing in the purple: the trip starts in a few seconds
+            return true;
+        }
+        return trek.to(p.pos(), 0.5) != Trek.Status.FAILED || rest(now, 600, "no way into the portal"); // (all the way by the same mover: handed over five blocks short of it, two of eight went to and fro there for half an hour)
     }
 
     // ------------------------------------------------------------------ the fortress
@@ -669,6 +663,11 @@ public final class Endgame {
         return man != null && man.isAlive() && man.getTarget() == self && man.distanceTo(self) < 32 && blocks() >= 24;
     }
 
+    /** On the road through the Nether nobody runs: who does ends in the lava. It fights, or heals between four walls. */
+    public boolean standsItsGround() {
+        return underWay() && level().dimension() == Level.NETHER;
+    }
+
     /** On the long road, whatever the stage. */
     public boolean underWay() {
         return stage != Stage.NONE && stage != Stage.IRON && stage != Stage.DIAMONDS && stage != Stage.UP;
@@ -709,6 +708,10 @@ public final class Endgame {
         }
         if (self.onGround() && ward()) {
             return true;
+        }
+        var close = nearest(after(4, e -> !(e instanceof Blaze) && motor.withinReach(e) && self.hasLineOfSight(e)));
+        if (close != null) {
+            return strike(close); // a wither skeleton at our throat, on the way to the fort or at its window
         }
         if (nest != null && !self.blockPosition().equals(nest) && !level().getBlockState(nest).getCollisionShape(level(), nest).isEmpty()) {
             nest = null; // somebody has put a block there
@@ -863,6 +866,19 @@ public final class Endgame {
             motor.stop();
             stopDrawing();
             eat();
+        }
+        return true;
+    }
+
+    /** Hit from where we stand. */
+    private boolean strike(net.minecraft.world.entity.Mob foe) {
+        note = "hits " + foe.getType().toShortString();
+        stopDrawing();
+        motor.stop();
+        motor.lookAt(foe);
+        Equipment.select(self, Equipment.bestWeaponSlot(self));
+        if (motor.canHit(foe) && self.getAttackStrengthScale(0.5f) >= 0.9f) {
+            motor.attack(foe);
         }
         return true;
     }

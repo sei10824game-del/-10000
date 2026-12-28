@@ -335,6 +335,10 @@ public final class Crafting {
         return best;
     }
 
+    static boolean hasGoldenBoots(Player p) {
+        return p.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET).is(Items.GOLDEN_BOOTS) || hasItem(p, Items.GOLDEN_BOOTS);
+    }
+
     private static boolean hasShield(Player p) {
         if (p.getOffhandItem().getItem() instanceof ShieldItem) {
             return true;
@@ -600,6 +604,9 @@ public final class Crafting {
         }
         if (!hasShield(p)) {
             out.add(Items.SHIELD);
+        }
+        if (count(p, Items.GOLD_INGOT) >= 4 && tierOf(p, PickaxeItem.class) >= 2 && !hasGoldenBoots(p)) {
+            out.add(Items.GOLDEN_BOOTS); // for the Nether: piglins leave alone who wears gold
         }
         int pick = tierOf(p, PickaxeItem.class);
         for (Item it : PICKAXES) {
