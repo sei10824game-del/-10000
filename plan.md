@@ -1218,6 +1218,7 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
 | 水流の中で掘れない | `Motor.wading` / `mineStand` / `drySpot` | `FlowTests.mines…` |
 | 舟に乗ったまま | `Boating.tick` | `FlowTests.leavesTheBoatTo…` |
 | 松明と重なり伏せたまま | `Motor.pluck`、`buriedReflex` の `lowCeiling` | `FlowTests.standsUp…` `pillarsUpFromATorch` |
+| 高い台の縁から落ちる(行けない所への探し直しを減らしてから目立った) | `Motor`: 縁で止まるときは勢いが消えるまでしゃがむ。`Escape.isTrapped`: 体の角が乗っている所から数える | `FlowTests.staysOnTheCorner…` |
 | 遠くの戦いに気づかない | `TeamDefense.battle` / `goToBattle`: 強敵(`required` 2以上)は見えていれば索敵距離いっぱい、弱敵は手の空いた者だけ48ブロック。人数待ちは敵の見える所で(`regroup`)、逃走OFFなら待たない | `LedgeTests.goesToAFight…` `leavesASmallFight…` |
 | 強敵に全員で殴りかかり、赤い間の無駄打ちばかり | `ai/Pack.java`: 3体ずつ交代、追われた者は引き回す。`Motor.red` | `PackTests.takesTurnsOnAStrongOne` |
 | 松明がなくスポナーに苦戦 | `ai/Spawners.java`: 受けた傷と戦った時間を檻ごとに数え(`TROUBLE`)、越えたら壊す(ブレイズは残す) | `PackTests.breaksTheCage…` `leavesAHarmlessCage` |

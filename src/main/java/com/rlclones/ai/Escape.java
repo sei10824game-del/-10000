@@ -77,6 +77,10 @@ public final class Escape {
             return false;
         }
         BlockPos start = self.blockPosition();
+        double half = self.getBbWidth() / 2;
+        for (int i = 0; i < 4 && !standable(start); i++) { // (leaning out over the corner of a platform: what holds us counts, not the air under our middle)
+            start = BlockPos.containing(self.getX() + (i % 2 == 0 ? half : -half), self.getY(), self.getZ() + (i < 2 ? half : -half));
+        }
         ArrayDeque<BlockPos> queue = new ArrayDeque<>();
         Set<BlockPos> seen = new HashSet<>();
         queue.add(start);

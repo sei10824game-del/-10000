@@ -420,4 +420,38 @@ public final class FlowTests {
         h.assertTrue(found > 1000, "something was there to be found: " + found);
         h.succeed();
     }
+
+    /** At the corner of a high platform, the goal beyond it: neither the swing left over when it stops nor "shut in" takes it over the edge. */
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "brink")
+    public static void staysOnTheCornerOfAPlatform(GameTestHelper h) {
+        for (int x = 2; x <= 7; x++) {
+            for (int z = 2; z <= 7; z++) {
+                h.setBlock(new BlockPos(x, 9, z), Blocks.STONE);
+            }
+        }
+        ClonePlayer c = CloneGameTests.clone(h, 5.5, 5.5, -45f, false);
+        c.moveTo(h.absoluteVec(new Vec3(5.5, 10, 5.5)));
+        Vec3 beyond = h.absoluteVec(new Vec3(13, 10, 13));
+        int[] corner = {0};
+        h.onEachTick(() -> {
+            if (h.getTick() >= 295) {
+                return; // (the arena is cleared at the end)
+            }
+            if (h.getTick() % 40 < 30) {
+                c.controller().motor().moveToward(beyond);
+            }
+            c.controller().motor().tick();
+            Vec3 at = h.relativeVec(c.position());
+            if (at.x > 8.05 && at.z > 8.05) {
+                corner[0]++;
+                h.assertTrue(!c.controller().escape().isTrapped(), "not shut in: " + at);
+            }
+            h.assertTrue(at.y > 9.5, "it fell off at tick " + h.getTick() + ": " + at);
+        });
+        h.runAfterDelay(300, () -> {
+            h.assertTrue(corner[0] > 20, "it was out on the corner: " + corner[0]);
+            finish(h, c);
+            h.succeed();
+        });
+    }
 }

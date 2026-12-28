@@ -2052,6 +2052,9 @@ public final class Motor {
             sneak = true;
             edgeSneaks++;
             atEdgeTicks = 30;
+        } else if (!sneak && !daring && self.onGround() && !self.isPassenger() && Math.abs(zza) <= 0.05f && Math.abs(xxa) <= 0.05f
+                && (self.getDeltaMovement().x != 0 || self.getDeltaMovement().z != 0) && dropAt(self.getX(), self.getZ()) >= 4 + (self.getHealth() > 10 ? 1 : 0)) {
+            sneak = true; // stopped with the toes over the edge: getting up at once, what is left of the swing carried us over it
         }
         if (!daring && !self.onGround() && !self.isInWater() && !self.isInLava() && !self.onClimbable() && !self.isPassenger() && !self.isFallFlying()
                 && !self.getAbilities().flying && (Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f) && drifting(newYaw, zza, xxa)) {
