@@ -8,6 +8,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -129,6 +130,23 @@ public final class EndgameTests {
                 h.setBlock(ahead, Blocks.LAVA);
             }
         });
+        trek(h, c, new BlockPos(12, 2, 7), 1);
+    }
+
+    /** Lava coming from behind while it leans over into that cell: back to the middle of its own and the block goes in (forty tries failed, and it burnt). */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-trek")
+    public static void shutsOutLavaFromBehind(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 11; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 8; y++) {
+                    h.setBlock(new BlockPos(x, y, z), z == 7 && y <= 3 && (x == 5 || x == 6) ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        Vec3 stand = h.absoluteVec(new Vec3(6.17, 2, 7.5));
+        c.moveTo(stand.x, stand.y, stand.z);
+        h.setBlock(new BlockPos(4, 2, 7), Blocks.LAVA);
         trek(h, c, new BlockPos(12, 2, 7), 1);
     }
 

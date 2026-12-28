@@ -316,6 +316,13 @@ public final class Trek {
             steps.clear();
             return false;
         }
+        for (Direction d : Direction.values()) {
+            if (d != Direction.DOWN && lava(p.relative(d))) { // it has run up behind it since the plan was made
+                avoid.add(p.asLong());
+                steps.clear();
+                return false;
+            }
+        }
         BlockPos under = self.blockPosition().below();
         if (self.isUnderWater() && !self.onGround() && blocks > 0) { // afloat it takes five times as long, more than there is air for: something to stand on
             if (water(under)) {
@@ -345,7 +352,8 @@ public final class Trek {
         Equipment.select(self, slot);
         motor.sneak(true);
         if (self.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(p))) {
-            motor.moveToward(Vec3.atBottomCenterOf(from)); // we stand in its way ourselves: a step back
+            BlockPos feet = feet();
+            motor.moveToward(Vec3.atBottomCenterOf(feet.equals(p) ? from : feet)); // we stand in its way ourselves (or lean over into it): a step back
             return;
         }
         if (motor.placeBlockAt(p)) {

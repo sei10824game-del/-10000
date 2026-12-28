@@ -1057,10 +1057,12 @@ public final class Endgame {
                 continue;
             }
             cost += h - 2;
+            int holes = 0;
             for (BlockPos q : BlockPos.betweenClosed(p.offset(-1, -1, -1), p.offset(1, -1, 1))) {
-                cost += level().getBlockState(q).blocksMotion() || level().getBlockState(q.below()).blocksMotion() ? 0 : level().getFluidState(q).isEmpty() ? 0.5 : 5;
+                holes += level().getBlockState(q).blocksMotion() || level().getBlockState(q.below()).blocksMotion() ? 0 : level().getFluidState(q).isEmpty() ? 1 : 9;
             }
-            if (cost < bestCost) {
+            cost += holes;
+            if (holes < 4 /* (never on a bridge: one blow in the middle of the hop, and down it goes) */ && cost < bestCost) {
                 bestCost = cost;
                 best = p.immutable();
             }
