@@ -2751,7 +2751,13 @@ public final class CloneController {
         boolean done = gift != null ? takeGift(now) : switch (option) {
             case FIGHT -> runFight(now, false);
             case HUNT -> runFight(now, true);
-            case FLEE -> runFlee(now);
+            case FLEE -> {
+                boolean over = runFlee(now);
+                if (!over) {
+                    strikesBack(now);
+                }
+                yield over;
+            }
             case EAT -> runEat();
             case COLLECT -> runCollect(now);
             case FOLLOW -> runFollow(now);
@@ -4040,7 +4046,7 @@ public final class CloneController {
     private boolean keepsOff(Entity t) {
         if (option != Option.FIGHT || forcedAction != null || !self.onGround() || self.isInWater() || self.isUsingItem() || self.getAttackStrengthScale(0.5f) >= 0.85f
                 || action != CombatAction.APPROACH && action != CombatAction.ATTACK && action != CombatAction.SPRINT_ATTACK && action != CombatAction.HOLD
-                && action != CombatAction.STRAFE_LEFT && action != CombatAction.STRAFE_RIGHT) {
+                && action != CombatAction.STRAFE_LEFT && action != CombatAction.STRAFE_RIGHT && action != CombatAction.POSITION) {
             return false;
         }
         Vec3 away = Vec3.ZERO;
@@ -4926,6 +4932,30 @@ public final class CloneController {
         }
         if (weaknessGoal != null) motor.navigate(weaknessGoal, 1.5, true);
         else { motor.stop(); motor.lookAt(nearest.entity); }
+    }
+
+    /** Blows struck while running away (tests, soak). */
+    public int fleeBlows;
+
+    /** On the run with one of them at our heels and the sword ready: a blow that throws it back, and on. (Run down in a closed place it was hit from behind till it died, the sword unused.) */
+    private void strikesBack(long now) {
+        if (self.isUsingItem() || self.getAttackStrengthScale(0.5f) < 0.9f || Senses.weaknessDisarmed(self)) {
+            return;
+        }
+        Entity near = null;
+        for (Perception.Seen s : Senses.threats(perception, self, now, 5)) {
+            if (Senses.gap(self, s.entity) < 1.8 && motor.withinReach(s.entity) && !ground.area(s.entity)
+                    && (near == null || self.distanceToSqr(s.entity) < self.distanceToSqr(near))) {
+                near = s.entity;
+            }
+        }
+        if (near != null && motor.swordReady()) {
+            motor.lookAt(near);
+            if (motor.canHit(near)) {
+                motor.attack(near);
+                fleeBlows++;
+            }
+        }
     }
 
     private boolean runFlee(long now) {
