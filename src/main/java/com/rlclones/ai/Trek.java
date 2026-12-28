@@ -1,5 +1,6 @@
 package com.rlclones.ai;
 
+import javax.annotation.Nullable;
 import com.rlclones.Config;
 import com.rlclones.clone.Bases;
 import com.rlclones.clone.ClonePlayer;
@@ -146,14 +147,42 @@ public final class Trek {
             steps.clear(); // pushed off the way
             return Status.WORKING;
         }
+        for (Direction d : Direction.Plane.HORIZONTAL) { // lava on its way to us: a block into it before it is here
+            for (int y = 0; y < 2; y++) {
+                BlockPos p = feet.relative(d).above(y);
+                if (lava(p) && !level.getFluidState(p).isSource() && blocks > 0 && plugs < 40) {
+                    plugs++;
+                    put(p);
+                    return Status.WORKING;
+                }
+            }
+        }
+        plugs = 0;
         go(feet, next);
         return Status.WORKING;
+    }
+
+    /** Ticks spent in a row on shutting lava out. */
+    private int plugs;
+
+    private boolean lava(BlockPos p) {
+        return level.getFluidState(p).is(FluidTags.LAVA);
     }
 
     /** Ticks this step may take (more when something hard is dug by hand). */
     private int budget = 160;
     /** The last ticks along an edge, for the log when one falls all the same. */
     private final StringBuilder path = new StringBuilder();
+    @Nullable
+    public Direction heading() {
+        BlockPos next = steps.peek();
+        return next == null || from == null || next.getX() == from.getX() && next.getZ() == from.getZ() ? null : Direction.getNearest(next.getX() - from.getX(), 0, next.getZ() - from.getZ());
+    }
+
+    public String path() {
+        return doing + " " + path + around(self.blockPosition());
+    }
+
     /** On a bridge or a ledge over a deadly drop, in the middle of a step. */
     public boolean onEdge() {
         return edge && !steps.isEmpty() && self.onGround() && overDrop(self.blockPosition());
@@ -253,6 +282,12 @@ public final class Trek {
     private boolean clear(BlockPos p) {
         if (open(level.getBlockState(p), p)) {
             return true;
+        }
+        if (lava(p)) { // it has run in since the plan was made: shut out, and another way round
+            avoid.add(p.asLong());
+            put(p);
+            steps.clear();
+            return false;
         }
         doing = "digs " + p.toShortString() + " " + level.getBlockState(p).getBlock().getDescriptionId();
         motor.stop();

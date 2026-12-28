@@ -43,7 +43,7 @@ import java.util.Set;
  * world generator: only blocks and creatures in the land loaded around the clone are looked at.
  */
 public final class Endgame {
-    public enum Stage {NONE, IRON, DIAMONDS, GO_NETHER, FORTRESS, RODS, PEARLS, GO_HOME, STRONGHOLD, FRAMES, GO_END, DRAGON}
+    public enum Stage {NONE, IRON, DIAMONDS, UP, GO_NETHER, FORTRESS, RODS, PEARLS, GO_HOME, STRONGHOLD, FRAMES, GO_END, DRAGON}
 
     public static final String DRAGON_FLAG = "slew:minecraft:ender_dragon";
     public static final int EYES = 13; // twelve frames less the one or two already filled, and one or two eyes that break on the way
@@ -121,9 +121,13 @@ public final class Endgame {
         return n;
     }
 
+    private boolean canHeal() {
+        return self.getFoodData().getFoodLevel() >= 18 || Equipment.bestFoodSlot(self) >= 0;
+    }
+
     /** Out of what a stay in the Nether lives on: home while it can. */
     private boolean spent() {
-        return FoodAid.foodItems(self) == 0 && self.getFoodData().getFoodLevel() < 14 || Progression.pickLevel(self) < 0 && !self.controller().crafting().toolsPending();
+        return dry > 4000 || !canHeal() && (self.getFoodData().getFoodLevel() < 14 || self.getHealth() < self.getMaxHealth() * 0.6f) || Progression.pickLevel(self) < 0 && !self.controller().crafting().toolsPending();
     }
 
     public Stage stage() {
@@ -154,9 +158,15 @@ public final class Endgame {
         }
         int pick = Progression.pickLevel(self);
         Stage dig = pick == 2 && count(Items.DIAMOND) < 3 ? Stage.DIAMONDS
-                : pick == 1 && count(Items.RAW_IRON) + count(Items.IRON_INGOT) < 3 || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
-        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
-            return stage == dig || lacksForDig().isEmpty() ? dig : Stage.NONE;
+                : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
+        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || stage == Stage.IRON && dig == Stage.DIAMONDS && !spentForDig() || lacksForDig().isEmpty())) {
+            return dig; // (with the iron pickaxe made down there straight on to the diamonds)
+        }
+        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.UP) && surface() - self.getY() > 6 && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            return Stage.UP; // what is lacking is up there; and the shaft we came down by is no staircase
+        }
+        if (dig != Stage.NONE) {
+            return Stage.NONE;
         }
         if (bases().endPortal != null) {
             return ready() && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(bases().endPortal)) < 3000 ? Stage.GO_END : Stage.NONE;
@@ -181,7 +191,7 @@ public final class Endgame {
     /** Down for diamonds: once begun nothing of the rest (the furnace, the chest, the trees) calls it back up. */
     public boolean digs() {
         Stage s = stage();
-        return s == Stage.IRON || s == Stage.DIAMONDS;
+        return s == Stage.IRON || s == Stage.DIAMONDS || s == Stage.UP;
     }
 
     /** A pickaxe is to be made before going on; asked for now and then, not again and again when it comes to nothing. */
@@ -205,6 +215,7 @@ public final class Endgame {
     }
 
     public void onDimensionChanged() {
+        dry = 0;
         trek.reset();
         spawner = null;
         nest = null;
@@ -215,6 +226,10 @@ public final class Endgame {
         eye = null;
         way = null;
         lookedAt = Long.MIN_VALUE / 2;
+    }
+
+    public String trekPath() {
+        return trek.path();
     }
 
     public String report() {
@@ -243,7 +258,7 @@ public final class Endgame {
         if (stageTicks % 400 == 0) {
             stubborn.clear();
         }
-        if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS) {
+        if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS && s != Stage.UP) {
             tidyBag();
         }
         if (!holdsGround() && self.onGround() && self.getHealth() < self.getMaxHealth() * 0.75f && FoodAid.foodItems(self) > 0
@@ -256,7 +271,21 @@ public final class Endgame {
             return true;
         }
         if (trek.onEdge() && roof == null) {
-            var foe = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, self.getBoundingBox().inflate(4), e -> e.isAlive() && e.getTarget() == self));
+            var foe = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, self.getBoundingBox().inflate(10, 3, 10), e -> e.isAlive() && e.getTarget() == self && !(e instanceof net.minecraft.world.entity.FlyingMob)));
+            Direction to = foe == null ? null : Direction.getNearest(foe.getX() - self.getX(), 0, foe.getZ() - self.getZ());
+            BlockPos behind = foe == null || to == trek.heading() ? null : self.blockPosition().relative(to);
+            if (behind != null && foe.distanceTo(self) > 2 && blocks() >= 8) { // it comes after us along the bridge: a wall across it
+                for (BlockPos p : new BlockPos[]{behind, behind.above()}) {
+                    if (level().getBlockState(p).canBeReplaced() && stubborn.merge(p, 1, Integer::sum) < 12) {
+                        note = "walls the bridge off behind";
+                        motor.stop();
+                        motor.sneak(true);
+                        Equipment.select(self, Equipment.pillarBlockSlot(self));
+                        motor.placeBlockAt(p);
+                        return true;
+                    }
+                }
+            }
             if (foe != null && motor.withinReach(foe)) {
                 note = "hits " + foe.getType().toShortString() + " from the bridge";
                 motor.stop();
@@ -272,6 +301,7 @@ public final class Endgame {
         return switch (s) {
             case NONE -> false;
             case IRON, DIAMONDS -> digTick(now, s == Stage.DIAMONDS);
+            case UP -> upTick(now);
             case GO_NETHER, GO_HOME -> portalTick(now);
             case FORTRESS -> fortressTick(now);
             case RODS -> rodsTick(now);
@@ -300,19 +330,58 @@ public final class Endgame {
     @Nullable
     private BlockPos dig;
 
+    /** Three pieces of iron in hand, or in the furnace: the pickaxe is made of them where we stand. */
+    private boolean forging;
+    private int forgeTicks;
+
+    /** Nothing left to go on with, down there. */
+    private boolean spentForDig() {
+        return FoodAid.foodItems(self) == 0 || blocks() < 16 || Crafting.woodUnits(self) + count(Items.STICK) / 2 < 2;
+    }
+
+    private int surface() {
+        return level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, self.getBlockX(), self.getBlockZ());
+    }
+
+    /** Up to the open sky, straight through the rock. */
+    private boolean upTick(long now) {
+        if (dig == null || dig.getY() < self.getY()) {
+            dig = self.blockPosition().atY(surface());
+        }
+        note = "up to " + dig.toShortString() + " for " + lacksForDig();
+        Trek.Status st = trek.to(dig, 2);
+        if (st == Trek.Status.FAILED) {
+            dig = dig.relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 12);
+            trek.reset();
+            return ++turns % 5 != 0 || rest(now, 600, "no way up");
+        }
+        return true;
+    }
+
     /** What is still missing for the way down ("" = nothing): food, blocks, and the wood for the pickaxes that wear out on the way. */
     private String lacksForDig() {
         int planks = 0;
         for (ItemStack s : self.getInventory().items) {
             planks += s.is(net.minecraft.tags.ItemTags.LOGS) ? 4 * s.getCount() : s.is(net.minecraft.tags.ItemTags.PLANKS) ? s.getCount() : 0;
         }
-        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 6 ? "wood" : "";
+        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 12 ? "wood" : "";
     }
 
     /** Down in one go, then a tunnel straight on; what is looked for is dug out wherever it is in sight, iron and coal also when they lie by the way. */
     private boolean digTick(long now, boolean gems) {
         if (stageTicks % 200 == 0) {
             self.controller().stairs().dropJunk();
+        }
+        if (!gems && Progression.pickLevel(self) == 1 && (forging || count(Items.RAW_IRON) + count(Items.IRON_INGOT) >= 3)) {
+            note = "makes the iron pickaxe: " + self.controller().crafting().smeltTrace();
+            forging = self.onGround() && ++forgeTicks < 4000 && self.controller().crafting().forgeTick();
+            if (forging) {
+                return true;
+            }
+            if (forgeTicks >= 4000) {
+                forgeTicks = 0;
+                return rest(now, 1200, "no iron pickaxe comes of it");
+            }
         }
         ItemEntity gem = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(8, 4, 8),
                 e -> e.isAlive() && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.COAL))));
@@ -327,7 +396,7 @@ public final class Endgame {
             BlockState st = level().getBlockState(p);
             return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st)
                     && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || st.is(net.minecraftforge.common.Tags.Blocks.ORES_IRON) && (!gems || Vec3.atCenterOf(p).distanceTo(eye) < 5)
-                    || st.is(net.minecraftforge.common.Tags.Blocks.ORES_COAL) && count(Items.COAL) < 16 && Vec3.atCenterOf(p).distanceTo(eye) < 5);
+                    || st.is(net.minecraftforge.common.Tags.Blocks.ORES_COAL) && count(Items.COAL) < 16 && (count(Items.COAL) == 0 || Vec3.atCenterOf(p).distanceTo(eye) < 5));
         });
         if (ore != null) {
             note = "digs " + level().getBlockState(ore).getBlock().getDescriptionId() + " at " + ore.toShortString();
@@ -497,6 +566,8 @@ public final class Endgame {
     private int buildTicks;
     /** Ticks without a blaze in view, and how far from the spawner the next fort goes. */
     private int quiet;
+    /** Ticks before blazes with the bow in hand and no arrow left. */
+    private int dry;
     private int range = 14;
     /** The fort stands where they met us, not by the spawner; till this tick (and as long as there is somebody to fight). */
     private boolean camp;
@@ -554,7 +625,13 @@ public final class Endgame {
 
     /** Walled in by a blaze spawner (or on the way there), or on the dragon's island: the fight is run from here, not by the usual one, which loses to six of them in the open. */
     public boolean holdsGround() {
-        return underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (roof != null || hunted()) || stage == Stage.RODS && spawner != null && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+        return underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (roof != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+    }
+
+    /** Out of arrows, and only one or two of them about: out with the sword, as the usual fight does it. */
+    private boolean swordTurn() {
+        return count(Items.ARROW) == 0 && self.getHealth() >= self.getMaxHealth() * (nest == null ? 0.6f : 0.85f)
+                && level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive).size() <= 2;
     }
 
     /** An enderman is after us, and there are the blocks for a roof. */
@@ -565,7 +642,7 @@ public final class Endgame {
 
     /** On the long road, whatever the stage. */
     public boolean underWay() {
-        return stage != Stage.NONE && stage != Stage.IRON && stage != Stage.DIAMONDS;
+        return stage != Stage.NONE && stage != Stage.IRON && stage != Stage.DIAMONDS && stage != Stage.UP;
     }
 
     /** The spawner is the point of it all: no torches on it. */
@@ -585,11 +662,18 @@ public final class Endgame {
         List<net.minecraft.world.entity.monster.Monster> foes = level().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, self.getBoundingBox().inflate(24),
                 e -> e.isAlive() && (e instanceof Blaze || e.getTarget() == self) && self.hasLineOfSight(e));
         float health = self.getHealth() / self.getMaxHealth();
-        ItemEntity rod = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.BLAZE_ROD) && e.isAlive()));
+        Entity rod = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.BLAZE_ROD) && e.isAlive()));
+        if (rod == null && count(Items.ARROW) < 32) {
+            rod = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractArrow.class, self.getBoundingBox().inflate(12, 4, 12),
+                    a -> a.pickup == net.minecraft.world.entity.projectile.AbstractArrow.Pickup.ALLOWED && a.getDeltaMovement().lengthSqr() < 0.01 && !stubborn.containsKey(a.blockPosition())));
+        }
         if (rod != null && !shut && (rod.distanceTo(self) < 2 || health > 0.8f && foes.isEmpty()
                 && level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(14), Entity::isAlive).size() < 2)) { // (heard, if not seen)
-            note = "a rod on the ground";
+            note = rod instanceof ItemEntity ? "a rod on the ground" : "an arrow on the ground";
             stopDrawing();
+            if (!(rod instanceof ItemEntity) && rod.distanceTo(self) < 1.5) {
+                stubborn.put(rod.blockPosition(), 40); // (in a wall: not to be had)
+            }
             if (trek.to(rod.blockPosition(), 1) != Trek.Status.FAILED) {
                 return true;
             }
@@ -632,7 +716,7 @@ public final class Endgame {
         if (level().getBlockState(nest).getBlock() instanceof net.minecraft.world.level.block.BaseFireBlock) {
             self.gameMode.destroyBlock(nest); // a shot has set the floor alight: beaten out
         }
-        shut = health < (shut ? 0.9f : 0.6f) && FoodAid.foodItems(self) > 0;
+        shut = health < (shut ? 0.9f : 0.6f) && canHeal();
         BlockPos hole = nest.above().relative(window);
         Direction left = window.getClockWise();
         Direction right = window.getCounterClockWise();
@@ -681,7 +765,11 @@ public final class Endgame {
             note = "waits for blazes, arrows " + count(Items.ARROW) + " spawner " + (int) Math.sqrt(nest.distSqr(spawner)) + (camp ? " camp " : " nest ") + nest.toShortString() + " heard "
                     + level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(24), Entity::isAlive).size() + " window " + window;
             stopDrawing();
-            if (++quiet > 900 && !camp) { // none comes into view from here: nearer to it
+            Blaze heard = nearest(level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive));
+            if (++quiet % 100 == 0 && heard != null) {
+                face(heard.blockPosition()); // (the old window is walled up with the rest)
+            }
+            if (quiet > 900 && !camp) { // none comes into view from here: nearer to it
                 quiet = 0;
                 range = range <= 8 ? 14 : range - 3;
                 nest = null;
@@ -694,6 +782,7 @@ public final class Endgame {
             return true;
         }
         quiet = 0;
+        dry = count(Items.ARROW) == 0 && slotOf(Items.BOW) >= 0 ? dry + 1 : 0;
         note = "fights " + foe.getType().toShortString() + " " + (int) foe.distanceTo(self) + " away, arrows " + count(Items.ARROW);
         if (motor.withinReach(foe) || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
             stopDrawing();

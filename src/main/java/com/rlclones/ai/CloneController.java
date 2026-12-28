@@ -2659,7 +2659,8 @@ public final class CloneController {
                 + " feet=" + self.level().getBlockState(self.blockPosition()).getBlock().getDescriptionId().replace("block.minecraft.", "")
                 + " head=" + self.level().getBlockState(BlockPos.containing(self.getEyePosition())).getBlock().getDescriptionId().replace("block.minecraft.", "")
                 + " scaf=" + scaffold.size() + " box=" + String.format(java.util.Locale.ROOT, "%.2fx%.2f", self.getBbWidth(), self.getBbHeight()) + " around=" + deathSurroundings()
-                + (source.is(net.minecraft.world.damagesource.DamageTypes.DROWN) ? " air=" + motor.airLog : "");
+                + (source.is(net.minecraft.world.damagesource.DamageTypes.DROWN) ? " air=" + motor.airLog : "")
+                + (source.is(net.minecraft.world.damagesource.DamageTypes.LAVA) && endgame.underWay() ? " trek=" + endgame.trekPath() : "");
         DEATHS.merge(source.getMsgId() + (source.getEntity() == null ? "" : " by " + Perception.typeId(source.getEntity())) + " during " + option, 1, Integer::sum);
         com.rlclones.RLClones.LOGGER.info("CLONE-DEATH {} {} t={}", self.getGameProfile().getName(), lastDeath, self.level().getGameTime());
         if (option != null) {

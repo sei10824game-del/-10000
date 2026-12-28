@@ -1364,7 +1364,7 @@ public final class Crafting {
                 continue;
             }
             if (usefulSmeltInput(level,s,recipes)) {
-                out.add(i);
+                out.add(s.is(Items.RAW_IRON) ? 0 : out.size(), i); // (iron before copper and the rest: the pickaxe hangs on it)
             }
         }
         if (logAt >= 0) {
@@ -1396,10 +1396,14 @@ public final class Crafting {
         Inventory inv = p.getInventory();
         int best = -1;
         int saplings = -1;
+        boolean woodShort = woodUnits(p) < 10 && tierOf(p, PickaxeItem.class) == 1;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (s.isEmpty() || s.is(ItemTags.LOGS) || !AbstractFurnaceBlockEntity.isFuel(s)) {
                 continue;
+            }
+            if (woodShort && (s.is(ItemTags.PLANKS) || s.is(Items.STICK) || s.is(Items.CRAFTING_TABLE))) {
+                continue; // (soak: three of twelve with iron in the bag and not a stick left for the pickaxe)
             }
             if (s.is(Items.COAL) || s.is(Items.CHARCOAL)) {
                 return i;
@@ -1514,6 +1518,36 @@ public final class Crafting {
         return Status.WORKING;
     }
 
+    private boolean forging;
+
+    /** One tick of turning three pieces of iron into a pickaxe on the spot (a furnace put down, the iron smelted, the pickaxe made, and nothing else); false when something is lacking for it here. */
+    public boolean forgeTick() {
+        if (stage == 0) {
+            if (count(self, Items.IRON_INGOT) >= 3) {
+                if (!makeable(self, Items.IRON_PICKAXE)) {
+                    return false;
+                }
+                forcedTarget = Items.IRON_PICKAXE;
+            } else if (furnaceBusy()) {
+                motor.stop(); // (half a minute for three)
+                return true;
+            } else if (!furnaceReady() && !smeltWork() && doneFurnace() == null && stationToPlace() == null) {
+                if (!furnaceFirst() || cobble(self) < 8 || fuelSlot(self) < 0) {
+                    return false;
+                }
+                forcedTarget = Items.FURNACE;
+            }
+        }
+        forging = true;
+        Status s = tick();
+        forging = false;
+        return s != Status.DONE || forcedTarget == null || !blocked(forcedTarget);
+    }
+
+    private boolean blocked(Item item) {
+        return self.level().getGameTime() < blockedUntil.getOrDefault(item, 0L);
+    }
+
     private Status choose() {
         closeUi();
         station = null;
@@ -1537,7 +1571,7 @@ public final class Crafting {
             stage = 1;
             return Status.WORKING;
         }
-        recipe = plan(self);
+        recipe = forging && forcedTarget == null ? null : plan(self);
         if (recipe != null) {
             smelting = false;
             if (recipe.canCraftInDimensions(2, 2)) {
