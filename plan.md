@@ -1205,3 +1205,20 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
 - 新しい行動は `QUEST` 1つ(行動のビットは残り1〜2個)。中身は `ai/Endgame.java`: 段階を毎回計算し、既存の部品(`Portals`・`EndEyeSearch`・`StairMining`・`Motor`・戦闘)に渡す。
 - 位置を直接聞かない(`locate` 相当は使わない)。見えているもの・読み込まれている周りのチャンクにあるものだけで探す。
 - 検証はソークの途中開始(soak.flag の `kit nether` / `kit eyes` / `kit end`)。素手からの通しは時間がかかりすぎるので、段階ごとに確かめる。
+
+### 現状(2026-12-28)
+- 合格基準 1・2・4・5 は段階ごとのソークで確認。3 はパール狩りと目の作成まで。1回の通しで目を13個揃えるのは未実証(最高9個)。
+
+## 遊んで見つかった「動かない・気づかない」の修正(2026-12-28)
+
+| 症状 | 作り | テスト |
+|---|---|---|
+| 段差下の群れに1体ずつ降りる | `ai/Ledge.java`: 縁から打つ → 数を待つ → 一緒に降りる | `LedgeTests` |
+| 段差の前で跳ぶだけ | `Motor`: 前進は着地した高さで数える(`footing`)、跳躍は空中でも押し切る(`hopDir`) | `FlowTests.getsUpAStep…` `hoppingAtAWall…` |
+| 水流の中で掘れない | `Motor.wading` / `mineStand` / `drySpot` | `FlowTests.mines…` |
+| 舟に乗ったまま | `Boating.tick` | `FlowTests.leavesTheBoatTo…` |
+| 松明と重なり伏せたまま | `Motor.pluck`、`buriedReflex` の `lowCeiling` | `FlowTests.standsUp…` `pillarsUpFromATorch` |
+| 遠くの戦いに気づかない | `TeamDefense.battle` / `goToBattle`: 強敵(`required` 2以上)は見えていれば索敵距離いっぱい、弱敵は手の空いた者だけ48ブロック。人数待ちは敵の見える所で(`regroup`)、逃走OFFなら待たない | `LedgeTests.goesToAFight…` `leavesASmallFight…` |
+
+- アリーナの測定: `soak.flag` に `arena` と `clones N`、名前空間 `rlclones_crowd`(`gametest/ArenaSoak.java`)。
+- 軽量化: 行けない所への探し直しが経路探索の時間の約6割だった → `Motor.vainFrom`(自分か目的地が動く・自分で掘る/置く・2秒 のどれかまで待つ)。テスト `FlowTests.asksSeldom…`。
