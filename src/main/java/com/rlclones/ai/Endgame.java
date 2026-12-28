@@ -1145,7 +1145,7 @@ public final class Endgame {
         } else {
             motor.stop();
         }
-        if (self.getHealth() < self.getMaxHealth() * 0.6f && eat()) {
+        if (self.getHealth() < self.getMaxHealth() * 0.9f && eat()) { // (hungry it would neither heal nor stare, and stand here for good)
             note = "eats under the roof";
             return true;
         }

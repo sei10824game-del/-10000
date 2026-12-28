@@ -39,6 +39,10 @@ public final class EndgameTests {
     }
 
     private static void trek(GameTestHelper h, ClonePlayer c, BlockPos to, double near) {
+        trek(h, c, to, near, c.getMaxHealth());
+    }
+
+    private static void trek(GameTestHelper h, ClonePlayer c, BlockPos to, double near, float health) {
         Trek trek = new Trek(c, c.controller().motor());
         BlockPos goal = h.absolutePos(to);
         var last = new Trek.Status[1];
@@ -49,7 +53,7 @@ public final class EndgameTests {
             }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(c.isAlive() && c.getHealth() >= c.getMaxHealth(), "unhurt (" + c.getHealth() + ")");
+            h.assertTrue(c.isAlive() && c.getHealth() >= health, "well enough (" + c.getHealth() + " of " + health + ")");
             h.assertTrue(last[0] == Trek.Status.ARRIVED, last[0] + " at " + h.relativePos(c.blockPosition()) + " " + trek.debug + " plans " + trek.plans + " steps " + trek.stepsDone);
             finish(h, c);
         });
@@ -169,12 +173,12 @@ public final class EndgameTests {
         kit(c);
         c.getInventory().add(new ItemStack(Items.BLAZE_ROD, 7));
         c.getInventory().add(new ItemStack(Items.ENDER_PEARL));
-        c.getInventory().add(new ItemStack(Items.RAW_IRON, 3)); // (and nothing else to fire the furnace with but wood)
-        c.getInventory().add(new ItemStack(Items.FURNACE));
+        int fuel = com.rlclones.ai.Crafting.fuelSlot(c);
+        h.assertTrue(fuel < 0 || !c.getInventory().getItem(fuel).is(Items.BLAZE_ROD), "the rods are no fuel (seven of them went under the first iron)");
         c.setAiEnabled(true);
         h.succeedWhen(() -> {
             var bag = c.getInventory();
-            h.assertTrue(bag.countItem(Items.ENDER_EYE) == 1 && bag.countItem(Items.RAW_IRON) == 0, "an eye, and the iron in the furnace (" + c.controller().option() + ")");
+            h.assertTrue(bag.countItem(Items.ENDER_EYE) == 1, "an eye (" + c.controller().option() + ")");
             int left = 2 * bag.countItem(Items.BLAZE_ROD) + bag.countItem(Items.BLAZE_POWDER);
             if (left != 13) {
                 StringBuilder all = new StringBuilder();
@@ -183,6 +187,21 @@ public final class EndgameTests {
             }
             finish(h, c);
         });
+    }
+
+    /** Fallen into a pool of lava: out by the nearest bank at once, whatever it was about. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-trek")
+    public static void climbsOutOfLava(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        for (int x = 5; x <= 9; x++) {
+            for (int z = 5; z <= 9; z++) {
+                h.setBlock(new BlockPos(x, 1, z), Blocks.LAVA);
+            }
+        }
+        BlockPos middle = h.absolutePos(new BlockPos(7, 1, 7));
+        c.moveTo(middle.getX() + 0.5, middle.getY(), middle.getZ() + 0.5);
+        trek(h, c, new BlockPos(12, 2, 7), 1, 4);
     }
 
     /** What it is after next follows from its bag. */

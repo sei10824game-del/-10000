@@ -93,6 +93,11 @@ public final class Trek {
             steps.clear();
             return Status.ARRIVED;
         }
+        if (self.isInLava()) {
+            steps.clear();
+            outOfLava(feet);
+            return Status.WORKING;
+        }
         if (steps.isEmpty()) {
             if (!self.onGround() && !self.isInWater() && !self.onClimbable() /* (in the vines nobody ever lands) */) {
                 return Status.WORKING; // land first
@@ -160,6 +165,23 @@ public final class Trek {
         plugs = 0;
         go(feet, next);
         return Status.WORKING;
+    }
+
+    /** The nearest dry place to stand on: there, before anything else is thought about (it stood in it and tried to shut out the next cell of it, until it was burnt). */
+    private void outOfLava(BlockPos feet) {
+        doing = "out of the lava";
+        Vec3 bank = from == null ? self.position() : Vec3.atBottomCenterOf(from);
+        double best = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-5, -1, -5), feet.offset(5, 2, 5))) {
+            double d = self.position().distanceToSqr(Vec3.atBottomCenterOf(p));
+            if (d < best && level.getFluidState(p).isEmpty() && open(level.getBlockState(p), p) && open(level.getBlockState(p.above()), p.above()) && level.getBlockState(p.below()).blocksMotion()) {
+                best = d;
+                bank = Vec3.atBottomCenterOf(p);
+            }
+        }
+        motor.dare();
+        motor.moveToward(bank);
+        motor.jump();
     }
 
     /** Ticks spent in a row on shutting lava out. */

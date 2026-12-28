@@ -1399,7 +1399,8 @@ public final class Crafting {
         return lightShort(self) && (furnaceBusy() || countTag(self, ItemTags.LOGS) < 7 && (furnaceNearby(self) || count(self, Items.FURNACE) > 0 || cobble(self) >= 8));
     }
 
-    private static int fuelSlot(Player p) {
+    /** What goes under the furnace next, or -1. */
+    public static int fuelSlot(Player p) {
         Inventory inv = p.getInventory();
         int best = -1;
         int saplings = -1;
