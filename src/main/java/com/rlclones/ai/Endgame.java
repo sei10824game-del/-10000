@@ -142,16 +142,17 @@ public final class Endgame {
             return dim == Level.NETHER ? Stage.GO_HOME : Stage.NONE;
         }
         int eyes = count(Items.ENDER_EYE);
-        int powder = count(Items.BLAZE_POWDER) + 2 * count(Items.BLAZE_ROD);
+        int powder = powder();
         int pearls = count(Items.ENDER_PEARL);
         if (dim == Level.NETHER) {
-            if (spent() || !ready() && eyes + powder == 0 && stage != Stage.FORTRESS && stage != Stage.RODS) {
+            boolean team = teamPowder();
+            if (spent() || bases().endPortal != null || !team && !ready() && eyes + powder == 0 && stage != Stage.FORTRESS && stage != Stage.RODS) {
                 return Stage.GO_HOME;
             }
-            if (eyes + powder < EYES) {
+            if (eyes + powder < EYES && !team) {
                 return spawner != null ? Stage.RODS : Stage.FORTRESS;
             }
-            return eyes + pearls < EYES && (forest != null && stage != Stage.PEARLS || stageTicks < 24000 && (stage == Stage.PEARLS || restocked)) ? Stage.PEARLS : Stage.GO_HOME; // (the rods are brought home first when no warped forest was seen)
+            return eyes + Math.min(pearls, powder) < EYES && (team || forest != null && stage != Stage.PEARLS || stageTicks < 24000 && (stage == Stage.PEARLS || restocked)) ? Stage.PEARLS : Stage.GO_HOME; // (the rods are brought home first when no warped forest was seen)
         }
         if (dim != Level.OVERWORLD) {
             return Stage.NONE;
@@ -184,6 +185,41 @@ public final class Endgame {
             return Stage.NONE; // to be crafted
         }
         return ready() && self.getHealth() >= self.getMaxHealth() * 0.8f && bases().nearestPortal(Level.OVERWORLD, self.position(), 800) != null ? Stage.GO_NETHER : Stage.NONE;
+    }
+
+    private int powder() {
+        return count(Items.BLAZE_POWDER) + 2 * count(Items.BLAZE_ROD);
+    }
+
+    private boolean team;
+    private long teamAt = Long.MIN_VALUE / 2;
+
+    /** Blaze powder for all the eyes, and some to lose, among those out here with us: one makes the eyes for all, so not each needs seven rods (sixteen hunters, a hundred and twelve). */
+    private boolean teamPowder() {
+        long now = level().getGameTime();
+        if (now - teamAt >= 100) {
+            teamAt = now;
+            int all = 0;
+            for (ClonePlayer c : party()) {
+                Endgame other = c.controller().endgame();
+                if (other == this || other.stage == Stage.FORTRESS || other.stage == Stage.RODS || other.stage == Stage.PEARLS) {
+                    all += other.count(Items.ENDER_EYE) + other.powder();
+                }
+            }
+            team = all >= (team ? EYES : EYES + 6);
+        }
+        return team;
+    }
+
+    /** The clones on this hunt: all have to see the same ones. */
+    private List<ClonePlayer> party() {
+        List<ClonePlayer> all = new ArrayList<>();
+        for (var p : level().players()) {
+            if (p == self || p instanceof ClonePlayer c && c.isAlive() && c.controller() != null && !ClonePlayer.playersFight() && c.distanceToSqr(self) < 512 * 512) {
+                all.add((ClonePlayer) p);
+            }
+        }
+        return all;
     }
 
     public boolean hasWork(long now) {
@@ -492,7 +528,7 @@ public final class Endgame {
         double bestBricks = Double.MAX_VALUE;
         bricks = null;
         spawner = null;
-        BlockPos wood = warpedForest();
+        BlockPos wood = anyForest();
         forest = wood == null ? forest : wood;
         for (int cx = (me.getX() >> 4) - 8; cx <= (me.getX() >> 4) + 8; cx++) {
             for (int cz = (me.getZ() >> 4) - 8; cz <= (me.getZ() >> 4) + 8; cz++) {
@@ -523,10 +559,50 @@ public final class Endgame {
         }
     }
 
+    /** A place somebody found, near enough to go to; it is forgotten when one of us stands there and sees nothing. */
+    @Nullable
+    private BlockPos told(@Nullable BlockPos place) {
+        return place != null && level().getGameTime() >= toldRest && place.distSqr(self.blockPosition()) < 800 * 800 ? place : null;
+    }
+
+    /** No way there: on our own till then. */
+    private long toldRest;
+
+    /** Ground of a warped forest in sight, else where another of us saw one. */
+    @Nullable
+    private BlockPos anyForest() {
+        BlockPos wood = warpedForest();
+        BlockPos told = told(bases().warpedForest);
+        if (told == null ? wood != null : wood == null && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(told)) < 32) {
+            bases().warpedForest = wood;
+            bases().setDirty();
+            return wood;
+        }
+        return wood != null ? wood : told;
+    }
+
     private boolean fortressTick(long now) {
         lookRound(now);
+        BlockPos told = told(bases().blazeSpawner);
         if (spawner != null) {
+            if (told == null) {
+                bases().blazeSpawner = spawner;
+                bases().setDirty();
+            }
             return true;
+        }
+        if (told != null) {
+            note = "to the blazes another of us found at " + told.toShortString();
+            Trek.Status st = trek.to(told, 24);
+            if (st == Trek.Status.WORKING) {
+                return true;
+            }
+            if (st == Trek.Status.ARRIVED) { // (there, and no spawner to be seen)
+                bases().blazeSpawner = null;
+                bases().setDirty();
+            } else {
+                toldRest = now + 2400;
+            }
         }
         if (bricks != null) {
             note = "nether bricks at " + bricks.toShortString();
@@ -969,48 +1045,54 @@ public final class Endgame {
     private int poolTicks;
     private long poolRest;
 
-    private static boolean isPearl(ItemStack s) {
-        return s.is(Items.ENDER_PEARL) || s.is(Items.ENDER_EYE);
+    private static boolean forEyes(ItemStack s) {
+        return s.is(Items.ENDER_PEARL) || s.is(Items.ENDER_EYE) || s.is(Items.BLAZE_ROD) || s.is(Items.BLAZE_POWDER);
     }
 
     private int pearls() {
         return count(Items.ENDER_PEARL) + count(Items.ENDER_EYE);
     }
 
-    /** Whom the pearls of those about go to: the one with most of them, once they are enough together and nobody has enough alone. */
+    private int dust() {
+        return count(Items.ENDER_EYE) + powder();
+    }
+
+    /** Whom the pearls (and rods) of the party go to: the one with most pearls, once there are enough together and nobody has enough alone. */
     @Nullable
     private ClonePlayer keeper(long now) {
         int all = 0;
+        int dust = 0;
         int best = 0;
         ClonePlayer most = null;
-        for (var p : level().players()) {
-            if (!(p instanceof ClonePlayer c) || !c.isAlive() || c.controller() == null || c.distanceToSqr(self) > 512 * 512 /* (the whole hunt: all have to name the same one) */) {
-                continue;
-            }
+        for (ClonePlayer c : party()) {
             Endgame other = c.controller().endgame();
             int has = other.pearls();
-            if (has == 0 || has >= EYES || now - other.hunted > 200 || now < other.poolRest) {
+            if (has >= EYES && other.dust() >= EYES || now - other.hunted > 200 || now < other.poolRest) {
                 continue;
             }
             all += has;
-            if (has > best || has == best && c.getId() < most.getId()) {
+            dust += other.dust();
+            if (has > best || has == best && most != null && c.getId() < most.getId()) {
                 best = has;
                 most = c;
             }
         }
-        return all >= EYES ? most : null;
+        return all >= EYES && dust >= EYES ? most : null;
     }
 
     /** Sixteen hunters had twenty-two pearls and not one of them thirteen: the others bring theirs to the keeper, who waits for them. */
     private boolean pool(long now) {
-        if (now < poolRest || pearls() == 0 || ClonePlayer.playersFight()) {
+        if (now < poolRest || pearls() + dust() == 0) {
             keeper = null;
             return false;
         }
         if ((now + self.getId()) % 20 == 0) {
             keeper = keeper(now);
         }
-        if (keeper == null) {
+        Endgame other = keeper == null ? this : keeper.controller().endgame();
+        boolean pearls = other.pearls() < EYES && pearls() > 0;
+        boolean dust = other.dust() < EYES && dust() > 0;
+        if (keeper == null || !pearls && !dust) {
             poolTicks = 0;
             return false;
         }
@@ -1032,7 +1114,8 @@ public final class Endgame {
         self.setXRot(30f);
         var bag = self.getInventory();
         for (int i = 0; i < bag.getContainerSize(); i++) {
-            if (isPearl(bag.getItem(i))) {
+            ItemStack s = bag.getItem(i);
+            if (forEyes(s) && (s.is(Items.ENDER_EYE) || (s.is(Items.ENDER_PEARL) ? pearls : dust))) {
                 ItemAid.gift(self.drop(bag.removeItemNoUpdate(i), false, true), keeper.getUUID());
             }
         }
@@ -1058,7 +1141,7 @@ public final class Endgame {
         EnderMan after = nearest(level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(32), e -> e.isAlive() && e.getTarget() == self && (now >= leftAlone.getOrDefault(e.getUUID(), 0L) || self.getLastHurtByMob() == e && self.tickCount - self.getLastHurtByMobTimestamp() < 100)));
         man = after == null ? man : after; // (one that is after us before one that minds its own business)
         boolean angry = after != null;
-        ItemEntity pearl = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> isPearl(e.getItem()) && e.isAlive() && !ItemAid.giftForOther(e, self)));
+        ItemEntity pearl = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> forEyes(e.getItem()) && e.isAlive() && !ItemAid.giftForOther(e, self)));
         if (pearl != null && (!angry || pearl.distanceTo(self) < 2)) {
             post = null;
             note = "a pearl on the ground";
@@ -1109,11 +1192,13 @@ public final class Endgame {
         }
         if (forest == null && now - lookedAt >= 60) {
             lookedAt = now;
-            forest = warpedForest();
+            forest = anyForest();
         }
         if (forest != null) {
             note = "through the warped forest, to " + forest.toShortString();
-            if (trek.to(forest, 4) != Trek.Status.WORKING) {
+            Trek.Status st = trek.to(forest, 4);
+            if (st != Trek.Status.WORKING) {
+                toldRest = st == Trek.Status.FAILED ? now + 2400 : toldRest;
                 forest = null; // on to another part of it
             }
             return true;

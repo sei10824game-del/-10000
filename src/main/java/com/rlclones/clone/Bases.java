@@ -187,6 +187,11 @@ public class Bases extends SavedData {
     /** A block of the open End portal in the overworld, once somebody has opened one. */
     @Nullable
     public BlockPos endPortal;
+    /** What the first of us to see one found in the Nether: ground of a warped forest, a blaze spawner. */
+    @Nullable
+    public BlockPos warpedForest;
+    @Nullable
+    public BlockPos blazeSpawner;
 
     public void addPortal(ResourceKey<Level> dim, BlockPos pos) {
         for (Portal p : portals) {
@@ -684,6 +689,8 @@ public class Bases extends SavedData {
         if (tag.contains("end_portal")) {
             r.endPortal = NbtUtils.readBlockPos(tag.getCompound("end_portal"));
         }
+        r.warpedForest = tag.contains("warped_forest") ? NbtUtils.readBlockPos(tag.getCompound("warped_forest")) : null;
+        r.blazeSpawner = tag.contains("blaze_spawner") ? NbtUtils.readBlockPos(tag.getCompound("blaze_spawner")) : null;
         ListTag portalList = tag.getList("portals", Tag.TAG_COMPOUND);
         for (int i = 0; i < portalList.size(); i++) {
             CompoundTag pt = portalList.getCompound(i);
@@ -779,6 +786,12 @@ public class Bases extends SavedData {
         tag.put("portals", portalList);
         if (endPortal != null) {
             tag.put("end_portal", NbtUtils.writeBlockPos(endPortal));
+        }
+        if (warpedForest != null) {
+            tag.put("warped_forest", NbtUtils.writeBlockPos(warpedForest));
+        }
+        if (blazeSpawner != null) {
+            tag.put("blaze_spawner", NbtUtils.writeBlockPos(blazeSpawner));
         }
         CompoundTag c = new CompoundTag();
         contents.forEach((k, items) -> {

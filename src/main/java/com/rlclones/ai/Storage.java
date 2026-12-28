@@ -1022,7 +1022,7 @@ public final class Storage {
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockPos p = feet.relative(d);
             if (self.level().getBlockState(p).canBeReplaced() && self.level().getBlockState(p.above()).canBeReplaced()
-                    && !self.level().getBlockState(p.below()).getCollisionShape(self.level(), p.below()).isEmpty()) {
+                    && !self.level().getBlockState(p.below()).getCollisionShape(self.level(), p.below()).isEmpty() && !Motor.atPortal(self.level(), p)) {
                 return p;
             }
         }

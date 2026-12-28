@@ -1452,11 +1452,25 @@ public final class Motor {
      * Place the held block at {@code target} by right-clicking a face of an adjacent solid block, exactly as a
      * player builds (supports walls and roofs). Returns true if the block is there afterwards.
      */
+    /** In the way into a portal: no place for a chest, a table or a furnace, which nobody digs away (soak: fifteen clones stood before one for 5000 ticks). */
+    public static boolean atPortal(net.minecraft.world.level.Level level, BlockPos at) {
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-2, -1, -2), at.offset(2, 1, 2))) {
+            if (level.getBlockState(p).is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean placeBlockAt(BlockPos target) {
         if (!com.rlclones.clone.CloneMobs.canUseHands(self)) {
             return false;
         }
         ServerLevel level = self.serverLevel();
+        if (self.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem held
+                && (held.getBlock() instanceof net.minecraft.world.level.block.EntityBlock || held.getBlock() instanceof net.minecraft.world.level.block.CraftingTableBlock) && atPortal(level, target)) {
+            return false;
+        }
         BlockState cur = level.getBlockState(target);
         if (!cur.canBeReplaced() && !cur.isAir() && cur.getDestroySpeed(level, target) == 0f && cur.getCollisionShape(level, target).isEmpty() && !cur.hasBlockEntity()
                 && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && self.getEyePosition().distanceTo(Vec3.atCenterOf(target)) <= BLOCK_REACH) {

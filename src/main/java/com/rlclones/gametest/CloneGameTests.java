@@ -2103,6 +2103,8 @@ public final class CloneGameTests {
         b.shafts.clear();
         b.projects.clear();
         b.plans.clear();
+        b.warpedForest = null;
+        b.blazeSpawner = null;
         b.setDirty();
     }
 

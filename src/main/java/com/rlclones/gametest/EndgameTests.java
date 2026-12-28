@@ -184,6 +184,25 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(9, 2, 7), 0.5);
     }
 
+    /** No chest or table where one steps into a portal; a little further off is fine. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
+    public static void keepsThePortalFree(GameTestHelper h) {
+        BlockPos in = CloneGameTests.litPortal(h);
+        ClonePlayer c = CloneGameTests.clone(h, 5.5, 5.5, 0f, false);
+        BlockPos door = in.north();
+        BlockPos aside = in.north(5);
+        c.moveTo(in.getX() + 0.5, in.getY(), in.getZ() - 2.5);
+        h.runAfterDelay(10, () -> {
+            for (var item : new net.minecraft.world.item.Item[]{Items.CHEST, Items.CRAFTING_TABLE, Items.FURNACE}) {
+                c.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(item));
+                h.assertTrue(!c.controller().motor().placeBlockAt(door) && h.getLevel().getBlockState(door).isAir(), item + " before the portal");
+            }
+            h.assertTrue(c.controller().motor().placeBlockAt(aside), "but five blocks off");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** The first pearl becomes an eye, and not one of the blaze rods is lost over it. */
     @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-trek")
     public static void makesAnEyeAndLosesNoRod(GameTestHelper h) {
@@ -280,14 +299,68 @@ public final class EndgameTests {
         });
     }
 
-    /** Thirteen pearls between three of them: all to the one with most. */
-    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    /** Rods enough between two of them, though neither has seven: both go on to the pearls. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-rods")
+    public static void theRodsOfAllCount(GameTestHelper h) {
+        ClonePlayer[] all = {corridor(h), CloneGameTests.clone(h, 10.5, 7.5, 0f, false)};
+        var nether = h.getLevel().getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        for (int i = 0; i < 2; i++) {
+            kit(all[i]);
+            all[i].getInventory().add(new ItemStack(Items.BLAZE_ROD, 4 - i));
+            all[i].teleportTo(nether, 8.5 + i * 3, 128, 8.5, 0, 0);
+        }
+        java.util.function.BiConsumer<com.rlclones.ai.Endgame.Stage, String> is = (stage, why) -> {
+            for (ClonePlayer c : all) {
+                c.controller().endgame().tick(nether.getGameTime());
+                h.assertTrue(c.controller().endgame().stage() == stage, why + ": " + c.controller().endgame().stage());
+            }
+        };
+        h.runAfterDelay(10, () -> is.accept(com.rlclones.ai.Endgame.Stage.FORTRESS, "seven rods in all, none to lose"));
+        h.runAfterDelay(20, () -> all[1].getInventory().add(new ItemStack(Items.BLAZE_ROD, 3)));
+        h.runAfterDelay(130, () -> {
+            is.accept(com.rlclones.ai.Endgame.Stage.PEARLS, "ten rods in all");
+            finish(h, all);
+            h.succeed();
+        });
+    }
+
+    /** The fortress and the warped forest one of them has seen are where all the others go. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-told")
+    public static void goesWhereAnotherHasBeen(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        var nether = h.getLevel().getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        c.teleportTo(nether, 8.5, 128, 8.5, 0, 0);
+        var known = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+        BlockPos fire = known.blazeSpawner = new BlockPos(8, 128, 208);
+        BlockPos wood = known.warpedForest = new BlockPos(208, 128, 8);
+        java.util.function.Consumer<BlockPos> goes = to -> {
+            for (int i = 0; i < 2; i++) {
+                c.controller().endgame().tick(nether.getGameTime());
+            }
+            h.assertTrue(c.controller().endgame().report().contains(to.toShortString()), "to " + to.toShortString() + ": " + c.controller().endgame().report());
+        };
+        h.runAfterDelay(20, () -> {
+            goes.accept(fire);
+            c.getInventory().add(new ItemStack(Items.BLAZE_ROD, 10));
+        });
+        h.runAfterDelay(130, () -> {
+            goes.accept(wood);
+            known.blazeSpawner = known.warpedForest = null;
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** Thirteen pearls between three of them: all to the one with most, and the rods it lacks. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-pool")
     public static void putsThePearlsTogether(GameTestHelper h) {
         ClonePlayer[] all = {corridor(h), CloneGameTests.clone(h, 10.5, 7.5, 0f, false), CloneGameTests.clone(h, 12.5, 7.5, 0f, false)};
         int[] has = {4, 5, 4};
         for (int i = 0; i < all.length; i++) {
             kit(all[i]);
             all[i].getInventory().add(new ItemStack(Items.ENDER_PEARL, has[i]));
+            all[i].getInventory().add(new ItemStack(Items.BLAZE_ROD, 7 - has[i]));
         }
         h.onEachTick(() -> {
             for (ClonePlayer c : all) {
@@ -299,7 +372,7 @@ public final class EndgameTests {
         });
         h.succeedWhen(() -> {
             int[] now = java.util.Arrays.stream(all).mapToInt(c -> c.getInventory().countItem(Items.ENDER_PEARL)).toArray();
-            h.assertTrue(now[1] == 13, "one has all thirteen: " + java.util.Arrays.toString(now) + " " + all[0].controller().endgame().report());
+            h.assertTrue(now[1] == 13 && all[1].getInventory().countItem(Items.BLAZE_ROD) >= 7, "one has all thirteen, and seven rods: " + java.util.Arrays.toString(now) + " " + all[0].controller().endgame().report());
             finish(h, all);
         });
     }
