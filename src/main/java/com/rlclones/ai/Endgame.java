@@ -962,13 +962,103 @@ public final class Endgame {
     private int stares;
     private final java.util.Map<java.util.UUID, Long> leftAlone = new java.util.HashMap<>();
 
+    /** When it last was after endermen: those who are put their pearls together. */
+    private long hunted = Long.MIN_VALUE / 2;
+    @Nullable
+    private ClonePlayer keeper;
+    private int poolTicks;
+    private long poolRest;
+
+    private static boolean isPearl(ItemStack s) {
+        return s.is(Items.ENDER_PEARL) || s.is(Items.ENDER_EYE);
+    }
+
+    private int pearls() {
+        return count(Items.ENDER_PEARL) + count(Items.ENDER_EYE);
+    }
+
+    /** Whom the pearls of those about go to: the one with most of them, once they are enough together and nobody has enough alone. */
+    @Nullable
+    private ClonePlayer keeper(long now) {
+        int all = 0;
+        int best = 0;
+        ClonePlayer most = null;
+        for (var p : level().players()) {
+            if (!(p instanceof ClonePlayer c) || !c.isAlive() || c.controller() == null || c.distanceToSqr(self) > 512 * 512 /* (the whole hunt: all have to name the same one) */) {
+                continue;
+            }
+            Endgame other = c.controller().endgame();
+            int has = other.pearls();
+            if (has == 0 || has >= EYES || now - other.hunted > 200 || now < other.poolRest) {
+                continue;
+            }
+            all += has;
+            if (has > best || has == best && c.getId() < most.getId()) {
+                best = has;
+                most = c;
+            }
+        }
+        return all >= EYES ? most : null;
+    }
+
+    /** Sixteen hunters had twenty-two pearls and not one of them thirteen: the others bring theirs to the keeper, who waits for them. */
+    private boolean pool(long now) {
+        if (now < poolRest || pearls() == 0 || ClonePlayer.playersFight()) {
+            keeper = null;
+            return false;
+        }
+        if ((now + self.getId()) % 20 == 0) {
+            keeper = keeper(now);
+        }
+        if (keeper == null) {
+            poolTicks = 0;
+            return false;
+        }
+        if (++poolTicks > 6000) {
+            return noPool(now);
+        }
+        if (keeper == self) {
+            note = "waits for the pearls of the others";
+            motor.stop();
+            return true;
+        }
+        if (self.distanceTo(keeper) > 2.5 || !self.hasLineOfSight(keeper)) {
+            note = "takes its pearls to " + keeper.getGameProfile().getName();
+            return trek.to(keeper.blockPosition(), 2) != Trek.Status.FAILED || noPool(now);
+        }
+        motor.stop();
+        Vec3 to = keeper.position().subtract(self.position());
+        self.setYRot((float) Math.toDegrees(net.minecraft.util.Mth.atan2(to.z, to.x)) - 90f);
+        self.setXRot(30f);
+        var bag = self.getInventory();
+        for (int i = 0; i < bag.getContainerSize(); i++) {
+            if (isPearl(bag.getItem(i))) {
+                ItemAid.gift(self.drop(bag.removeItemNoUpdate(i), false, true), keeper.getUUID());
+            }
+        }
+        com.rlclones.RLClones.LOGGER.info("QUEST {} hands its pearls to {}", self.getGameProfile().getName(), keeper.getGameProfile().getName());
+        trek.reset();
+        keeper = null;
+        return true;
+    }
+
+    /** They do not come together: each on its own again for a while. */
+    private boolean noPool(long now) {
+        poolRest = now + 3000;
+        poolTicks = 0;
+        keeper = null;
+        trek.reset();
+        return false;
+    }
+
     public boolean huntEndermen(long now) {
+        hunted = now;
         EnderMan man = nearest(level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(48, 16, 48),
                 e -> e.isAlive() && now >= leftAlone.getOrDefault(e.getUUID(), 0L) && (e.getTarget() == self || self.hasLineOfSight(e))));
         EnderMan after = nearest(level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(32), e -> e.isAlive() && e.getTarget() == self && (now >= leftAlone.getOrDefault(e.getUUID(), 0L) || self.getLastHurtByMob() == e && self.tickCount - self.getLastHurtByMobTimestamp() < 100)));
         man = after == null ? man : after; // (one that is after us before one that minds its own business)
         boolean angry = after != null;
-        ItemEntity pearl = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> e.getItem().is(Items.ENDER_PEARL) && e.isAlive()));
+        ItemEntity pearl = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(20, 10, 20), e -> isPearl(e.getItem()) && e.isAlive() && !ItemAid.giftForOther(e, self)));
         if (pearl != null && (!angry || pearl.distanceTo(self) < 2)) {
             post = null;
             note = "a pearl on the ground";
@@ -978,6 +1068,9 @@ public final class Endgame {
         }
         if (post != null) {
             return postTick(man, angry, now);
+        }
+        if (!angry && pool(now)) {
+            return true;
         }
         if (man != null && blocks() >= 8 && (angry || self.getHealth() >= self.getMaxHealth() * 0.8f)) {
             if (!self.onGround() && !self.onClimbable() && !self.isInWater() && !self.isInLava()) {

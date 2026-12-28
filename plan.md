@@ -1207,7 +1207,9 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
 - 検証はソークの途中開始(soak.flag の `kit nether` / `kit eyes` / `kit end`)。素手からの通しは時間がかかりすぎるので、段階ごとに確かめる。
 
 ### 現状(2026-12-28)
-- 合格基準 1・2・4・5 は段階ごとのソークで確認。3 はパール狩りと目の作成まで。1回の通しで目を13個揃えるのは未実証(最高9個)。
+- 合格基準 1・2・4・5 は段階ごとのソークで確認。3 も確認(パール狩りのソーク、16体・24000ティック×2回とも、1体に目13個)。
+- パールは持ち寄る: `Endgame.pool`。狩りをしている者の合計が13個になったら、一番多く持つ者(`keeper`)が待ち、他が届ける。全員が同じ相手を選ぶよう、数える範囲は狩り場全体(512ブロック)。128ブロックでは食い違って集まらないことがあった。テスト `EndgameTests.putsThePearlsTogether`。
+- 未実施: ネザー突入から竜討伐までを1回の通しで。ブレイズロッドは持ち寄らない(各自7本)。
 
 ## 遊んで見つかった「動かない・気づかない」の修正(2026-12-28)
 
@@ -1222,6 +1224,7 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
 | 遠くの戦いに気づかない | `TeamDefense.battle` / `goToBattle`: 強敵(`required` 2以上)は見えていれば索敵距離いっぱい、弱敵は手の空いた者だけ48ブロック。人数待ちは敵の見える所で(`regroup`)、逃走OFFなら待たない | `LedgeTests.goesToAFight…` `leavesASmallFight…` |
 | 強敵に全員で殴りかかり、赤い間の無駄打ちばかり | `ai/Pack.java`: 3体ずつ交代、追われた者は引き回す。`Motor.red` | `PackTests.takesTurnsOnAStrongOne` |
 | 松明がなくスポナーに苦戦 | `ai/Spawners.java`: 受けた傷と戦った時間を檻ごとに数え(`TROUBLE`)、越えたら壊す(ブレイズは残す) | `PackTests.breaksTheCage…` `leavesAHarmlessCage` |
+| 盾や特効エンチャントを見ずに武器を選ぶ | `Equipment.bestWeaponSlot(p, foe)`: 相手に効く分を足す。構えた盾には斧 | `PackTests.takesTheWeapon…` |
 | クモの巣を歩いて渡る | `util/Sticky.java`(他MODの巣も一度掛かれば覚える)、`PathProxyEntity.Ways`(遠回り)、`webReflex`(剣などで切る)。素手しかなければそのまま通る | `FlowTests.cutsItsWay…` `walksRoundWebs` `wadesThrough…` |
 
 - アリーナの測定: `soak.flag` に `arena` と `clones N`、名前空間 `rlclones_crowd`(`gametest/ArenaSoak.java`)。
@@ -1229,3 +1232,7 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
 - 軽量化2(400体): 重かったのは全プレイヤーの総当たりと、世界の幅いっぱいを見る検索。`EntityLookupMixin`(小さい箱は区画を直接引く)、`ChunkCompanyMixin`+`LocalMobCapMixin`(湧き上限)、`TemptedMixin` `MobDespawnMixin` `SpawnDistanceMixin`、`MobAtRestMixin`(止まったモブ)、`CraftingGridMixin`(手作業クラフトの全レシピ検索)。`Pace` は5段まで、考えずに続ける場面は `goesOn`。
   - 測定は自然湧きを入れて行う: `soak.flag` に `mobs`(昼)か `night`。湧きを切った測定では上の半分が見えない。
   - 結果(CPU ms/tick、2コアずつ並べて): いずれも2回平均で、夜 直す前300体 76.3 / 直した後400体 76.0。昼 58.8 / 60.3。残りは平らで、突出した所はない。
+- 軽量化3(500体を狙ったが届かず): 400体(直す前)と500体(直した後)で 夜 77.8 / 86.8、昼 77.2 / 89.3。同じ重さなら430〜450体ほど。
+  - 残したもの: `FarOffMixin`(段3以上のとき、32ブロック以内に誰もおらず人間からも見えないモブは4ティックに1回)。500体で約5%減。テスト `FlowTests.whatNobodyIsNear…`。
+  - やめたもの(測って効果なし): 経路探索を他のコアで並列に(経路は1体8µs→2µsになるが、全体は速くならない)、敵が遠くに見えるだけなら半分のティックで考える、湧き試行をチャンク半分ずつ。
+  - これ以上は、考える回数や視野を削る(=賢さを落とす)か、シミュレーション距離を下げるしかない。

@@ -280,6 +280,30 @@ public final class EndgameTests {
         });
     }
 
+    /** Thirteen pearls between three of them: all to the one with most. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void putsThePearlsTogether(GameTestHelper h) {
+        ClonePlayer[] all = {corridor(h), CloneGameTests.clone(h, 10.5, 7.5, 0f, false), CloneGameTests.clone(h, 12.5, 7.5, 0f, false)};
+        int[] has = {4, 5, 4};
+        for (int i = 0; i < all.length; i++) {
+            kit(all[i]);
+            all[i].getInventory().add(new ItemStack(Items.ENDER_PEARL, has[i]));
+        }
+        h.onEachTick(() -> {
+            for (ClonePlayer c : all) {
+                if (c.isAlive()) {
+                    c.controller().endgame().huntEndermen(h.getLevel().getGameTime());
+                    c.controller().motor().tick();
+                }
+            }
+        });
+        h.succeedWhen(() -> {
+            int[] now = java.util.Arrays.stream(all).mapToInt(c -> c.getInventory().countItem(Items.ENDER_PEARL)).toArray();
+            h.assertTrue(now[1] == 13, "one has all thirteen: " + java.util.Arrays.toString(now) + " " + all[0].controller().endgame().report());
+            finish(h, all);
+        });
+    }
+
     /** What it is after next follows from its bag. */
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
     public static void theBagSaysWhatIsNext(GameTestHelper h) {
