@@ -127,7 +127,7 @@ public final class Endgame {
 
     /** Out of what a stay in the Nether lives on: home while it can. */
     private boolean spent() {
-        return dry > 4000 || !canHeal() && (self.getFoodData().getFoodLevel() < 14 || self.getHealth() < self.getMaxHealth() * 0.6f) || Progression.pickLevel(self) < 0 && !self.controller().crafting().toolsPending();
+        return dry > 4000 || !canHeal() && (self.getFoodData().getFoodLevel() < 14 || self.getHealth() < self.getMaxHealth() * 0.6f) || Progression.pickLevel(self) < 0 && (stage == Stage.GO_HOME /* (to and fro 430 times) */ || !self.controller().crafting().toolsPending());
     }
 
     public Stage stage() {
