@@ -558,7 +558,7 @@ public final class Trek {
                 return NEVER; // lava or water behind it (under water already there is no other way out than through the wet rock)
             }
         }
-        if (Bases.get(self.getServer()).nearest(level.dimension(), Vec3.atCenterOf(p), 8) != null) {
+        if (fails < 2 /* (but where there is no other way: shut in by a hut they stood for good) */ && Bases.get(self.getServer()).nearest(level.dimension(), Vec3.atCenterOf(p), 8) != null) {
             return NEVER;
         }
         int ticks = digTicks.computeIfAbsent(st, s -> {

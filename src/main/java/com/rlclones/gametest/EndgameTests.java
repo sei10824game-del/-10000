@@ -75,6 +75,24 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(12, 2, 7), 1);
     }
 
+    /** Shut in by the wall of our own base, with no other way: through it. And one boat is never put away, a second is. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-hut")
+    public static void getsOutOfItsOwnBase(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int z = 5; z <= 9; z++) {
+            for (int y = 2; y <= 8; y++) {
+                h.setBlock(new BlockPos(5, y, z), Blocks.COBBLESTONE);
+            }
+        }
+        CloneGameTests.clearBases(h);
+        com.rlclones.clone.Bases.get(h.getLevel().getServer()).addOwned(h.getLevel().dimension(), h.absolutePos(new BlockPos(3, 2, 7)), c);
+        c.getInventory().setItem(20, new ItemStack(Items.OAK_BOAT));
+        c.getInventory().setItem(21, new ItemStack(Items.OAK_BOAT));
+        var spare = com.rlclones.ai.Storage.unneededSlots(c);
+        h.assertTrue(!spare.contains(20) && spare.contains(21), "one boat of two is spare: " + spare);
+        trek(h, c, new BlockPos(12, 2, 7), 1);
+    }
+
     /** Lava inside the wall on the straight way: it digs where there is none. */
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
     public static void digsRoundLavaInTheWall(GameTestHelper h) {

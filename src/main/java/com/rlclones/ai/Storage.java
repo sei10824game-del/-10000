@@ -181,9 +181,14 @@ public final class Storage {
         int seeds = 0;
         int blocks = 0;
         int wood = 0;
+        boolean boat = false;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (s.isEmpty() || i == weapon || i == ranged || i == inv.selected) {
+                continue;
+            }
+            if (!boat && s.getItem() instanceof net.minecraft.world.item.BoatItem) {
+                boat = true; // (one: the next water comes)
                 continue;
             }
             Item it = s.getItem();
