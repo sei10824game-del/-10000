@@ -7129,7 +7129,7 @@ public final class CloneGameTests {
         h.succeedWhen(() -> {
             var play = cr.controller().creative().play();
             long kinds = play.duelLog.stream().distinct().count();
-            h.assertTrue(killed[0] >= 2, "monsters dealt with: " + killed[0] + " (" + play.log + ")");
+            h.assertTrue(killed[0] >= 2, "monsters dealt with: " + killed[0] + " (" + play.log + ") clone " + h.relativeVec(cr.position()) + " husk " + h.relativeVec(foe[0].position()) + " others " + h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, cr.getBoundingBox().inflate(32)).stream().map(m -> m.getType().toShortString() + h.relativeVec(m.position()) + " age " + m.tickCount).toList());
             h.assertTrue(kinds >= 2, "not always the rod: " + play.duelLog + " (" + play.log + ")");
             finish(h, cr);
         });

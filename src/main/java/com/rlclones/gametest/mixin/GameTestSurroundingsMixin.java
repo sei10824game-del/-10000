@@ -34,6 +34,17 @@ public abstract class GameTestSurroundingsMixin {
                 level.setBlock(p, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
             }
         }
+        // a natural dungeon beside the arena: its spawner heeds no rule, and its zombies came into a duel meant for one husk
+        for (int cx = -4; cx <= 5; cx++) {
+            for (int cz = -4; cz <= 5; cz++) {
+                var chunk = level.getChunkSource().getChunkNow((o.getX() >> 4) + cx, (o.getZ() >> 4) + cz);
+                for (BlockPos p : chunk == null ? java.util.Set.<BlockPos>of() : java.util.Set.copyOf(chunk.getBlockEntitiesPos())) {
+                    if (level.getBlockState(p).is(Blocks.SPAWNER) && (p.getY() < o.getY() || p.getY() > o.getY() + 44)) { // (not one a test beside this one has set up)
+                        level.setBlock(p, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    }
+                }
+            }
+        }
         // the arenas are dark: monsters would spawn in and around them, wander in or be heard inside (the longest arena is 66 blocks)
         level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
         level.getEntitiesOfClass(Mob.class, new AABB(o).inflate(20).expandTowards(66, 0, 16), e -> e instanceof Enemy).forEach(Mob::discard);
