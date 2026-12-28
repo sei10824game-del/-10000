@@ -28,7 +28,7 @@ import java.util.List;
 @GameTestHolder("rlclones_crowd")
 @PrefixGameTestTemplate(false)
 public final class ArenaSoak {
-    private static final int SIZE = 80, HIGH = 200, TICKS = 2400;
+    private static final int SIZE = 80, HIGH = 200, TICKS = 4000;
 
     private ArenaSoak() {
     }
@@ -72,10 +72,10 @@ public final class ArenaSoak {
         List<Mob> foes = new ArrayList<>();
         h.runAfterDelay(100, () -> {
             for (int i = 0; i < 6; i++) {
-                Mob m = EntityType.RAVAGER.create(level);
+                Mob m = (CloneGameTests.soakLine("mixed") == null ? EntityType.RAVAGER : List.of(EntityType.RAVAGER, EntityType.VINDICATOR, EntityType.WITHER_SKELETON, EntityType.EVOKER, EntityType.PIGLIN_BRUTE, EntityType.WARDEN).get(i)).create(level);
                 m.moveTo(low.getX() + SIZE / 2.0 - 10 + 10 * (i % 3), low.getY() + 1, low.getZ() + SIZE / 2.0 - 5 + 10 * (i / 3), 0, 0);
-                m.getAttribute(Attributes.MAX_HEALTH).setBaseValue(20000);
-                m.setHealth(20000);
+                m.getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000);
+                m.setHealth(1000);
                 m.setPersistenceRequired();
                 level.addFreshEntity(m);
                 foes.add(m);
@@ -84,15 +84,36 @@ public final class ArenaSoak {
         SoakProbe probe = new SoakProbe();
         com.rlclones.ai.Prof.reset();
         com.rlclones.ai.Prof.on = CloneGameTests.soakLine("prof") != null;
+        java.util.Map<String, Integer> roles = new java.util.TreeMap<>(); // clone ticks spent on each part of the pack's fight
+        java.util.Map<String, Integer> hits = new java.util.TreeMap<>(); // in which part they were hurt
+        java.util.Map<ClonePlayer, Float> health = new java.util.HashMap<>();
+        java.util.Map<ClonePlayer, String> role = new java.util.HashMap<>();
         int[] tick = {0};
         h.onEachTick(() -> {
             probe.tick(++tick[0], clones.size());
+            clones.stream().filter(ClonePlayer::isAlive).forEach(c -> roles.merge(c.controller().option() == Option.FIGHT ? c.controller().pack().debug : "-" + c.controller().option(), 1, Integer::sum));
+            for (ClonePlayer c : clones) {
+                float was = health.getOrDefault(c, 20f);
+                if (c.getHealth() < was - 3) {
+                    Mob by = foes.stream().filter(Mob::isAlive).min(java.util.Comparator.comparingDouble(m -> com.rlclones.ai.Senses.gap(c, m))).orElse(null);
+                    hits.merge(role.getOrDefault(c, "") + (by == null ? "" : by.getTarget() == c ? " (its target" + (com.rlclones.ai.Senses.gap(c, by) < 1 ? ", close)" : ")") : " (not its target)"), 1, Integer::sum);
+                }
+                health.put(c, c.getHealth());
+                role.put(c, c.controller().pack().debug);
+            }
+            if (tick[0] % 400 == 0) {
+                RLClones.LOGGER.info("ROLES t={} {}", tick[0], roles);
+                RLClones.LOGGER.info("HITS t={} {}", tick[0], hits);
+                roles.clear();
+            }
             if (tick[0] % 100 == 0 && !foes.isEmpty()) {
                 long alive = clones.stream().filter(ClonePlayer::isAlive).count();
                 long fight = clones.stream().filter(c -> c.isAlive() && c.controller().option() == Option.FIGHT).count();
                 long near = clones.stream().filter(c -> c.isAlive() && foes.stream().anyMatch(f -> f.distanceTo(c) < 16)).count();
-                double dealt = foes.stream().mapToDouble(f -> 20000 - f.getHealth()).sum();
-                RLClones.LOGGER.info("ARENA t={} alive={} fighting={} within16={} dealt={}", tick[0], alive, fight, near, (int) dealt);
+                
+                double dealt = foes.stream().mapToDouble(f -> 1000 - f.getHealth()).sum();
+                RLClones.LOGGER.info("ARENA t={} alive={} fighting={} within16={} dealt={} blows={} vain={} foes={}", tick[0], alive, fight, near, (int) dealt, com.rlclones.ai.Motor.blows, com.rlclones.ai.Motor.vainBlows,
+                        foes.stream().filter(Mob::isAlive).count());
             }
         });
         h.runAtTickTime(TICKS, () -> {

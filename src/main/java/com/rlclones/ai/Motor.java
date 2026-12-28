@@ -1001,6 +1001,11 @@ public final class Motor {
         return block.getType() == HitResult.Type.MISS;
     }
 
+    /** Just hit, red still: for this half second nothing more can be done to it. */
+    public static boolean red(Entity target) {
+        return target instanceof net.minecraft.world.entity.LivingEntity e && e.hurtTime > 0 && e.isAlive();
+    }
+
     /** The best weapon in hand; true when it is ready for a full blow (one drawn this very tick hits like a fist: what it adds counts from the next one). */
     public boolean swordReady() {
         int weapon = Equipment.bestWeaponSlot(self);
@@ -1017,12 +1022,20 @@ public final class Motor {
         return new Vec3(Mth.clamp(p.x, bb.minX, bb.maxX), Mth.clamp(p.y, bb.minY, bb.maxY), Mth.clamp(p.z, bb.minZ, bb.maxZ));
     }
 
+    /** Blows struck by all clones, and those of them that took nothing off (soak). */
+    public static int blows, vainBlows;
+
     public void attack(Entity target) {
         self.resetLastActionTime();
         if (com.rlclones.clone.CloneMobs.bodyStrike(self, target)) {
             self.resetAttackStrengthTicker();
         } else {
+            float before = target instanceof net.minecraft.world.entity.LivingEntity e ? e.getHealth() + e.getAbsorptionAmount() : 0;
             self.attack(target);
+            blows++;
+            if (target instanceof net.minecraft.world.entity.LivingEntity e && e.getHealth() + e.getAbsorptionAmount() >= before) {
+                vainBlows++;
+            }
         }
         self.swing(InteractionHand.MAIN_HAND);
     }

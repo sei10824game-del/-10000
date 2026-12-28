@@ -211,12 +211,16 @@ public final class CloneController {
     private final CombatGround ground;
     private final TeamDefense defense;
     private final Ledge ledge;
+    private final Pack pack;
     private final ArmorCoop armorCoop;
     public ArmorCoop armorCoop(){return armorCoop;}
     public void queueArmorCraft(net.minecraft.world.item.Item result){if(option!=null&&option!=Option.FIGHT&&option!=Option.FLEE&&!motor.miningCommitted())finishOption(false);crafting.forcedTarget=result;armorCoop.commission(result);nextOption=Option.CRAFT;}
     public TeamDefense defense(){return defense;}
     public Ledge ledge() {
         return ledge;
+    }
+    public Pack pack() {
+        return pack;
     }
     public CombatGround ground(){return ground;}
     public RangedBow rangedBow(){return rangedBow;}
@@ -311,6 +315,7 @@ public final class CloneController {
         ground = new CombatGround(self,motor);
         defense = new TeamDefense(self,perception,motor);
         ledge = new Ledge(self, perception, motor);
+        pack = new Pack(self, perception, motor);
         armorCoop = new ArmorCoop(self,motor);
         development = new DevelopmentLearning(self,perception,crafting,storage,lighting,civicWork);
         enemyLastAttack.defaultReturnValue(Long.MIN_VALUE);
@@ -3600,9 +3605,17 @@ public final class CloneController {
 
     public int simpleHunts;
 
-    /** All of them at the foot of a drop: hit from the edge, or gone down to together. True: that was this tick's fight. */
+    /** All of them at the foot of a drop: hit from the edge, or gone down to together; a strong one: taken on in turns. True: that was this tick's fight. */
     private boolean fromTheLedge(long now) {
         Ledge.Say say = forcedAction != null ? Ledge.Say.NOTHING : ledge.tick(target, now);
+        if (say == Ledge.Say.NOTHING && forcedAction == null) {
+            say = pack.tick(target, now);
+            Entity other = pack.elsewhere();
+            if (other != null) {
+                switchCombatTarget(other, now);
+                return true;
+            }
+        }
         if (say == Ledge.Say.NOTHING) {
             return false;
         }
@@ -3637,6 +3650,13 @@ public final class CloneController {
             if(action!=null)closeCombatStep(false,false);
             ground.end(false); fightBestAt=now; fightBlocked=0;
             return false;
+        }
+        if (!hunt && !endgame.wantsSpawner() && spawners.underFire(target, now)) {
+            if (action != null) closeCombatStep(false, false);
+            ground.end(false);
+            fightBestAt = now;
+            fightBlocked = 0;
+            return false; // the cage they come out of goes first
         }
         if (!hunt && Senses.threats(perception, self, now, 24).isEmpty() && defense.goToBattle(now)) {
             if (action != null) closeCombatStep(false, false);
@@ -3905,7 +3925,7 @@ public final class CloneController {
                 }
             }
             CombatAction pick = forcedAction != null ? forcedAction
-                    : (ground.exposed()||ledge.shooting())&&(mask&CombatAction.SHOOT.bit())!=0?CombatAction.SHOOT
+                    : (ground.exposed()||ledge.shooting()||pack.shooting())&&(mask&CombatAction.SHOOT.bit())!=0?CombatAction.SHOOT
                     : free != null && (mask & free.bit()) != 0 ? free : null;
             int a = pick != null && (mask & pick.bit()) != 0 ? pick.ordinal() : brain().chooseCombat(targetType, s, mask);
             if (a < 0) {
@@ -4051,7 +4071,7 @@ public final class CloneController {
      * Not with the shield up, from shooters (they only gain by it) or from what is quicker than we are.
      */
     private boolean keepsOff(Entity t) {
-        if (option != Option.FIGHT || forcedAction != null || !self.onGround() || self.isInWater() || self.isUsingItem() || self.getAttackStrengthScale(0.5f) >= 0.85f
+        if (option != Option.FIGHT || forcedAction != null || !self.onGround() || self.isInWater() || self.isUsingItem() || self.getAttackStrengthScale(0.5f) >= 0.85f && !(t instanceof LivingEntity e && e.hurtTime > 4)
                 || action != CombatAction.APPROACH && action != CombatAction.ATTACK && action != CombatAction.SPRINT_ATTACK && action != CombatAction.HOLD
                 && action != CombatAction.STRAFE_LEFT && action != CombatAction.STRAFE_RIGHT && action != CombatAction.POSITION) {
             return false;
@@ -4105,7 +4125,7 @@ public final class CloneController {
             }
             case ATTACK -> {
                 motor.lookAt(t);
-                if (motor.canHit(t)) {
+                if (motor.canHit(t) && !Motor.red(t)) {
                     if (self.getMainHandItem().getItem() instanceof net.minecraft.world.item.SwordItem && self.onGround() && !self.isSprinting()
                             && enemiesAround(t, 2.5) >= 2) {
                         swordSweeps++;
@@ -4130,7 +4150,7 @@ public final class CloneController {
                 if (!motor.withinReach(t)) {
                     motor.moveToward(t.position());
                 }
-                if (!self.onGround() && self.getDeltaMovement().y < 0 && motor.canHit(t)) {
+                if (!self.onGround() && self.getDeltaMovement().y < 0 && motor.canHit(t) && !Motor.red(t)) {
                     if (self.getMainHandItem().getItem() instanceof net.minecraft.world.item.AxeItem) {
                         axeCrits++;
                     }
@@ -4144,7 +4164,7 @@ public final class CloneController {
                 motor.lookAt(t);
                 motor.moveToward(t.position());
                 motor.sprint(true);
-                if (motor.canHit(t)) {
+                if (motor.canHit(t) && !Motor.red(t)) {
                     motor.attack(t);
                     actionDone = true;
                 }

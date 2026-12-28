@@ -82,6 +82,7 @@ public final class TeamDefense {
     public static void attacked(ClonePlayer victim,Entity attacker,long now){attacked(victim,attacker,now,0);}
     public static void attacked(ClonePlayer victim,Entity attacker,long now,float amount){
         if(attacker==null||attacker==victim||!attacker.isAlive()||Senses.isAllyOf(attacker,victim)||com.rlclones.clone.CloneMobs.playerSide(attacker))return;
+        Spawners.hurt(victim,attacker,now,amount);
         if(CALLS.containsKey(attacker.getUUID())&&now-CALLS.get(attacker.getUUID())<10)return;
         if(CALLS.size()>=256)CALLS.remove(CALLS.keySet().iterator().next());CALLS.put(attacker.getUUID(),now);
         if(BATTLES.size()<64||BATTLES.containsKey(attacker))BATTLES.put(attacker,now);
