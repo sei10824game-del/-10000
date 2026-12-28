@@ -124,4 +124,29 @@ public final class PackTests {
             h.succeed();
         });
     }
+
+    /** The weapon goes by who is in front of it: Smite for the undead, the better blade for the rest, an axe where a shield is up. */
+    @GameTest(template = "arena", timeoutTicks = 60, batch = "weapon")
+    public static void takesTheWeaponThatFitsTheEnemy(GameTestHelper h) {
+        ClonePlayer c = CloneGameTests.clone(h, 7.5, 7.5, 0f, false);
+        ItemStack smite = new ItemStack(Items.STONE_SWORD);
+        smite.enchant(net.minecraft.world.item.enchantment.Enchantments.SMITE, 5);
+        c.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+        c.getInventory().add(smite);
+        c.getInventory().add(new ItemStack(Items.WOODEN_AXE));
+        java.util.function.Function<LivingEntity, net.minecraft.world.item.Item> against =
+                foe -> c.getInventory().getItem(com.rlclones.ai.Equipment.bestWeaponSlot(c, foe)).getItem();
+        var zombie = h.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(9, 2, 9));
+        var creeper = h.spawnWithNoFreeWill(EntityType.CREEPER, new BlockPos(5, 2, 9));
+        h.assertTrue(against.apply(zombie) == Items.STONE_SWORD, "Smite against a zombie");
+        h.assertTrue(against.apply(creeper) == Items.DIAMOND_SWORD, "the diamond sword against a creeper");
+        ClonePlayer rival = CloneGameTests.clone(h, 5.5, 5.5, 0f, false);
+        rival.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        rival.startUsingItem(net.minecraft.world.InteractionHand.OFF_HAND);
+        h.succeedWhen(() -> {
+            h.assertTrue(rival.isBlocking(), "the shield is up");
+            h.assertTrue(against.apply(rival) == Items.WOODEN_AXE, "an axe against a shield");
+            CloneGameTests.finish(h, c, rival);
+        });
+    }
 }

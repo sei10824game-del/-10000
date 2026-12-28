@@ -1,5 +1,6 @@
 package com.rlclones.ai;
 
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -19,6 +20,7 @@ import net.minecraft.world.item.ElytraItem;
 import net.minecraft.world.item.FireworkRocketItem;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
@@ -72,6 +74,11 @@ public final class Equipment {
     }
 
     public static int bestWeaponSlot(Player p) {
+        return bestWeaponSlot(p, p instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null && c.controller().target() instanceof LivingEntity foe ? foe : null);
+    }
+
+    /** Against this one ({@code null} = nobody in particular). */
+    public static int bestWeaponSlot(Player p, @Nullable LivingEntity foe) {
         Inventory inv = p.getInventory();
         int best = -1;
         double bestScore = 1.0;
@@ -81,6 +88,11 @@ public final class Equipment {
                 continue;
             }
             double score = Math.max(attackDamage(s), learnedSwing(p, s)) * (worn(s) ? 0.6 : 1.0); // (a worn one after a sound one)
+            if (foe != null) {
+                // what it does to this very one: Smite to the undead, Bane to spiders (scaled as attackDamage is); and only an axe knocks a raised shield down
+                score += s.isEnchanted() ? EnchantmentHelper.getDamageBonus(s, foe.getMobType()) * 0.6 : 0;
+                score += foe.isBlocking() && s.canDisableShield(foe.getUseItem(), foe, p) ? 10 : 0;
+            }
             if (score > bestScore + 0.01) {
                 bestScore = score;
                 best = i;
