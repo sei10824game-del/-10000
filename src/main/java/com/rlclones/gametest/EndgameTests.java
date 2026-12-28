@@ -198,6 +198,11 @@ public final class EndgameTests {
                 h.assertTrue(!c.controller().motor().placeBlockAt(door) && h.getLevel().getBlockState(door).isAir(), item + " before the portal");
             }
             h.assertTrue(c.controller().motor().placeBlockAt(aside), "but five blocks off");
+            h.getLevel().removeBlock(aside, false);
+            BlockPos hut = com.rlclones.ai.Builder.findSite(c, java.util.List.of());
+            h.assertTrue(hut == null || hut.distSqr(in) >= 144, "a hut by the portal, " + hut);
+            com.rlclones.clone.Bases.get(h.getLevel().getServer()).portals.clear();
+            h.assertTrue(com.rlclones.ai.Builder.findSite(c, java.util.List.of()) != null, "there is room for one but for the portal");
             finish(h, c);
             h.succeed();
         });

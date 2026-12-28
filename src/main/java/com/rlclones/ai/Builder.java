@@ -196,6 +196,12 @@ public final class Builder {
     public static BlockPos findSite(ServerPlayer p, List<BlockPos> avoidCenters) {
         ServerLevel level = p.serverLevel();
         BlockPos feet = p.blockPosition();
+        List<BlockPos> avoid = new java.util.ArrayList<>(avoidCenters);
+        for (var portal : com.rlclones.clone.Bases.get(level.getServer()).portals) { // (soak: a hut right before the portal, and thirteen of sixteen never got through it)
+            if (portal.dimension().equals(level.dimension())) {
+                avoid.add(portal.pos());
+            }
+        }
         BlockPos best = null;
         double bestD = Double.MAX_VALUE;
         for (int dx = -10; dx <= 10; dx++) {
@@ -203,7 +209,7 @@ public final class Builder {
                 for (int dy = -1; dy <= 1; dy++) {
                     BlockPos origin = feet.offset(dx - 2, dy, dz - 2);
                     double d = centerOf(origin).distSqr(feet);
-                    if (d >= bestD || !siteOk(level, origin, avoidCenters)) {
+                    if (d >= bestD || !siteOk(level, origin, avoid)) {
                         continue;
                     }
                     bestD = d;
