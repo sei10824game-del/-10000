@@ -222,6 +222,7 @@ public final class Endgame {
     }
 
     public void onDimensionChanged() {
+        restUntil = 0; // (whatever did not work over there)
         restocked = level().dimension() == Level.OVERWORLD ? count(Items.BLAZE_ROD) + count(Items.BLAZE_POWDER) > 0 : restocked;
         dry = 0;
         trek.reset();
@@ -469,7 +470,7 @@ public final class Endgame {
             bases().forgetPortal(p);
             return true;
         }
-        if (far < 0.6) {
+        if (level().getBlockState(self.blockPosition()).is(Blocks.NETHER_PORTAL)) {
             motor.stop(); // standing in the purple: the trip starts in a few seconds
             return true;
         }
