@@ -227,8 +227,9 @@ public final class EndgameTests {
     }
 
     /** The first pearl becomes an eye, and not one of the blaze rods is lost over it. */
-    @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-trek")
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-eye") // (by itself: with a portal of another test known to all it set out for the Nether instead)
     public static void makesAnEyeAndLosesNoRod(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
         ClonePlayer c = corridor(h);
         kit(c);
         c.getInventory().add(new ItemStack(Items.BLAZE_ROD, 7));
