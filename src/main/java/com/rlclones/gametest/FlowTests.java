@@ -495,4 +495,35 @@ public final class FlowTests {
             h.succeed();
         });
     }
+
+    /** What grows is drawn as ever: a section that knows its cells hears of a crop planted later, and after a while of ticks it has grown. */
+    @GameTest(template = "arena", timeoutTicks = 100)
+    public static void whatIsPlantedLaterGrowsToo(GameTestHelper h) {
+        var level = h.getLevel();
+        BlockPos soil = h.absolutePos(new BlockPos(3, 6, 3));
+        var chunk = level.getChunkAt(soil);
+        var section = chunk.getSection(chunk.getSectionIndex(soil.getY() + 1));
+        var cells = (com.rlclones.ai.util.TickingCells) section;
+        for (int i = 0; i < com.rlclones.ai.util.TickingCells.LOOKED_THROUGH_AFTER; i++) {
+            cells.rlclones$mayTick(0, 0, 0);
+        }
+        int x = soil.getX() & 15;
+        int y = soil.getY() + 1 & 15;
+        int z = soil.getZ() & 15;
+        h.assertTrue(!cells.rlclones$mayTick(x, y, z), "nothing grows here yet");
+        level.setBlockAndUpdate(soil, net.minecraft.world.level.block.Blocks.SOUL_SAND.defaultBlockState());
+        level.setBlockAndUpdate(soil.above(), net.minecraft.world.level.block.Blocks.NETHER_WART.defaultBlockState());
+        level.setBlockAndUpdate(soil.above(2), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        for (int i = 0; i < 4096; i++) {
+            var state = section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
+            h.assertTrue(cells.rlclones$mayTick(i & 15, i >> 8, i >> 4 & 15) == (state.isRandomlyTicking() || state.getFluidState().isRandomlyTicking()), "wrong about " + state);
+        }
+        h.runAfterDelay(1, () -> {
+            for (int i = 0; i < 400 && level.getBlockState(soil.above()).getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 0; i++) {
+                level.tickChunk(chunk, 300);
+            }
+            h.assertTrue(level.getBlockState(soil.above()).getOptionalValue(net.minecraft.world.level.block.NetherWartBlock.AGE).orElse(0) > 0, "it never grew");
+            h.succeed();
+        });
+    }
 }

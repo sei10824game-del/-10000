@@ -482,6 +482,20 @@ GameTest（`src/main/java/com/rlclones/gametest/CloneGameTests.java`）で確認
 * 効果（再生・不運）の良し悪しを学習し、悪い効果を牛乳で消すこと／毒の残留雲を悪いと学習して出て近寄らないこと
 
 
+### 大量に出すときの設定
+本物のForgeサーバー(約210体、2コア、4GB)で左右を入れ替えて測った、サーバースレッドのCPU時間の差です。
+
+| 設定 | 差 |
+|---|---|
+| Linux: Javaの起動オプションに `-XX:+UseTransparentHugePages` | 約-14% |
+| `config/rlclones-common.toml` の `cloneSimulationDistance` を 6 → 4(見える範囲は128 → 96ブロック) | 約-8% |
+| FerriteCore + ModernFix を入れる | 0〜-5%、メモリーは約-40% |
+| 上の3つ全部 | -14〜-23% |
+
+* Windowsで同じ働きをするのは `-XX:+UseLargePages` です。実行するユーザーに「メモリ内のページのロック」の権限が要ります。Windowsでは測っていません。
+* `-XX:+UseParallelGC` だけ、Java 21、ServerCore、Radiumでは軽くなりませんでした。インライン化を増やすオプションは17%重くなりました。
+* Radium・Canaryとは一緒に入れられます(同じ所を直しているmixinはこちらが引きます)。
+
 ### 視認候補処理の性能比較
 
 `./gradlew benchmarkPerception` で、以前の全件ソートと最適化した近傍64件の選別を比較できます。

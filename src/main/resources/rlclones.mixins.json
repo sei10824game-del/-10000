@@ -2,6 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.rlclones.mixin",
+  "plugin": "com.rlclones.mixin.OtherMods",
   "compatibilityLevel": "JAVA_17",
   "refmap": "rlclones.refmap.json",
   "client": [
@@ -40,6 +41,9 @@
     "MobDespawnMixin",
     "FarOffMixin",
     "TemptedMixin",
+    "TickingCellsMixin",
+    "RandomTickMixin",
+    "TickingSectionsMixin",
     "EntityLookupMixin",
     "SpawnDistanceMixin",
     "MobAtRestMixin",
