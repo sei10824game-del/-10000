@@ -3719,7 +3719,8 @@ public final class CloneController {
                 fightBest = away;
                 fightBestAt = now;
             }
-            if (now - fightBestAt > 200) {
+            // (near enough to hit and still not hit: five seconds tell. After ten the others out of the corner of its eye were forgotten as well, and it walked off)
+            if (now - fightBestAt > (motor.withinReach(prey) ? 100 : 200)) {
                 unreachableMobs.put(prey.getId(), now + 2400); // in reach behind a corner, or in a pit: another one (soak: 26000 ticks spent looking at one animal)
                 target = null;
                 return true;

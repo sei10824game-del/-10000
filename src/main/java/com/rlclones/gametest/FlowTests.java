@@ -526,4 +526,40 @@ public final class FlowTests {
             h.succeed();
         });
     }
+
+    /** In a crowd what lies on the ground only grows older on most ticks: as old as ever, and it still falls when its block goes and is carried by water. */
+    @GameTest(template = "arena", timeoutTicks = 200, batch = "itemrest")
+    public static void whatLiesOnTheGroundGrowsOldAndStillFalls(GameTestHelper h) {
+        var level = h.getLevel();
+        for (int i = 0; i < 24; i++) {
+            CloneGameTests.clone(h, 1.5 + i % 6, 1.5 + i / 6, 0f, false);
+        }
+        BlockPos high = h.absolutePos(new BlockPos(7, 0, 7)).atY(220);
+        for (BlockPos p : BlockPos.betweenClosed(high.offset(-3, -4, -3), high.offset(3, -1, 3))) {
+            level.setBlockAndUpdate(p, p.getY() == high.getY() - 4 || p.getY() == high.getY() - 1 ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+        }
+        for (var d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            level.setBlockAndUpdate(high.offset(-2, 0, -2).relative(d), Blocks.STONE.defaultBlockState()); // (a basin: the water stays, and the item in it)
+        }
+        var falls = new net.minecraft.world.entity.item.ItemEntity(level, high.getX() + 2.5, high.getY(), high.getZ() + 2.5, new ItemStack(Items.DIRT), 0, 0, 0);
+        var floats = new net.minecraft.world.entity.item.ItemEntity(level, high.getX() - 1.5, high.getY(), high.getZ() - 1.5, new ItemStack(Items.STICK), 0, 0, 0);
+        falls.setPickUpDelay(60);
+        level.addFreshEntity(falls);
+        level.addFreshEntity(floats);
+        h.runAfterDelay(50, () -> {
+            h.assertTrue(falls.getAge() == falls.tickCount && falls.tickCount >= 49, "age " + falls.getAge() + " after " + falls.tickCount);
+            h.assertTrue(falls.hasPickUpDelay() && falls.onGround(), "lies there");
+            level.setBlockAndUpdate(high.offset(2, -1, 2), Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(high.offset(-2, 0, -2), Blocks.WATER.defaultBlockState());
+        });
+        h.runAfterDelay(75, () -> {
+            h.assertTrue(!falls.hasPickUpDelay(), "can be picked up by now");
+            h.assertTrue(falls.getY() < high.getY() - 1, "still hangs at " + falls.getY());
+            h.assertTrue(floats.isInWater() && floats.getY() > high.getY() + 0.05, "the water does not lift it: " + floats.getY());
+            falls.discard();
+            floats.discard();
+            level.setBlockAndUpdate(high.offset(-2, 0, -2), Blocks.AIR.defaultBlockState());
+            h.succeed();
+        });
+    }
 }

@@ -47,6 +47,7 @@
     "EntityLookupMixin",
     "SpawnDistanceMixin",
     "MobAtRestMixin",
+    "ItemAtRestMixin",
     "CloneRecipeAdvancementMixin"
   ]
 }
