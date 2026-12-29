@@ -376,6 +376,37 @@ public final class EndgameTests {
         enderman(h, 4, 8);
     }
 
+    /** On broken ground, where it takes a few steps to a place for a post: the shield up, and a blow after each of its (soak: seven of ten died on those steps). */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-trek")
+    public static void parriesAnEndermanAtItsThroat(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= (x * 7 + z * 3) % 5 - 1 && (x != 7 || z != 7); y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.WARPED_NYLIUM);
+                }
+            }
+        }
+        Vec3 middle = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        c.moveTo(middle.x, middle.y, middle.z);
+        var man = h.spawn(net.minecraft.world.entity.EntityType.ENDERMAN, new BlockPos(9, 4, 7));
+        man.setPersistenceRequired();
+        h.onEachTick(() -> {
+            if (c.isAlive() && man.isAlive()) {
+                keepIn(h, man);
+                man.setTarget(c);
+                c.controller().endgame().huntEndermen(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && !man.isAlive() && c.controller().endgame().parries > 0, "it is dead and we are not (" + c.getHealth() + ", the enderman " + man.getHealth() + ", "
+                    + c.controller().endgame().parries + " parries, " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
     /** Two of them, one on each side. */
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "endgame-trek")
     public static void fightsTwoEndermen(GameTestHelper h) {
@@ -623,6 +654,24 @@ public final class EndgameTests {
         }
     }
 
+    /** On the open ground, so that who comes home gets on from there (a test's own box has walls of barrier: thirteen eyes in the bag, and no way out). */
+    private static BlockPos portalOutdoors(net.minecraft.server.level.ServerLevel level, int x, int z) {
+        level.getChunk(x >> 4, z >> 4);
+        BlockPos foot = new BlockPos(x, level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+        for (BlockPos p : BlockPos.betweenClosed(foot.offset(-4, -1, -2), foot.offset(4, 6, 7))) {
+            level.setBlockAndUpdate(p, (p.getY() < foot.getY() ? Blocks.GRASS_BLOCK : Blocks.AIR).defaultBlockState());
+        }
+        for (int i = -1; i <= 2; i++) {
+            for (int y = -1; y <= 3; y++) {
+                if (i == -1 || i == 2 || y == -1 || y == 3) {
+                    level.setBlockAndUpdate(foot.offset(i, y, 0), Blocks.OBSIDIAN.defaultBlockState());
+                }
+            }
+        }
+        level.setBlockAndUpdate(foot, Blocks.FIRE.defaultBlockState());
+        return foot;
+    }
+
     private static void land(ClonePlayer c, net.minecraft.server.level.ServerLevel level, int x, int z) {
         level.getChunk(x >> 4, z >> 4);
         int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
@@ -649,12 +698,15 @@ public final class EndgameTests {
         var spawning = h.getLevel().getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING); // (off on a GameTest server)
         spawning.set(true, h.getLevel().getServer());
         CloneGameTests.clearBases(h);
-        BlockPos inside = CloneGameTests.litPortal(h);
-        com.rlclones.clone.Bases.get(h.getLevel().getServer()).addPortal(net.minecraft.world.level.Level.OVERWORLD, inside);
+        BlockPos home = stage.equals("nether") ? portalOutdoors(h.getLevel(), 7, 38) : CloneGameTests.litPortal(h);
+        com.rlclones.clone.Bases.get(h.getLevel().getServer()).addPortal(net.minecraft.world.level.Level.OVERWORLD, home);
         var all = new java.util.ArrayList<ClonePlayer>();
         for (int i = 0; i < clones; i++) {
             ClonePlayer c = CloneGameTests.clone(h, 5.5 + i % 3, 5.5 + i / 3 % 3, 0f, true);
             kit(c);
+            if (stage.equals("nether")) {
+                c.teleportTo(h.getLevel(), home.getX() - 1.5 + i % 4, home.getY(), home.getZ() + 2.5 + i / 4, 0, 0);
+            }
             start(c, stage, i);
             all.add(c);
         }

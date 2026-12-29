@@ -305,6 +305,9 @@ public final class Endgame {
         if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS && s != Stage.UP) {
             tidyBag();
         }
+        if (underWay() && s != Stage.PEARLS /* (see there) */ && s != Stage.DRAGON && !covered && !(s == Stage.RODS && fort(self.position())) && fendsOff()) {
+            return true;
+        }
         if (!holdsGround() && self.onGround() && self.getHealth() < self.getMaxHealth() * 0.75f && FoodAid.foodItems(self) > 0
                 && Senses.threats(self.controller().perception(), self, now, 12).isEmpty() && eat()) {
             note = "a bite, for the wounds";
@@ -722,7 +725,7 @@ public final class Endgame {
     private boolean held;
 
     private boolean holds() {
-        return needsCover() || passesBy() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (post != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+        return needsCover() || passesBy() || underWay() && !atThroat().isEmpty() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (post != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
     }
 
     /** Out of arrows, and only one or two of them about: out with the sword, as the usual fight does it. */
@@ -1273,6 +1276,10 @@ public final class Endgame {
         if (!angry && pool(now)) {
             return true;
         }
+        if (fendsOff()) {
+            foot = null;
+            return true;
+        }
         if (man != null && blocks() >= 8 && (angry || self.getHealth() >= self.getMaxHealth() * 0.8f)) {
             if (!self.onGround() && !self.onClimbable() && !self.isInWater() && !self.isInLava()) {
                 return true; // land first (each hop on the way there it had thought of the forest again, and never arrived)
@@ -1322,6 +1329,71 @@ public final class Endgame {
             return true;
         }
         return roam(now, 64);
+    }
+
+    /** Those endermen that will be at our throat in a moment, when there is a shield to meet them with. */
+    private List<EnderMan> atThroat() {
+        return post != null || !self.getOffhandItem().is(Items.SHIELD) ? List.of()
+                : level().getEntitiesOfClass(EnderMan.class, self.getBoundingBox().inflate(4), e -> e.isAlive() && e.getTarget() == self && e.distanceTo(self) < 4);
+    }
+
+    private boolean parrying;
+
+    private boolean fendsOff() {
+        List<EnderMan> men = self.onGround() ? atThroat() : List.of();
+        if (men.isEmpty() && parrying && self.isUsingItem() && self.getUsedItemHand() == InteractionHand.OFF_HAND) {
+            self.stopUsingItem();
+        }
+        parrying = !men.isEmpty();
+        return parrying && parry(men);
+    }
+
+    /** When each of them struck last (or came near enough to). */
+    private final java.util.Map<java.util.UUID, Integer> struck = new java.util.HashMap<>();
+    public int parries;
+
+    /**
+     * Endermen at our throat and no post under us: the shield up towards them, and a blow right after each of theirs (the next comes a second later) or before they are near enough for one
+     * (1.4 blocks; the sword reaches three). Soak: seven of ten died on the few steps to a place for a post, or climbing one, a blow a second and none given back.
+     */
+    private boolean parry(List<EnderMan> men) {
+        EnderMan due = null;
+        EnderMan prey = null;
+        int longest = 12;
+        for (EnderMan m : men) {
+            if (m.distanceTo(self) > 2.4) {
+                struck.remove(m.getUUID());
+            } else {
+                struck.putIfAbsent(m.getUUID(), self.tickCount - 13);
+                if (m.swinging && m.swingTime <= 0) {
+                    struck.put(m.getUUID(), self.tickCount);
+                }
+                int since = self.tickCount - struck.get(m.getUUID());
+                if (since > longest && since < 45 /* (it does not get at us) */) {
+                    longest = since;
+                    due = m;
+                }
+            }
+            if ((prey == null || m.getHealth() < prey.getHealth()) && motor.withinReach(m) && shows(m) != null) {
+                prey = m;
+            }
+        }
+        note = "parries " + men.size();
+        boolean ready = motor.swordReady();
+        if (due == null && prey != null && ready) {
+            if (self.isUsingItem()) {
+                self.stopUsingItem();
+            }
+            return strike(prey);
+        }
+        EnderMan man = due != null ? due : nearest(men);
+        motor.stop();
+        motor.lookAt(new Vec3(man.getX(), Math.min(self.getEyeY(), man.getY() + 1.4), man.getZ())); // (not in the eye)
+        if (!self.isUsingItem()) {
+            motor.useHeldItem(InteractionHand.OFF_HAND);
+            parries++;
+        }
+        return true;
     }
 
     private boolean free(BlockPos p) {
