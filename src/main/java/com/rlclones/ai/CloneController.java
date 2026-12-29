@@ -927,7 +927,9 @@ public final class CloneController {
         Prof.add(Prof.HAZARD, ph);
         long ps = Prof.t();
         idleWhyTick = now;
-        if (fireStepReflex()) {
+        if (endgame.leavesLava()) {
+            idleWhy = "lava";
+        } else if (fireStepReflex()) {
             idleWhy = "fire-step"; // first of all: FIRE-HIT showed clones hurt ten times beside a campfire while the item branch (idle=item) held the tick
         } else if (itemBusy) {
             // drinking / scooping water / waiting for a pearl: nothing else this tick
@@ -1657,6 +1659,7 @@ public final class CloneController {
         }
         if (cleanTarget != null || escaping || phase % 20 != 0 || cleanedInWindow >= 16 || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)
                 || self.containerMenu != self.inventoryMenu || option == Option.FIGHT || option == Option.FLEE || motor.isFlying()
+                || self.level().dimensionType().ultraWarm() // (the Nether is full of magma, with lava behind it: soak, one dug itself into that)
                 || self.isInLava() || hostileWithin(8, now) || brain().harmfulBlocks().isEmpty()) {
             return;
         }

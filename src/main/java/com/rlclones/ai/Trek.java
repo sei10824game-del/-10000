@@ -110,7 +110,7 @@ public final class Trek {
             stepTicks = 0;
         }
         BlockPos next = steps.peek();
-        if (edge) {
+        if (edge || trace) {
             if (path.length() > 900) {
                 path.delete(0, 450);
             }
@@ -174,20 +174,36 @@ public final class Trek {
         outOfLava(feet());
     }
 
-    /** The nearest dry place to stand on: there, before anything else is thought about (it stood in it and tried to shut out the next cell of it, until it was burnt). */
+    /** The nearest dry place to stand on, by a way a body fits through: there, before anything else is thought about (it stood in it and tried to shut out the next cell of it, until it was burnt). */
     private void outOfLava(BlockPos feet) {
         doing = "out of the lava";
-        Vec3 bank = from == null ? self.position() : Vec3.atBottomCenterOf(from);
-        double best = Double.MAX_VALUE;
-        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-5, -1, -5), feet.offset(5, 2, 5))) {
-            double d = self.position().distanceToSqr(Vec3.atBottomCenterOf(p));
-            if (d < best && level.getFluidState(p).isEmpty() && open(level.getBlockState(p), p) && open(level.getBlockState(p.above()), p.above()) && level.getBlockState(p.below()).blocksMotion()) {
-                best = d;
-                bank = Vec3.atBottomCenterOf(p);
+        var back = new java.util.HashMap<BlockPos, BlockPos>();
+        var queue = new java.util.ArrayDeque<BlockPos>();
+        back.put(feet, feet);
+        queue.add(feet);
+        BlockPos bank = null;
+        while (bank == null && !queue.isEmpty() && back.size() < 600) {
+            BlockPos at = queue.poll();
+            for (Direction d : Direction.values()) {
+                BlockPos p = at.relative(d);
+                if (!level.getBlockState(p).getCollisionShape(level, p).isEmpty() || !level.getBlockState(p.above()).getCollisionShape(level, p.above()).isEmpty() || back.putIfAbsent(p, at) != null) {
+                    continue;
+                }
+                queue.add(p);
+                if (open(level.getBlockState(p), p) && open(level.getBlockState(p.above()), p.above()) && level.getBlockState(p.below()).blocksMotion()) {
+                    bank = p;
+                    break;
+                }
+            }
+        }
+        BlockPos to = from == null ? feet : from;
+        for (BlockPos p = bank; p != null && !p.equals(feet); p = back.get(p)) {
+            if (p.getX() != feet.getX() || p.getZ() != feet.getZ()) {
+                to = p; // (the first one that is not straight above us)
             }
         }
         motor.dare();
-        motor.moveToward(bank);
+        motor.moveToward(Vec3.atBottomCenterOf(to));
         motor.jump();
     }
 
@@ -200,6 +216,8 @@ public final class Trek {
 
     /** Ticks this step may take (more when something hard is dug by hand). */
     private int budget = 160;
+    /** (Soaks) the last ticks of every step, not only along an edge. */
+    public static boolean trace;
     /** The last ticks along an edge, for the log when one falls all the same. */
     private final StringBuilder path = new StringBuilder();
     @Nullable

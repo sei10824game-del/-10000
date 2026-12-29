@@ -90,6 +90,18 @@ public final class Endgame {
         return Bases.get(self.getServer());
     }
 
+    /** In the lava: out of it, before anything else (they stood in it and ate, or tidied away a block, until they were dead). */
+    public boolean leavesLava() {
+        if (!self.isInLava() || self.fireImmune() || self.hasEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE)) {
+            return false;
+        }
+        post = null;
+        note = "out of the lava";
+        self.stopUsingItem();
+        trek.leaveLava();
+        return true;
+    }
+
     /** Armour, a weapon, a pickaxe, food and blocks enough for the Nether. */
     public boolean ready() {
         return lacks().isEmpty();
@@ -98,7 +110,8 @@ public final class Endgame {
     /** What is still missing for the Nether ("" = nothing). */
     private String lacks() {
         int weapon = Equipment.bestWeaponSlot(self);
-        return Progression.pickLevel(self) < 2 ? "an iron pickaxe"
+        int pick = level().dimension() == Level.NETHER ? 0 : count(Items.ENDER_EYE) >= EYES || bases().endPortal != null ? 1 : 2; // (nothing there or on the way to the End needs iron: soak, they went home 500 blocks for it, and down for ore with fourteen eyes)
+        return Progression.pickLevel(self) < pick ? pick == 2 ? "an iron pickaxe" : "a pickaxe"
                 : self.getArmorValue() < 10 ? "armour (" + self.getArmorValue() + ")"
                 : weapon < 0 || Equipment.attackDamage(self.getInventory().getItem(weapon)) < 3.7 ? "a weapon" /* (an iron sword counts 3.8) */
                 : FoodAid.foodItems(self) < 4 ? "food"
@@ -309,11 +322,7 @@ public final class Endgame {
             motor.stop();
             return true;
         }
-        if (self.isInLava() && !self.fireImmune() && !self.hasEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE)) {
-            post = null; // (before a bite for the wounds, above all: they stood in it and ate until they were dead)
-            note = "out of the lava";
-            stopDrawing();
-            trek.leaveLava();
+        if (leavesLava()) {
             return true;
         }
         if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS && s != Stage.UP) {
@@ -410,6 +419,9 @@ public final class Endgame {
         }
         note = "up to " + dig.toShortString() + " for " + lacksForDig();
         Trek.Status st = trek.to(dig, 2);
+        if (st == Trek.Status.ARRIVED) {
+            dig = null; // (the end of the tunnel it dug before this: soak, one stood there for 20000 ticks with fourteen eyes)
+        }
         if (st == Trek.Status.FAILED) {
             dig = dig.relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 12);
             trek.reset();

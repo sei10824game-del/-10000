@@ -466,6 +466,45 @@ public final class EndgameTests {
         });
     }
 
+    /** Lava to its knees, the nearest dry cell behind a wall: round by the way there is, not against the wall until it is dead. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-trek")
+    public static void findsTheWayOutOfTheLava(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 4; y++) {
+                    h.setBlock(new BlockPos(x, y, z), y < 4 && (z == 6 && x >= 5 && x <= 7 || z == 8 && x == 7 || z == 7 && x == 5) ? Blocks.AIR : Blocks.NETHERRACK);
+                }
+            }
+        }
+        h.setBlock(new BlockPos(7, 2, 6), Blocks.LAVA); // (dry two blocks south of it, past the wall; the way out is the cell at the other end, one step up)
+        h.setBlock(new BlockPos(5, 2, 7), Blocks.NETHERRACK);
+        h.setBlock(new BlockPos(5, 4, 7), Blocks.AIR);
+        h.setBlock(new BlockPos(5, 4, 6), Blocks.AIR);
+        Vec3 top = h.absoluteVec(new Vec3(2.5, 5, 7.5));
+        c.moveTo(top.x, top.y, top.z);
+        int[] in = {0};
+        h.runAfterDelay(120, () -> {
+            Vec3 end = h.absoluteVec(new Vec3(7.5, 2, 6.5));
+            c.moveTo(end.x, end.y, end.z);
+            c.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE, 400, 4));
+        });
+        h.onEachTick(() -> {
+            if (h.getTick() > 121 && in[0] < 1000) {
+                in[0] += c.isInLava() ? 1 : 0;
+                c.controller().endgame().tick(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.runAfterDelay(320, () -> {
+            h.assertTrue(!c.isInLava() && in[0] < 150, "out of it: " + in[0] + " ticks, at " + h.relativePos(c.blockPosition()) + " " + c.controller().endgame().report());
+            in[0] = 1000;
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** At the bottom of a flooded shaft and nearly out of breath: up. */
     @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
     public static void comesUpForAir(GameTestHelper h) {
@@ -521,6 +560,23 @@ public final class EndgameTests {
             h.assertTrue(c.getInventory().countItem(Items.RAW_IRON) == 1, "the iron is in the bag (" + c.getInventory().getFreeSlot() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
+    }
+
+    /** The blocks round a clone, top down, a row for each z: ~ a source of lava, 1-8 running lava, # solid, @ the clone. */
+    private static String lavaMap(ClonePlayer c) {
+        StringBuilder sb = new StringBuilder();
+        for (int y = 3; y >= -2; y--) {
+            sb.append("\n    y").append(c.getBlockY() + y);
+            for (int z = -4; z <= 4; z++) {
+                sb.append(' ');
+                for (int x = -4; x <= 4; x++) {
+                    BlockPos p = c.blockPosition().offset(x, y, z);
+                    var st = c.level().getBlockState(p);
+                    sb.append(!st.getFluidState().isEmpty() ? st.getFluidState().isSource() ? "~" : "" + st.getFluidState().getAmount() : x == 0 && z == 0 && y >= 0 && y < 2 ? "@" : st.blocksMotion() ? "#" : ".");
+                }
+            }
+        }
+        return sb.toString();
     }
 
     /** Two of them, one on each side. */
@@ -666,6 +722,15 @@ public final class EndgameTests {
             bag.clearContent();
             bag.add(new ItemStack(Items.ENDER_EYE, 13));
             is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "thirteen eyes");
+            kit(c);
+            for (int i = 0; i < bag.items.size(); i++) {
+                if (bag.items.get(i).is(Items.DIAMOND_PICKAXE)) {
+                    bag.items.set(i, new ItemStack(Items.COBBLESTONE, 64));
+                }
+            }
+        });
+        h.runAfterDelay(25 /* (the armour counts from the next tick) */, () -> {
+            is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "thirteen eyes and stone pickaxes"); // (soak: down for iron with them)
             finish(h, c);
             h.succeed();
         });
@@ -829,6 +894,8 @@ public final class EndgameTests {
         long[] clock = {System.nanoTime()};
         float[] health = new float[clones];
         var blows = new java.util.HashMap<ClonePlayer, java.util.ArrayDeque<String>>();
+        var burnt = new java.util.HashMap<ClonePlayer, Long>();
+        com.rlclones.ai.Trek.trace = true;
         boolean rushed = CloneGameTests.soakLine("rushed") != null;
         h.startSequence().thenExecuteFor(ticks, () -> {
             clock[0] += 50_000_000L;
@@ -845,6 +912,12 @@ public final class EndgameTests {
             for (int i = 0; i < clones; i++) { // what killed it: the last blows
                 ClonePlayer c = all.get(i);
                 float now = c.isAlive() ? c.getHealth() : 0;
+                if (c.isAlive() && c.isInLava() && burnt.put(c, h.getTick()) == null) {
+                    com.rlclones.RLClones.LOGGER.info("QUEST-LAVA {} t={} hp={} at {} opt={} idle={} | {} | {}", c.getGameProfile().getName(), h.getTick(), (int) now, c.position(),
+                            c.controller().option(), c.controller().idleWhy, c.controller().endgame().report(), c.controller().endgame().trekPath() + lavaMap(c));
+                } else if (!c.isInLava() && burnt.getOrDefault(c, h.getTick()) < h.getTick() - 100) {
+                    burnt.remove(c);
+                }
                 if (now < health[i] - 0.4f) {
                     var last = blows.computeIfAbsent(c, k -> new java.util.ArrayDeque<>());
                     var by = c.getLastDamageSource();
