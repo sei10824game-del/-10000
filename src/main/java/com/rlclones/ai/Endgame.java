@@ -296,8 +296,8 @@ public final class Endgame {
             stageTicks = 0;
             trek.reset();
         }
-        if (++stageTicks % 100 == 0 && now >= craftRest && needsPickaxe() && self.onGround() && !holdsGround() && self.controller().crafting().toolsPending()) {
-            return false; // a pickaxe first (see drive())
+        if (++stageTicks % 100 == 0 && self.onGround() && !holdsGround() && (now >= craftRest && needsPickaxe() && self.controller().crafting().toolsPending() || self.controller().crafting().eyesPending())) {
+            return false; // a pickaxe (or the eyes) first (see drive())
         }
         if (stageTicks % 400 == 0) {
             stubborn.clear();
@@ -760,7 +760,7 @@ public final class Endgame {
      * A little fort by the spawner, as players do it: walls all round and one window. Blazes are shot (or hit, when they come to the window) through
      * it; hurt, the window is shut till we have eaten and healed; when none is left the rods are picked up.
      */
-    private boolean rodsTick(long now) {
+    public boolean rodsTick(long now) {
         lookRound(now);
         if (spawner == null) {
             return true;
@@ -787,9 +787,11 @@ public final class Endgame {
         if (self.onGround() && ward()) {
             return true;
         }
-        var close = nearest(after(4, e -> !(e instanceof Blaze) && motor.withinReach(e) && self.hasLineOfSight(e)));
+        var close = nearest(after(4, e -> !(e instanceof Blaze) && motor.withinReach(e) && shows(e) != null));
         if (close != null) {
-            return strike(close); // a wither skeleton at our throat, on the way to the fort or at its window
+            strike(close); // a wither skeleton at our throat, on the way to the fort or at its window
+            centre();
+            return true;
         }
         if (nest != null && !self.blockPosition().equals(nest) && !level().getBlockState(nest).getCollisionShape(level(), nest).isEmpty()) {
             nest = null; // somebody has put a block there
@@ -798,7 +800,12 @@ public final class Endgame {
             nest = pickNest();
             if (nest == null) {
                 note = "no place for a fort by " + spawner.toShortString();
-                return trek.to(spawner, 5) == Trek.Status.WORKING || campHere(now + 1200, spawner);
+                if (!foes.isEmpty()) {
+                    return campHere(now + 300, nearest(foes).blockPosition());
+                }
+                Blaze heard = self.blockPosition().closerThan(spawner, 8) ? nearest(level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(24), Entity::isAlive)) : null; // (there already, and they are somewhere else)
+                BlockPos to = heard == null ? spawner : heard.blockPosition();
+                return trek.to(to, heard == null ? 5 : 3) == Trek.Status.WORKING || campHere(now + 1200, to);
             }
             face(spawner);
         }
@@ -827,6 +834,76 @@ public final class Endgame {
             self.gameMode.destroyBlock(nest); // a shot has set the floor alight: beaten out
         }
         shut = health < (shut ? 0.9f : 0.6f) && canHeal();
+        holdFort(nearest(foes), now);
+        centre();
+        return true;
+    }
+
+    /** To the very middle of the nest: a wither skeleton hits at 1.6 blocks, wall or no wall, and that is a quarter of a block less than it is from there. */
+    private void centre() {
+        if (nest != null) {
+            Vec3 middle = Vec3.atBottomCenterOf(nest);
+            double off = Motor.horizontalDistance(self.position(), middle);
+            if (off > 0.1 && off < 1.2) {
+                motor.movePrecisely(middle);
+            }
+        }
+    }
+
+    /** The next block to dig for a line to a blaze near by that is in none of our windows: the wall on its side, then what stands behind that. */
+    @Nullable
+    private BlockPos gap;
+    /** Ticks with a blaze in view that neither the sword nor an arrow gets to. */
+    private int vain;
+
+    /** @return true while there is something to dig */
+    private boolean openUp(int ticks) {
+        if (ticks % 40 == 0) {
+            gap = loophole();
+        }
+        if (gap == null || level().getBlockState(gap).getCollisionShape(level(), gap).isEmpty()) {
+            return false;
+        }
+        if (gap.distManhattan(nest.above()) == 1) {
+            window = Direction.getNearest(gap.getX() - nest.getX(), 0, gap.getZ() - nest.getZ()); // (the old one is walled up, and this one dug, with the rest)
+            gap = null;
+            return true;
+        }
+        note = "digs for a line to a blaze at " + gap.toShortString();
+        stopDrawing();
+        Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(gap)));
+        motor.mine(gap);
+        return true;
+    }
+
+    /** (Soak: thirteen blazes behind the walls all round, four in their forts among them, and for 30000 ticks nobody saw anybody; and no more come while so many are there.) */
+    @Nullable
+    private BlockPos loophole() {
+        Vec3 eye = self.getEyePosition();
+        BlockPos best = null;
+        double least = 16;
+        for (Blaze b : level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive)) {
+            Vec3 to = self.hasLineOfSight(b) ? b.getBoundingBox().getCenter() : b.getEyePosition(); // (its head is what we have to see, its body what we have to hit)
+            var hit = level().clip(new net.minecraft.world.level.ClipContext(eye, to, net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, self));
+            BlockPos at = hit.getBlockPos();
+            double far = b.distanceTo(self);
+            if (hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && far < least && at.getY() > nest.getY() && !at.equals(nest.above(2)) /* (neither the floor nor the roof) */
+                    && at.closerToCenterThan(eye, 4.3) && level().getBlockState(at).getDestroySpeed(level(), at) >= 0 && !level().getBlockState(at).is(Blocks.SPAWNER)
+                    && Direction.stream().allMatch(d -> level().getFluidState(at.relative(d)).isEmpty())
+                    && level().getEntitiesOfClass(ClonePlayer.class, self.getBoundingBox().inflate(8), c -> c != self && c.isAlive() && c.controller().endgame().hasWall(at)).isEmpty()) {
+                best = at;
+                least = far;
+            }
+        }
+        return best;
+    }
+
+    private boolean hasWall(BlockPos p) {
+        return nest != null && (p.distManhattan(nest) <= 1 || p.distManhattan(nest.above()) <= 1);
+    }
+
+    /** In the fort: the walls up, healed behind them, or shooting through the window. */
+    private boolean holdFort(@Nullable Entity foe, long now) {
         BlockPos hole = nest.above().relative(window);
         if (walls(shut)) {
             return true;
@@ -850,13 +927,16 @@ public final class Endgame {
             motor.mine(hole);
             return true;
         }
-        var foe = nearest(foes);
         if (foe == null) {
+            vain = 0;
             note = "waits for blazes, arrows " + count(Items.ARROW) + " spawner " + (int) Math.sqrt(nest.distSqr(spawner)) + (camp ? " camp " : " nest ") + nest.toShortString() + " heard "
                     + level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(24), Entity::isAlive).size() + " window " + window;
             stopDrawing();
             Blaze heard = nearest(level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive));
-            if (++quiet % 100 == 0 && heard != null) {
+            if (++quiet >= 40 && openUp(quiet)) {
+                return true;
+            }
+            if (quiet % 100 == 0 && heard != null) {
                 face(heard.blockPosition()); // (the old window is walled up with the rest)
             }
             if (quiet > 900 && !camp) { // none comes into view from here: nearer to it
@@ -874,27 +954,37 @@ public final class Endgame {
         quiet = 0;
         dry = count(Items.ARROW) == 0 && slotOf(Items.BOW) >= 0 ? dry + 1 : 0;
         note = "fights " + foe.getType().toShortString() + " " + (int) foe.distanceTo(self) + " away, arrows " + count(Items.ARROW);
-        if (motor.withinReach(foe) || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
+        if (motor.withinReach(foe) && vain < 100 || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
+            if (motor.withinReach(foe) && ++vain >= 40 && openUp(vain)) {
+                return true; // (its head shows over the wall, and that is all we can do to it)
+            }
             stopDrawing();
             motor.lookAt(foe);
             if (motor.swordReady() && motor.withinReach(foe) && motor.canHit(foe)) {
                 motor.attack(foe);
+                vain = 0;
             }
             return true;
         }
         return shoot(foe, now);
     }
 
-    /** Two blocks high all round the nest and one over it, but for the window (with it when it is shut); true while a block is still to go up. */
+    /** Two blocks high all round the nest, one at each corner and one over it, but for the window (with it when it is shut); true while a block is still to go up. */
     private boolean walls(boolean shut) {
         BlockPos hole = nest.above().relative(window);
         Vec3 middle = Vec3.atBottomCenterOf(nest);
         Direction left = window.getClockWise();
         Direction right = window.getCounterClockWise();
         Direction back = window.getOpposite();
-        // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us)
+        // (the feet first, the head on top of them, and the roof against a block that stands on the wall behind us; the corners last: whoever stands in one is a block and a
+        // half away and hits through the wall, unseen. Soak: two were killed by wither skeletons behind the shut window. At the back a block at the height of its head keeps it
+        // out and is no step up to the window; at the front one for the feet, the view goes over it)
         for (BlockPos p : new BlockPos[]{nest.relative(window), hole, nest.relative(left), nest.above().relative(left), nest.relative(right), nest.above().relative(right),
-                nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2)}) {
+                nest.relative(back), nest.above().relative(back), nest.above(2).relative(back), nest.above(2),
+                nest.relative(window).relative(left), nest.relative(window).relative(right), nest.above().relative(back).relative(left), nest.above().relative(back).relative(right)}) {
+            if (p.getY() == nest.getY() && p.distManhattan(nest) == 2 && !level().getBlockState(p.below()).isFaceSturdy(level(), p.below(), Direction.UP)) {
+                continue;
+            }
             if ((shut || !p.equals(hole)) && level().getBlockState(p).canBeReplaced() && stubborn.getOrDefault(p, 0) < 9 /* (three tries, then the others first: they shoot meanwhile) */) {
                 stubborn.merge(p, 1, Integer::sum);
                 note = "builds the fort";
@@ -948,8 +1038,28 @@ public final class Endgame {
             motor.stop();
             stopDrawing();
             eat();
+            centre();
         }
         return true;
+    }
+
+    /** A part of it that shows and can be hit (of one that stands in our window the legs, its head is above the roof), the middle first. */
+    @Nullable
+    private Vec3 shows(Entity e) {
+        Vec3 eye = self.getEyePosition();
+        AABB b = e.getBoundingBox();
+        for (double y : new double[]{0.5, 0.85, 0.15}) {
+            for (double x : new double[]{0.5, 0.1, 0.9}) {
+                for (double z : new double[]{0.5, 0.1, 0.9}) {
+                    Vec3 p = new Vec3(b.minX + x * b.getXsize(), b.minY + y * b.getYsize(), b.minZ + z * b.getZsize());
+                    if (p.closerThan(eye, self.getEntityReach()) && level().clip(new net.minecraft.world.level.ClipContext(eye, p, net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                            net.minecraft.world.level.ClipContext.Fluid.NONE, self)).getType() == net.minecraft.world.phys.HitResult.Type.MISS) {
+                        return p;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /** Hit from where we stand. */
@@ -960,7 +1070,12 @@ public final class Endgame {
         if (foe instanceof EnderMan) {
             motor.lookAt(new Vec3(foe.getX(), Math.min(self.getEyeY(), foe.getY() + 1.4), foe.getZ())); // (looked in the eye from near it goes off somewhere else)
         } else {
-            motor.lookAt(foe);
+            Vec3 part = shows(foe);
+            if (part == null) {
+                motor.lookAt(foe);
+            } else {
+                motor.lookAt(part);
+            }
         }
         if (motor.swordReady() && motor.canHit(foe)) {
             motor.attack(foe);
@@ -1911,6 +2026,9 @@ public final class Endgame {
             return true;
         }
         if (aim == null) {
+            if (stage == Stage.RODS && nest != null && ++vain >= 40 && openUp(vain)) {
+                return true;
+            }
             stopDrawing();
             motor.moveToward(at.position());
             return true;
@@ -1926,6 +2044,7 @@ public final class Endgame {
             }
             self.releaseUsingItem();
             draw = 0;
+            vain = 0;
             crystalsShot += crystal ? 1 : 0;
         }
         return true;

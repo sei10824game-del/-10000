@@ -2857,6 +2857,9 @@ public final class CloneController {
         if (hungerReflex() && (mask & Option.EAT.bit()) != 0) {
             return Option.EAT; // the gauge is low and there is food in the bag: eat before anything else (soak: died at food 0 with eleven items, a long dig never stopped to eat)
         }
+        if ((mask & Option.CRAFT.bit()) != 0 && crafting.eyesPending()) {
+            return Option.CRAFT;
+        }
         if ((mask & Option.QUEST.bit()) != 0 && (self.level().dimension() != net.minecraft.world.level.Level.OVERWORLD || !hungryNoFood() && endgame.digs())) {
             if ((mask & Option.CRAFT.bit()) != 0 && endgame.toCraft(now)) {
                 return Option.CRAFT;

@@ -150,6 +150,17 @@ public final class Storage {
         return n;
     }
 
+    /** Room for one more thing in a full bag: the cheapest stack that is not needed goes on the ground. */
+    static boolean throwOut(Player p) {
+        List<ItemStack> items = p.getInventory().items;
+        int least = unneededSlots(p).stream().min(java.util.Comparator.comparingDouble(i -> ItemValue.of(p, items.get(i)) * items.get(i).getCount())).orElse(-1);
+        if (least < 0) {
+            return false;
+        }
+        p.drop(items.set(least, ItemStack.EMPTY), false, true);
+        return true;
+    }
+
     /** Inventory slots holding things this clone cannot use right now (seeds surplus, duplicate weapons / gear, junk). */
     public static List<Integer> unneededSlots(Player p) {
         Inventory inv = p.getInventory();

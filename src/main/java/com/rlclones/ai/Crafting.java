@@ -692,11 +692,6 @@ public final class Crafting {
                 && count(p, Items.DIAMOND) >= 2 && count(p, Items.OBSIDIAN) >= 4 && hasItem(p, Items.BOOK)) {
             out.add(Items.ENCHANTING_TABLE);
         }
-        if (count(p, Items.ENDER_EYE) < Endgame.EYES + 3 && hasItem(p, Items.ENDER_PEARL) && hasItem(p, Items.BLAZE_POWDER)) {
-            out.add(Items.ENDER_EYE);
-        }
-        if (count(p, Items.ENDER_EYE) < Endgame.EYES + 3 && hasItem(p, Items.ENDER_PEARL) && !hasItem(p, Items.BLAZE_POWDER)
-                && hasItem(p, Items.BLAZE_ROD)) out.add(Items.BLAZE_POWDER);
         addWornReplacements(p, out);
         addModGear(p, out);
         if (pick < Tiers.IRON.getLevel()) {
@@ -949,9 +944,24 @@ public final class Crafting {
         }
     }
 
+    /** An eye of ender, or the powder for it: rods and pearls are for nothing else and it takes no table, so at once, whatever else is wanted (home from the Nether; till then the pearls go to one of them). */
+    @Nullable
+    private static CraftingRecipe eye(ServerPlayer p) {
+        return p.level().dimension() == net.minecraft.world.level.Level.NETHER || !hasItem(p, Items.ENDER_PEARL) || count(p, Items.ENDER_EYE) >= Endgame.EYES + 3 ? null
+                : craftableItem(p, hasItem(p, Items.BLAZE_POWDER) ? Items.ENDER_EYE : Items.BLAZE_POWDER);
+    }
+
+    public boolean eyesPending() {
+        return eye(self) != null;
+    }
+
     /** Next recipe to craft (all ingredients in the inventory), or null. */
     @Nullable
     public static CraftingRecipe plan(ServerPlayer p) {
+        CraftingRecipe eye = eye(p);
+        if (eye != null) {
+            return eye;
+        }
         List<Item> wanted = wanted(p);
         boolean haveTable = count(p, Items.CRAFTING_TABLE) > 0;
         boolean noRoom = p instanceof com.rlclones.clone.ClonePlayer nc && nc.controller() != null && nc.controller().crafting().noRoomHere();
@@ -1949,10 +1959,15 @@ public final class Crafting {
             self.awardRecipes(List.<Recipe<?>>of(recipe));
         }
         laying = recipe;
+        boolean made;
         try {
-            layOut(menu, book);
+            made = layOut(menu, book);
         } finally {
             laying = null;
+        }
+        if (!made) {
+            stage = -1; // the bag is full of things that are all needed: something else for a while
+            return;
         }
         if (menu instanceof InventoryMenu) {
             stage = 0;
@@ -1976,11 +1991,13 @@ public final class Crafting {
         return laying;
     }
 
-    private void layOut(AbstractContainerMenu menu, RecipeBookMenu<?> book) {
+    /** @return false when it lay there finished and there was no room in the bag for it */
+    private boolean layOut(AbstractContainerMenu menu, RecipeBookMenu<?> book) {
         book.handlePlacement(false, recipe, self);
-        ItemStack result = menu.getSlot(0).getItem();
-        if (!result.isEmpty()) {
-            menu.clicked(0, 0, ClickType.QUICK_MOVE, self);
+        ItemStack result = menu.getSlot(0).getItem().copy();
+        boolean laidOut = !result.isEmpty();
+        boolean made = !laidOut || take(menu, result.getItem()) || Storage.throwOut(self) && take(menu, result.getItem()); // (soak: the makings of five more eyes, and for 15000 ticks the powder was "made" and had nowhere to go)
+        if (laidOut && made) {
             crafted++;
             if (menu instanceof CraftingMenu && station != null) {
                 lastTable = station;
@@ -1992,6 +2009,13 @@ public final class Crafting {
         if (menu instanceof InventoryMenu) {
             clearInventoryGrid();
         }
+        return made;
+    }
+
+    private boolean take(AbstractContainerMenu menu, Item item) {
+        int had = count(self, item);
+        menu.clicked(0, 0, ClickType.QUICK_MOVE, self);
+        return count(self, item) > had;
     }
 
     private void furnaceUi(AbstractContainerMenu menu) {

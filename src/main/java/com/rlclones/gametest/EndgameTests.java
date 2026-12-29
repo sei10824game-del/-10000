@@ -3,6 +3,7 @@ package com.rlclones.gametest;
 import com.rlclones.ai.Trek;
 import com.rlclones.clone.ClonePlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.item.ItemStack;
@@ -250,6 +251,104 @@ public final class EndgameTests {
         });
     }
 
+    /** Not a free slot, and the makings of five eyes: something it does not need goes, and the eyes are made (soak: "made" again and again for 15000 ticks). */
+    @GameTest(template = ARENA, timeoutTicks = 800, batch = "endgame-eye")
+    public static void aFullBagIsNoReasonForNoEyes(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
+        ClonePlayer c = corridor(h);
+        kit(c);
+        c.getInventory().add(new ItemStack(Items.BLAZE_ROD, 4));
+        c.getInventory().add(new ItemStack(Items.ENDER_PEARL, 5));
+        c.getInventory().add(new ItemStack(Items.ENDER_EYE, 8));
+        for (var junk : BuiltInRegistries.ITEM) {
+            if (c.getInventory().getFreeSlot() < 0) {
+                break;
+            }
+            if (junk instanceof net.minecraft.world.item.DyeItem || new ItemStack(junk).is(net.minecraft.tags.ItemTags.FLOWERS)) {
+                c.getInventory().add(new ItemStack(junk, 7));
+            }
+        }
+        h.assertTrue(c.getInventory().getFreeSlot() < 0, "full");
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.ENDER_EYE) == 13, "thirteen eyes (" + c.getInventory().countItem(Items.ENDER_EYE) + ", " + c.controller().option() + ", " + c.controller().crafting().trace() + ")");
+            h.assertTrue(c.getInventory().contains(new ItemStack(Items.DIAMOND_PICKAXE)), "and nothing lost that it needs");
+            finish(h, c);
+        });
+    }
+
+    /** In the corridor, a cage of blazes at its far end that lets none out. */
+    private static ClonePlayer byTheCage(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        BlockPos cage = new BlockPos(13, 2, 7);
+        h.setBlock(cage, Blocks.SPAWNER);
+        var spawner = (net.minecraft.world.level.block.entity.SpawnerBlockEntity) h.getBlockEntity(cage);
+        spawner.setEntityId(net.minecraft.world.entity.EntityType.BLAZE, h.getLevel().random);
+        var tag = spawner.saveWithoutMetadata();
+        tag.putShort("RequiredPlayerRange", (short) 0);
+        spawner.load(tag);
+        Vec3 at = h.absoluteVec(new Vec3(5.5, 2, 7.5));
+        c.moveTo(at.x, at.y, at.z);
+        return c;
+    }
+
+    /** A blaze behind the wall that it can only hear: a line is dug to it (soak: thirteen of them round a fort, and 30000 ticks of waiting). */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-fort")
+    public static void digsALineToABlazeItHears(GameTestHelper h) {
+        ClonePlayer c = byTheCage(h);
+        for (int z = 5; z <= 9; z++) {
+            for (int y = 2; y <= 8; y++) {
+                h.setBlock(new BlockPos(3, y, z), Blocks.NETHERRACK);
+            }
+        }
+        var blaze = h.spawn(net.minecraft.world.entity.EntityType.BLAZE, new BlockPos(1, 3, 8));
+        blaze.setNoAi(true);
+        blaze.setPersistenceRequired();
+        h.onEachTick(() -> {
+            if (c.isAlive() && blaze.isAlive()) {
+                c.controller().endgame().rodsTick(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && !blaze.isAlive(), "the blaze is dead (" + blaze.getHealth() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** Wither skeletons all round the fort: they hit through a wall whoever stands near it, and not who stands in the middle. */
+    @GameTest(template = ARENA, timeoutTicks = 1000, batch = "endgame-fort")
+    public static void noSkeletonReachesIntoTheFort(GameTestHelper h) {
+        ClonePlayer c = byTheCage(h);
+        h.onEachTick(() -> {
+            if (c.isAlive()) {
+                c.controller().endgame().rodsTick(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        var all = new java.util.ArrayList<net.minecraft.world.entity.monster.WitherSkeleton>();
+        float[] least = {20};
+        h.runAfterDelay(200, () -> {
+            for (int i = 0; i < 3; i++) {
+                var s = h.spawn(net.minecraft.world.entity.EntityType.WITHER_SKELETON, new BlockPos(9, 2, 6 + i));
+                s.setPersistenceRequired();
+                s.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_SWORD));
+                all.add(s);
+            }
+        });
+        h.onEachTick(() -> {
+            all.forEach(s -> s.setTarget(c));
+            least[0] = Math.min(least[0], c.getHealth());
+        });
+        h.runAfterDelay(900, () -> {
+            com.rlclones.RLClones.LOGGER.info("ARMS least {} left {}", least[0], all.stream().filter(net.minecraft.world.entity.Entity::isAlive).count());
+            h.assertTrue(least[0] >= 14, "hardly a scratch: " + least[0] + ", " + c.controller().endgame().report());
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** Fallen into a pool of lava: out by the nearest bank at once, whatever it was about. */
     @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-trek")
     public static void climbsOutOfLava(GameTestHelper h) {
@@ -483,6 +582,23 @@ public final class EndgameTests {
                 bag.add(s);
             }
             land(c, over, 103000 + i % 4 * 150, 100000 + i / 4 * 150);
+        } else if (stage.equals("craft")) {
+            bag.clearContent();
+            ItemStack worn = new ItemStack(Items.IRON_PICKAXE);
+            worn.setDamageValue(120 + i * 15);
+            for (ItemStack s : new ItemStack[]{worn, new ItemStack(Items.DIAMOND, 3), new ItemStack(Items.BLAZE_ROD, 4), new ItemStack(Items.ENDER_PEARL, 5), new ItemStack(Items.ENDER_EYE, 8), new ItemStack(Items.DIAMOND_SWORD),
+                    new ItemStack(Items.COOKED_BEEF, 20), new ItemStack(Items.COBBLESTONE, 64), new ItemStack(Items.BOW), new ItemStack(Items.ARROW, 40)}) {
+                bag.add(s);
+            }
+            if (i % 2 == 0) {
+                for (var junk : new net.minecraft.world.item.Item[]{Items.COBBLED_DEEPSLATE, Items.NETHERRACK, Items.SOUL_SAND, Items.RAW_COPPER, Items.REDSTONE, Items.LAPIS_LAZULI, Items.GRAVEL, Items.DIRT, Items.WARPED_NYLIUM, Items.WARPED_ROOTS, Items.WARPED_FUNGUS, Items.TUFF, Items.DIORITE, Items.ANDESITE, Items.GRANITE, Items.ROTTEN_FLESH, Items.BONE, Items.STRING, Items.GUNPOWDER, Items.NETHER_BRICKS, Items.BLACKSTONE, Items.BASALT, Items.GOLD_NUGGET, Items.QUARTZ, Items.COAL, Items.RAW_IRON}) {
+                    bag.add(new ItemStack(junk, 20));
+                }
+            }
+            if (i / 2 % 2 == 0) {
+                bag.add(new ItemStack(Items.CRAFTING_TABLE));
+            }
+            land(c, over, 103000 + i % 4 * 150, 100000 + i / 4 * 150);
         } else if (stage.equals("pearls")) {
             bag.add(new ItemStack(Items.BLAZE_ROD, 7));
             var nether = server.getLevel(net.minecraft.world.level.Level.NETHER);
@@ -516,7 +632,7 @@ public final class EndgameTests {
     /** Not a test: how far geared clones get from a stage on, told by the QUEST lines of the log. Only with "stage ..." in soak.flag. */
     @GameTest(template = ARENA, timeoutTicks = 200000, batch = "endgame-soak")
     public static void endgameSoak(GameTestHelper h) {
-        String line = CloneGameTests.soakLine("stage (dig|nether|pearls|eyes|end)");
+        String line = CloneGameTests.soakLine("stage (dig|craft|nether|pearls|eyes|end)");
         if (line == null) {
             h.succeed();
             return;
@@ -543,6 +659,8 @@ public final class EndgameTests {
             all.add(c);
         }
         long[] clock = {System.nanoTime()};
+        float[] health = new float[clones];
+        var blows = new java.util.HashMap<ClonePlayer, java.util.ArrayDeque<String>>();
         boolean rushed = CloneGameTests.soakLine("rushed") != null;
         h.startSequence().thenExecuteFor(ticks, () -> {
             clock[0] += 50_000_000L;
@@ -556,6 +674,25 @@ public final class EndgameTests {
                     Thread.currentThread().interrupt();
                 }
             }
+            for (int i = 0; i < clones; i++) { // what killed it: the last blows
+                ClonePlayer c = all.get(i);
+                float now = c.isAlive() ? c.getHealth() : 0;
+                if (now < health[i] - 0.4f) {
+                    var last = blows.computeIfAbsent(c, k -> new java.util.ArrayDeque<>());
+                    var by = c.getLastDamageSource();
+                    var who = by == null ? null : by.getEntity();
+                    last.add(String.format(java.util.Locale.ROOT, "%d %.0f>%.0f %s%s armour %d at %s: %s", h.getTick(), health[i], now, by == null ? "?" : by.getMsgId(),
+                            who == null ? "" : String.format(java.util.Locale.ROOT, " %s %.1f away", who.getType().toShortString(), who.distanceTo(c)), c.getArmorValue(), c.blockPosition().toShortString(),
+                            c.controller().endgame().report().split("lacks|\\|")[0].trim()));
+                    if (last.size() > 14) {
+                        last.poll();
+                    }
+                    if (now <= 0) {
+                        com.rlclones.RLClones.LOGGER.info("QUEST-DEATH {}\n    {}", c.getGameProfile().getName(), String.join("\n    ", last));
+                    }
+                }
+                health[i] = now;
+            }
             if (h.getTick() % 40 == 0) {
                 for (ClonePlayer c : all) {
                     if (h.getTick() % 600 != 0 && !(c.isAlive() && c.controller().endgame().holdsGround())) {
@@ -565,7 +702,7 @@ public final class EndgameTests {
                     com.rlclones.RLClones.LOGGER.info("QUEST-TRACE t={} {} {} {} hp={} food={} opt={} idle={} rods={} pearls={} eyes={} gems={} | {}", h.getTick(), c.getGameProfile().getName(),
                             c.level().dimension().location().getPath(), c.isAlive() ? c.blockPosition().toShortString() : "DEAD", (int) c.getHealth(), c.getFoodData().getFoodLevel(),
                             cc.option() + "/" + cc.optionTicks() + " " + cc.recentOptions(), cc.idleWhy, c.getInventory().countItem(Items.BLAZE_ROD), c.getInventory().countItem(Items.ENDER_PEARL), c.getInventory().countItem(Items.ENDER_EYE), c.getInventory().countItem(Items.DIAMOND),
-                            cc.endgame().report());
+                            cc.endgame().report() + (cc.endgame().stage() == com.rlclones.ai.Endgame.Stage.NONE ? " | crafts " + cc.crafting().trace() : ""));
                 }
             }
         }).thenExecute(() -> {
