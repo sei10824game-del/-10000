@@ -582,6 +582,9 @@ public final class ServerEvents {
             return;
         }
         AgentEvents.record(blocker.getUUID(), blocker.level().getGameTime(), AgentEvents.Kind.BLOCKED, event.getBlockedDamage(), -1, 0);
+        if (blocker instanceof ClonePlayer p && event.getBlockedDamage() >= event.getOriginalBlockedDamage()) {
+            p.shieldedAt = p.tickCount;
+        }
         CloneController c = controllerOf(blocker);
         if (c != null) {
             c.onShieldBlock(event.getBlockedDamage());

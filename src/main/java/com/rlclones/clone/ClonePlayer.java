@@ -315,6 +315,17 @@ public class ClonePlayer extends ServerPlayer {
     }
 
     /** Clones do not shove one another off a bridge or a ledge (soak: one with eight blaze rods in the bag went into the lava sea, a friend beside it on the bridge). */
+    /** The tick a blow was stopped by the shield. */
+    public int shieldedAt = -1;
+
+    /** Behind a shield nobody is pushed: a player's own client is never told of it, but a clone moves here (soak: off a bridge by shots it had stopped). */
+    @Override
+    public void knockback(double strength, double x, double z) {
+        if (shieldedAt != tickCount) {
+            super.knockback(strength, x, z);
+        }
+    }
+
     @Override
     public void push(net.minecraft.world.entity.Entity by) {
         if (by instanceof ClonePlayer c && (onBrink() || c.onBrink())) {

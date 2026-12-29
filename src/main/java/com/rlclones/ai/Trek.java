@@ -167,6 +167,13 @@ public final class Trek {
         return Status.WORKING;
     }
 
+    /** In the lava, whatever it was about: out of it. */
+    public void leaveLava() {
+        level = self.serverLevel();
+        steps.clear();
+        outOfLava(feet());
+    }
+
     /** The nearest dry place to stand on: there, before anything else is thought about (it stood in it and tried to shut out the next cell of it, until it was burnt). */
     private void outOfLava(BlockPos feet) {
         doing = "out of the lava";

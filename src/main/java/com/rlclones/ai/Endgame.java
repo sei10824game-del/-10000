@@ -158,10 +158,11 @@ public final class Endgame {
             return Stage.NONE;
         }
         int pick = Progression.pickLevel(self);
+        boolean go = (eyes >= EYES || bases().endPortal != null || stage == Stage.STRONGHOLD || stage == Stage.FRAMES || stage == Stage.GO_END) && ready(); // (no diamonds needed for the rest of it)
         if (pick < 1 && (stage == Stage.IRON || stage == Stage.DIAMONDS) && Crafting.makeable(self, Items.STONE_PICKAXE)) {
             return stage; // (worn out down there: another one of the stone all round, not the long way up)
         }
-        Stage dig = pick == 2 && count(Items.DIAMOND) < 3 ? Stage.DIAMONDS
+        Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 ? Stage.DIAMONDS
                 : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
         if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || stage == Stage.IRON && dig == Stage.DIAMONDS && !spentForDig() || lacksForDig().isEmpty())) {
             return dig; // (with the iron pickaxe made down there straight on to the diamonds)
@@ -302,6 +303,19 @@ public final class Endgame {
         if (stageTicks % 400 == 0) {
             stubborn.clear();
         }
+        if (self.isUnderWater() && self.getAirSupply() < 100 && level().dimension() == Level.OVERWORLD) {
+            note = "comes up for air"; // (the motor knows the way; soak: one dug for coal down there until it was drowned)
+            trek.reset();
+            motor.stop();
+            return true;
+        }
+        if (self.isInLava() && !self.fireImmune() && !self.hasEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE)) {
+            post = null; // (before a bite for the wounds, above all: they stood in it and ate until they were dead)
+            note = "out of the lava";
+            stopDrawing();
+            trek.leaveLava();
+            return true;
+        }
         if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS && s != Stage.UP) {
             tidyBag();
         }
@@ -430,9 +444,16 @@ public final class Endgame {
             }
         }
         ItemEntity gem = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(8, 4, 8),
-                e -> e.isAlive() && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.RAW_GOLD) || e.getItem().is(Items.COAL))));
+                e -> e.isAlive() && !outOfReach.contains(e.getUUID()) && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.RAW_GOLD) || e.getItem().is(Items.COAL))));
         if (gem != null) {
             note = "picks up " + gem.getItem().getItem();
+            gemTicks = gem.getUUID().equals(gemId) ? gemTicks + 1 : 0;
+            gemId = gem.getUUID();
+            var bag = self.getInventory();
+            if (gemTicks > 400 || gem.distanceTo(self) < 3 && bag.getFreeSlot() < 0 && bag.getSlotWithRemainingSpace(gem.getItem()) < 0 && !Storage.throwOut(self)) {
+                outOfReach.add(gemId); // (soak: 20000 ticks by a piece of raw iron that did not go into the full bag, with thirteen eyes in it)
+                return true;
+            }
             if (trek.to(gem.blockPosition(), 1) != Trek.Status.FAILED) {
                 return true;
             }
@@ -440,7 +461,7 @@ public final class Endgame {
         Vec3 eye = self.getEyePosition();
         BlockPos ore = Senses.nearestBlock(self.controller().perception(), self, Perception.BlockKind.ORE, 16, p -> {
             BlockState st = level().getBlockState(p);
-            return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st)
+            return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st) && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || Direction.stream().allMatch(d -> level().getFluidState(p.relative(d)).isEmpty()))
                     && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || st.is(net.minecraftforge.common.Tags.Blocks.ORES_IRON) && (!gems || Vec3.atCenterOf(p).distanceTo(eye) < 5)
                     || st.is(net.minecraftforge.common.Tags.Blocks.ORES_GOLD) && Vec3.atCenterOf(p).distanceTo(eye) < 5 && count(Items.RAW_GOLD) + count(Items.GOLD_INGOT) < 4 && !Crafting.hasGoldenBoots(self)
                     || st.is(net.minecraftforge.common.Tags.Blocks.ORES_COAL) && count(Items.COAL) < 16 && (count(Items.COAL) == 0 || Vec3.atCenterOf(p).distanceTo(eye) < 5));
@@ -487,6 +508,10 @@ public final class Endgame {
         return true;
     }
 
+    private int gemTicks;
+    @Nullable
+    private java.util.UUID gemId;
+    private final Set<java.util.UUID> outOfReach = new HashSet<>();
     private int turns;
     /** The ore being dug, how often another block was in front of it, and the ticks spent on it. */
     @Nullable

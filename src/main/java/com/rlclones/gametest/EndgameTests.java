@@ -407,6 +407,122 @@ public final class EndgameTests {
         });
     }
 
+    /** A blow the shield stops does not move it, one in the back does (soak: shot off bridges behind the shield). */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
+    public static void isNotPushedBehindTheShield(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        c.setYRot(-90);
+        c.setYHeadRot(-90);
+        c.startUsingItem(net.minecraft.world.InteractionHand.OFF_HAND);
+        var front = h.spawnWithNoFreeWill(net.minecraft.world.entity.EntityType.ZOMBIE, new BlockPos(5, 2, 7));
+        var back = h.spawnWithNoFreeWill(net.minecraft.world.entity.EntityType.ZOMBIE, new BlockPos(1, 2, 7));
+        h.runAfterDelay(80 /* (nobody can be hurt in the first three seconds) */, () -> {
+            c.setDeltaMovement(Vec3.ZERO);
+            c.hurt(c.damageSources().mobAttack(front), 5);
+            h.assertTrue(c.getHealth() == 20 && c.getDeltaMovement().horizontalDistance() < 0.01, "stopped: " + c.getHealth() + " " + c.getDeltaMovement());
+            c.hurt(c.damageSources().mobAttack(back), 5);
+            h.assertTrue(c.getHealth() < 20, "not stopped: " + c.getHealth());
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** In the lava at the end of a trench, hurt and with food in the bag: out of it first (soak: it stood in it and ate until it was dead). */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-trek")
+    public static void leavesTheLavaBeforeItEats(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 3; y++) {
+                    h.setBlock(new BlockPos(x, y, z), z == 7 && x >= 6 && x <= 8 || y == 3 && z == 8 ? Blocks.AIR : Blocks.NETHERRACK);
+                }
+            }
+        }
+        Vec3 top = h.absoluteVec(new Vec3(2.5, 4, 7.5));
+        c.moveTo(top.x, top.y, top.z);
+        h.setBlock(new BlockPos(6, 2, 7), Blocks.LAVA);
+        int[] in = {0};
+        h.runAfterDelay(120, () -> {
+            Vec3 end = h.absoluteVec(new Vec3(8.5, 2, 7.5));
+            c.moveTo(end.x, end.y, end.z);
+            c.setHealth(14);
+            c.getFoodData().setFoodLevel(15);
+            c.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE, 400, 4)); // (how long it takes is the point)
+        });
+        h.onEachTick(() -> {
+            if (h.getTick() > 121 && in[0] < 1000) {
+                in[0] += c.isInLava() ? 1 : 0;
+                c.controller().endgame().tick(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.runAfterDelay(260, () -> {
+            h.assertTrue(!c.isInLava() && in[0] < 60, "out of it soon: " + in[0] + " ticks, " + c.controller().endgame().report());
+            in[0] = 1000;
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** At the bottom of a flooded shaft and nearly out of breath: up. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
+    public static void comesUpForAir(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 6; y++) {
+                    h.setBlock(new BlockPos(x, y, z), x >= 5 && x <= 7 && z >= 6 && z <= 8 ? Blocks.WATER : Blocks.STONE);
+                }
+            }
+        }
+        Vec3 bottom = h.absoluteVec(new Vec3(6.5, 2, 7.5));
+        c.moveTo(bottom.x, bottom.y, bottom.z);
+        c.setAirSupply(110);
+        int[] done = {0};
+        h.onEachTick(() -> {
+            if (done[0] == 0) {
+                c.controller().endgame().tick(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getTick() > 20 && c.getAirSupply() > 200 && c.getHealth() == 20, "breath: " + c.getAirSupply() + " " + c.getHealth() + " " + h.relativePos(c.blockPosition()) + " " + c.controller().endgame().report());
+            done[0] = 1;
+            finish(h, c);
+        });
+    }
+
+    /** Raw iron on the ground and a full bag: something goes for it, and it does not stand there for good (soak: 20000 ticks). */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void makesRoomForTheIron(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 4)}) {
+            c.getInventory().add(s);
+        }
+        for (var junk : BuiltInRegistries.ITEM) {
+            if (junk instanceof net.minecraft.world.item.DyeItem || new ItemStack(junk).is(net.minecraft.tags.ItemTags.CANDLES)) {
+                c.getInventory().add(new ItemStack(junk, 7));
+            }
+        }
+        while (c.getInventory().getFreeSlot() >= 0) {
+            c.getInventory().add(c.getInventory().getFreeSlot(), new ItemStack(Items.WHITE_BANNER, 16));
+        }
+        h.spawnItem(Items.RAW_IRON, 8.5f, 2f, 7.5f);
+        h.onEachTick(() -> {
+            if (c.isAlive() && c.getInventory().countItem(Items.RAW_IRON) == 0) {
+                c.controller().endgame().tick(h.getLevel().getGameTime());
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.RAW_IRON) == 1, "the iron is in the bag (" + c.getInventory().getFreeSlot() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
     /** Two of them, one on each side. */
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "endgame-trek")
     public static void fightsTwoEndermen(GameTestHelper h) {
