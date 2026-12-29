@@ -2760,6 +2760,7 @@ public final class CloneGameTests {
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "pearl")
     public static void pearlsOutOfAnObsidianPit(GameTestHelper h) {
         walls(h, 7, 7, 3, Blocks.OBSIDIAN); // two blocks deep: too high to jump, no blocks to build with
+        h.setBlock(new BlockPos(13, 9, 13), Blocks.OBSIDIAN); // (high up and far off: not where to throw it)
         ClonePlayer c = clone(h, 7.5, 7.5, 0f, true);
         c.getInventory().add(new ItemStack(Items.ENDER_PEARL, 4));
         BlockPos pit = h.absolutePos(new BlockPos(7, 2, 7));
@@ -2767,7 +2768,7 @@ public final class CloneGameTests {
             h.assertTrue(c.controller().consumables().pearlsThrown >= 1, "with nothing to build with, the clone throws an ender pearl: "
                     + c.controller().consumables().pearlDebug + " escaping=" + c.controller().isEscaping() + " trapped=" + c.controller().escape().isTrapped());
             h.assertTrue(c.getY() >= pit.getY() + 1.5 || !(c.blockPosition().getX() == pit.getX() && c.blockPosition().getZ() == pit.getZ()),
-                    "and is out of the pit");
+                    "and is out of the pit: " + c.controller().consumables().pearlsThrown + " thrown, " + c.controller().consumables().pearlDebug + " at " + h.relativePos(c.blockPosition()).toShortString() + " health " + c.getHealth() + " " + c.controller().optionLog);
             finish(h, c);
         });
     }

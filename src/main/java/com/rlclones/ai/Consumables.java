@@ -555,9 +555,14 @@ public final class Consumables {
 
     public String pearlDebug = "";
 
+    /** On its way, or it fell short and the next one can be thrown in a moment: no time to try something else. */
+    public boolean pearlJustThrown() {
+        return self.level().getGameTime() - lastPearl < 40;
+    }
+
     /** Stuck in a pit without blocks to pillar with: throw a pearl over the edge. */
     public boolean pearlOutOfPit() {
-        if (!hasPearl() || !canAffordPearl() || self.level().getGameTime() - lastPearl < 40) {
+        if (!hasPearl() || !canAffordPearl() || pearlJustThrown()) {
             pearlDebug = "noPearl/cooldown";
             return false;
         }
@@ -578,7 +583,11 @@ public final class Consumables {
                 if (land == null || Motor.horizontalDistance(land, start) < 1.8 || land.y < start.y - 3.0 || !standable(land)) {
                     continue;
                 }
-                if (best == null || land.y > best.y || (land.y == best.y && Motor.horizontalDistance(land, start) < Motor.horizontalDistance(best, start))) {
+                // the nearest of those over the rim (the highest was a treetop forty blocks off, missed time and again); if there is none, the highest
+                boolean over = land.y >= start.y + 1.5;
+                boolean bestOver = best != null && best.y >= start.y + 1.5;
+                if (best == null || over && !bestOver || over == bestOver && (!over && land.y > best.y
+                        || (over || land.y == best.y) && Motor.horizontalDistance(land, start) < Motor.horizontalDistance(best, start))) {
                     best = land;
                     bestYaw = yaw;
                     bestPitch = pitch;

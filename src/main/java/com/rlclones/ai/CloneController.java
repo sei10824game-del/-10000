@@ -910,7 +910,7 @@ public final class CloneController {
             if (option != null) {
                 finishOption(false);
             }
-            if (Equipment.pillarBlockSlot(self) < 0 && wallsHard() && consumables.pearlOutOfPit()) {
+            if (Equipment.pillarBlockSlot(self) < 0 && wallsHard() && (consumables.pearlJustThrown() || consumables.pearlOutOfPit())) {
                 // nothing to build with and walls we cannot dig through: an ender pearl over the edge
             } else {
                 escaping = true;
