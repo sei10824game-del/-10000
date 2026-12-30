@@ -748,7 +748,7 @@ public final class Endgame {
     /** A fireball that is going to hit us: the shield up towards it (one that is stopped does not set us alight either, and the fire does more harm than the shot). */
     /** A ghast's fireball on its way to us goes back where it came from: behind the shield its blast still throws us off the bridge (soak: from full health, six of fifteen deaths were falls). */
     public boolean strikesBack() {
-        var ball = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.LargeFireball.class, self.getBoundingBox().inflate(24), p -> comesAtUs(p) && self.hasLineOfSight(p)));
+        var ball = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.LargeFireball.class, self.getBoundingBox().inflate(24), p -> comesAtUs(p, 3.5 /* (meant for the one beside us, its blast takes us along: two at once off the same bridge) */) && self.hasLineOfSight(p)));
         if (ball == null) {
             return false;
         }
@@ -764,14 +764,14 @@ public final class Endgame {
         return true;
     }
 
-    private boolean comesAtUs(net.minecraft.world.entity.projectile.AbstractHurtingProjectile p) {
+    private boolean comesAtUs(net.minecraft.world.entity.projectile.AbstractHurtingProjectile p, double beside) {
         Vec3 to = self.getBoundingBox().getCenter().subtract(p.position());
         double along = to.dot(p.getDeltaMovement().normalize());
-        return p.getOwner() != self && along > 0 && to.lengthSqr() - along * along < 2.25;
+        return p.getOwner() != self && along > 0 && to.lengthSqr() - along * along < beside * beside;
     }
 
     private boolean ward() {
-        var shot = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractHurtingProjectile.class, self.getBoundingBox().inflate(16), this::comesAtUs));
+        var shot = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractHurtingProjectile.class, self.getBoundingBox().inflate(16), p -> comesAtUs(p, 1.5)));
         if (shot != null && self.getOffhandItem().is(Items.SHIELD)) {
             note = "holds the shield against a shot";
             motor.stop();

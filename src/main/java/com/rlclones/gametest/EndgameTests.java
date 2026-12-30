@@ -577,7 +577,7 @@ public final class EndgameTests {
         boolean[] struck = {false};
         h.onEachTick(() -> {
             if (h.getTick() == 80) { // (it can be hurt from then on)
-                ball[0] = h.spawn(net.minecraft.world.entity.EntityType.FIREBALL, new Vec3(12.5, 3, 7.5));
+                ball[0] = h.spawn(net.minecraft.world.entity.EntityType.FIREBALL, new Vec3(12.5, 3, 9)); // (for somebody beside it)
                 ball[0].setDeltaMovement(-0.8, 0, 0);
                 ball[0].xPower = -0.1;
             }
