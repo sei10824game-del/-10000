@@ -776,7 +776,7 @@ public final class EndgameTests {
         });
         h.runAfterDelay(25 /* (the armour counts from the next tick) */, () -> {
             is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "thirteen eyes and stone pickaxes"); // (soak: down for iron with them)
-            c.controller().endgame().sawTheWay(new Vec3(1, 0, 0));
+            c.controller().endgame().tick(h.getLevel().getGameTime()); // (it is on its way)
             bag.clearOrCountMatchingItems(s -> s.is(Items.ENDER_EYE), 2, bag);
             is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "two of them thrown");
             var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());

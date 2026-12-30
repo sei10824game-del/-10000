@@ -109,12 +109,7 @@ public final class Endgame {
 
     /** Enough for the way to the End; once under way fewer do, as some break and there are frames that have theirs (soak: one with fourteen threw two, and went down for ore with the twelve). */
     private boolean enoughEyes(int eyes) {
-        return frame != null ? eyes >= missing : eyes >= EYES || eyes > 0 && (site != null || lastWay != null && eyes >= 8);
-    }
-
-    /** (Tests) an eye was thrown and flew that way. */
-    public void sawTheWay(Vec3 way) {
-        lastWay = way;
+        return frame != null ? eyes >= missing : eyes >= EYES || eyes > 0 && (site != null || (lastWay != null || stage == Stage.STRONGHOLD /* (the first one is still in the air) */) && eyes >= 8);
     }
 
     /** What is still missing for the Nether ("" = nothing). */
@@ -1931,6 +1926,10 @@ public final class Endgame {
                 motor.moveAwayFrom(cloud.position());
                 return true;
             }
+        }
+        if (fendsOff()) {
+            stopDrawing();
+            return true;
         }
         var foe = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, self.getBoundingBox().inflate(4), e -> e.isAlive() && e.getTarget() == self));
         if (foe != null) {
