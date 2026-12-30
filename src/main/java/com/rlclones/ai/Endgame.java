@@ -116,11 +116,12 @@ public final class Endgame {
     private String lacks() {
         int weapon = Equipment.bestWeaponSlot(self);
         int pick = level().dimension() == Level.NETHER ? 0 : enoughEyes(count(Items.ENDER_EYE)) || bases().endPortal != null ? 1 : 2; // (nothing there or on the way to the End needs iron: soak, they went home 500 blocks for it, and down for ore with fourteen eyes)
+        boolean under = stage == Stage.STRONGHOLD || stage == Stage.FRAMES || stage == Stage.GO_END; // (no turning back for a few blocks: soak, they strolled about above the portal for 15000 ticks)
         return Progression.pickLevel(self) < pick ? pick == 2 ? "an iron pickaxe" : "a pickaxe"
                 : self.getArmorValue() < 10 ? "armour (" + self.getArmorValue() + ")"
                 : weapon < 0 || Equipment.attackDamage(self.getInventory().getItem(weapon)) < 3.7 ? "a weapon" /* (an iron sword counts 3.8) */
-                : FoodAid.foodItems(self) < 4 ? "food"
-                : blocks() < 32 ? "blocks (" + blocks() + ")" : "";
+                : !under && FoodAid.foodItems(self) < 4 ? "food"
+                : !under && blocks() < 32 ? "blocks (" + blocks() + ")" : "";
     }
 
     /** The last pickaxe is gone, or the good one is all there is. */
@@ -1908,16 +1909,7 @@ public final class Endgame {
     private final java.util.Set<java.util.UUID> caged = new java.util.HashSet<>();
 
     private boolean dragonTick(long now) {
-        EnderDragon dragon = nearest(new ArrayList<>(level().getDragons()));
-        boolean slain = level().getDragonFight() != null && level().getDragonFight().hasPreviouslyKilledDragon();
-        if (dragon == null && slain || dragon != null && dragon.isDeadOrDying()) {
-            if (slain && !self.getCloneBrain().hasFlag(DRAGON_FLAG)) {
-                self.getCloneBrain().setFlag(DRAGON_FLAG);
-                com.rlclones.RLClones.LOGGER.info("QUEST {} the dragon is dead", self.getGameProfile().getName());
-            }
-            return leaveEnd(now);
-        }
-        // its breath lies about in clouds: out of them before anything else
+        // its breath lies about in clouds: out of them before anything else (home through the fountain too, where the last of it lies)
         for (var cloud : level().getEntitiesOfClass(net.minecraft.world.entity.AreaEffectCloud.class, self.getBoundingBox().inflate(6), e -> true)) {
             if (Motor.horizontalDistance(cloud.position(), self.position()) < cloud.getRadius() + 1.5) {
                 note = "out of the dragon's breath";
@@ -1931,6 +1923,15 @@ public final class Endgame {
                 motor.moveAwayFrom(cloud.position());
                 return true;
             }
+        }
+        EnderDragon dragon = nearest(new ArrayList<>(level().getDragons()));
+        boolean slain = level().getDragonFight() != null && level().getDragonFight().hasPreviouslyKilledDragon();
+        if (dragon == null && slain || dragon != null && dragon.isDeadOrDying()) {
+            if (slain && !self.getCloneBrain().hasFlag(DRAGON_FLAG)) {
+                self.getCloneBrain().setFlag(DRAGON_FLAG);
+                com.rlclones.RLClones.LOGGER.info("QUEST {} the dragon is dead", self.getGameProfile().getName());
+            }
+            return leaveEnd(now);
         }
         if (fendsOff()) {
             stopDrawing();

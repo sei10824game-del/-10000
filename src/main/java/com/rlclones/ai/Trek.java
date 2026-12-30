@@ -62,6 +62,8 @@ public final class Trek {
     private final Map<BlockState, Integer> digTicks = new IdentityHashMap<>();
     private LevelChunk lastChunk;
     private int blocks;
+    /** The goal is a long way off: over the hills, being higher than it costs nothing (soak: through a mountain of 330 blocks, three pickaxes and then by hand, 30000 ticks). */
+    private boolean farOff;
 
     public Trek(ClonePlayer self, Motor motor) {
         this.self = self;
@@ -359,6 +361,10 @@ public final class Trek {
                 return false;
             }
         }
+        if (p.equals(feet().below()) && !holds(p.below()) && !water(p.below()) && !holds(p.below(2)) && !holds(p.below(3))) {
+            steps.clear(); // the next one of us down the shaft has dug on: another way (soak: three at the bottom of it, from full health)
+            return false;
+        }
         BlockPos under = self.blockPosition().below();
         if (self.isUnderWater() && !self.onGround() && blocks > 0) { // afloat it takes five times as long, more than there is air for: something to stand on
             if (water(under)) {
@@ -428,6 +434,7 @@ public final class Trek {
 
     private boolean plan(BlockPos start) {
         plans++;
+        farOff = level.dimension() == Level.OVERWORLD && Math.abs(start.getX() - goal.getX()) + Math.abs(start.getZ() - goal.getZ()) > 100;
         digCosts.clear();
         digTicks.clear();
         lastChunk = null;
@@ -555,7 +562,8 @@ public final class Trek {
     }
 
     private int guess(BlockPos p) {
-        return 6 * (Math.abs(p.getX() - goal.getX()) + Math.abs(p.getZ() - goal.getZ())) + 6 * Math.abs(p.getY() - goal.getY());
+        int up = p.getY() - goal.getY();
+        return 6 * (Math.abs(p.getX() - goal.getX()) + Math.abs(p.getZ() - goal.getZ())) + 6 * (up > 0 && farOff ? 0 : Math.abs(up));
     }
 
     /** Ticks to make this cell free to walk through (0 = it is), NEVER when it cannot or must not be. */
@@ -618,7 +626,7 @@ public final class Trek {
         if (water(p.above())) {
             return 0; // swimming
         }
-        return mayPlace && blocks > 0 && st.canBeReplaced() && !insideFrames(p) ? PLACE + (st.getFluidState().is(FluidTags.LAVA) ? 6 : 0) + danger(p.above()) : NEVER;
+        return mayPlace && blocks > 0 && st.canBeReplaced() && !insideFrames(p) ? PLACE + (farOff ? 12 : 0) /* (they have to last: through the water, not over it) */ + (st.getFluidState().is(FluidTags.LAVA) ? 6 : 0) + danger(p.above()) : NEVER;
     }
 
     /** Between the frames of an End portal: a block there would keep it shut. */

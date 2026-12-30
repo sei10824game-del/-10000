@@ -550,6 +550,43 @@ public final class EndgameTests {
         });
     }
 
+    /** On the way straight down when another one, further down the same shaft, has dug on: it does not take away its own floor over the hole. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
+    public static void looksBeforeItDigsItsFloorAway(GameTestHelper h) {
+        var nether = h.getLevel().getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        ClonePlayer c = corridor(h);
+        kit(c);
+        BlockPos o = new BlockPos(100000, 100, 100000 + 24 * falls++);
+        for (BlockPos p : BlockPos.betweenClosed(o.offset(-6, -34, -6), o.offset(6, 4, 6))) {
+            nether.setBlock(p, Blocks.NETHERRACK.defaultBlockState(), 2);
+        }
+        nether.setBlock(o, Blocks.AIR.defaultBlockState(), 2);
+        nether.setBlock(o.above(), Blocks.AIR.defaultBlockState(), 2);
+        c.teleportTo(nether, o.getX() + 0.5, o.getY(), o.getZ() + 0.5, -90, 0);
+        Trek trek = new Trek(c, c.controller().motor());
+        boolean[] dug = {false, false};
+        float[] least = {20};
+        h.onEachTick(() -> {
+            least[0] = Math.min(least[0], c.isAlive() ? c.getHealth() : 0);
+            if (h.getTick() > 80 && c.isAlive() && !dug[1]) { // (it can be hurt from then on)
+                BlockPos feet = c.blockPosition();
+                if (!dug[0] && feet.getY() < o.getY() - 3 && c.onGround()) {
+                    dug[0] = true;
+                    for (int k = 2; k < 25; k++) {
+                        nether.setBlock(feet.below(k), Blocks.AIR.defaultBlockState(), 3);
+                    }
+                }
+                dug[1] = trek.to(o.below(28), 1) == Trek.Status.ARRIVED && c.onGround();
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(dug[1] && dug[0], "still at " + c.blockPosition().subtract(o) + " hp " + least[0]);
+            h.assertTrue(least[0] > 12, "fell: hp " + least[0]);
+            finish(h, c);
+        });
+    }
+
     /** At the bottom of a flooded shaft and nearly out of breath: up. */
     @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
     public static void comesUpForAir(GameTestHelper h) {
@@ -854,7 +891,7 @@ public final class EndgameTests {
         c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
     }
 
-    /** Where a stage begins: at home by the portal ("nether"), on fresh land with an iron pickaxe ("dig"), some way from a stronghold ("eyes"), on the platform in the End. */
+    /** Where a stage begins: at home by the portal ("nether"), on fresh land with an iron pickaxe ("dig"), some way from a stronghold ("eyes") or at home ("trip"), on the platform in the End. */
     private static void start(ClonePlayer c, String stage, int i) {
         var server = c.getServer();
         var over = server.overworld();
@@ -898,6 +935,9 @@ public final class EndgameTests {
             bag.add(new ItemStack(Items.ENDER_EYE, 16));
             BlockPos hold = over.findNearestMapStructure(net.minecraft.tags.StructureTags.EYE_OF_ENDER_LOCATED, BlockPos.ZERO, 100, false);
             land(c, over, hold.getX() + 350 + i * 8, hold.getZ() + 250);
+        } else if (stage.equals("trip")) { // the whole way there from home
+            bag.add(new ItemStack(Items.ENDER_EYE, 16));
+            land(c, over, i * 4, 40);
         } else if (stage.equals("end")) {
             bag.add(new ItemStack(Items.ARROW, 64));
             bag.add(new ItemStack(Items.COBBLESTONE, 64));
@@ -934,7 +974,7 @@ public final class EndgameTests {
     /** Not a test: how far geared clones get from a stage on, told by the QUEST lines of the log. Only with "stage ..." in soak.flag. */
     @GameTest(template = ARENA, timeoutTicks = 200000, batch = "endgame-soak")
     public static void endgameSoak(GameTestHelper h) {
-        String line = CloneGameTests.soakLine("stage (dig|craft|nether|pearls|eyes|end)");
+        String line = CloneGameTests.soakLine("stage (dig|craft|nether|pearls|eyes|trip|end)");
         if (line == null) {
             h.succeed();
             return;
@@ -967,6 +1007,7 @@ public final class EndgameTests {
         float[] health = new float[clones];
         var blows = new java.util.HashMap<ClonePlayer, java.util.ArrayDeque<String>>();
         var burnt = new java.util.HashMap<ClonePlayer, Long>();
+        var dropped = new java.util.HashMap<ClonePlayer, Long>();
         com.rlclones.ai.Trek.trace = true;
         boolean rushed = CloneGameTests.soakLine("rushed") != null;
         h.startSequence().thenExecuteFor(ticks, () -> {
@@ -989,6 +1030,12 @@ public final class EndgameTests {
                             c.controller().option(), c.controller().idleWhy, c.controller().endgame().report(), c.controller().endgame().trekPath() + lavaMap(c));
                 } else if (!c.isInLava() && burnt.getOrDefault(c, h.getTick()) < h.getTick() - 100) {
                     burnt.remove(c);
+                }
+                if (c.isAlive() && c.fallDistance > 7 && dropped.put(c, h.getTick()) == null) {
+                    com.rlclones.RLClones.LOGGER.info("QUEST-FALL {} t={} hp={} at {} opt={} idle={} | {} | {}", c.getGameProfile().getName(), h.getTick(), (int) now, c.position(),
+                            c.controller().option(), c.controller().idleWhy, c.controller().endgame().report(), c.controller().endgame().trekPath());
+                } else if (c.onGround()) {
+                    dropped.remove(c);
                 }
                 if (now < health[i] - 0.4f) {
                     var last = blows.computeIfAbsent(c, k -> new java.util.ArrayDeque<>());
