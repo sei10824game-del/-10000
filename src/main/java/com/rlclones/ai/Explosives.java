@@ -93,8 +93,14 @@ public final class Explosives {
     /** Nobody of ours (or anyone peaceful) and no base within blast range of {@code at}. */
     public boolean safeAt(Vec3 at) {
         ServerLevel level = self.serverLevel();
+        for (Player p : level.players()) { // (a chunk just loaded does not list who stands in it yet)
+            if (p != self && p.isAlive() && new AABB(at, at).inflate(10).intersects(p.getBoundingBox())) {
+                debug = "friend near: " + p.getName().getString();
+                return false;
+            }
+        }
         List<LivingEntity> near = level.getEntitiesOfClass(LivingEntity.class, new AABB(at, at).inflate(10), e -> e != self && e.isAlive()
-                && (e instanceof Player || (e instanceof TamableAnimal t && t.isTame()) || e instanceof AbstractVillager || e instanceof IronGolem));
+                && ((e instanceof TamableAnimal t && t.isTame()) || e instanceof AbstractVillager || e instanceof IronGolem));
         if (!near.isEmpty()) {
             debug = "friend near: " + near.get(0).getName().getString();
             return false;

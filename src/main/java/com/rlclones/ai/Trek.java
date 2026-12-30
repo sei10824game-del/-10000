@@ -381,11 +381,16 @@ public final class Trek {
         }
         BlockPos under = self.blockPosition().below();
         if (self.isInWater() && !self.onGround() && blocks > 0) { // afloat it takes five times as long, more than there is air (or patience) for: something to stand on
-            if (water(under)) {
-                put(under);
-                return false;
+            boolean bare = water(under);
+            for (Direction d : Direction.values()) {
+                if (water(under) && holds(under.relative(d))) {
+                    put(under);
+                    return false;
+                }
             }
-            motor.dive();
+            if (!bare) { // (in the middle of deep water there is nothing to put a block on: dug afloat then; soak, one held a block out for thousands of ticks)
+                motor.dive();
+            }
         }
         doing = "digs " + p.toShortString() + " " + level.getBlockState(p).getBlock().getDescriptionId();
         motor.stop();

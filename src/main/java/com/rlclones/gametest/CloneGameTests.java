@@ -865,6 +865,26 @@ public final class CloneGameTests {
         });
     }
 
+    /** The same with a rock hanging over its head, and water beside that: to the next piece of roof that will hold. */
+    @GameTest(template = ARENA, timeoutTicks = 1000, batch = "r21air")
+    public static void findsARoofToDigInto(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(3, 2, 3), new BlockPos(11, 9, 11))) {
+            boolean in = p.getY() < 6 && p.getX() > 4 && p.getX() < 10 && p.getZ() > 4 && p.getZ() < 10;
+            boolean hangs = p.getY() > 3 && Math.abs(p.getX() - 7) < 2 && Math.abs(p.getZ() - 7) < 2;
+            h.setBlock(p, in && !hangs ? Blocks.WATER : Blocks.STONE);
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        c.setAirSupply(160);
+        c.setAiEnabled(true);
+        h.runAfterDelay(900, () -> {
+            h.assertTrue(c.isAlive() && c.getAirSupply() > 0 && c.getHealth() > 6, "with air (" + c.getAirSupply() + ", health " + c.getHealth() + ", " + c.controller().option() + ", " + c.controller().motor().mineDebug() + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** With a shield there is no need to run, and in a tunnel no room to: it is held up, and nothing of the blast comes through. */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "r21blast")
     public static void takesTheBlastOnTheShield(GameTestHelper h) {

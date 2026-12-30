@@ -1866,6 +1866,7 @@ public final class Motor {
     /** When it last dug into the roof for air. */
     private long roofAt = Long.MIN_VALUE;
     private boolean roofStand;
+    private BlockPos roofDig;
 
     public int breathStepsTaken() {
         return breathSteps;
@@ -1905,6 +1906,7 @@ public final class Motor {
         queue.add(head);
         from.put(head, head);
         BlockPos found = null;
+        BlockPos roof = null;
         while (!queue.isEmpty() && from.size() < 2500 && found == null) {
             BlockPos cur = queue.poll();
             for (Direction d : Direction.values()) {
@@ -1920,13 +1922,26 @@ public final class Motor {
                 if (openWater(n)) {
                     from.put(n, cur);
                     queue.add(n);
+                } else if (d == Direction.UP && roof == null && roofOnly(n)) {
+                    roof = n;
                 }
             }
         }
         if (found == null) {
             if (airCell(up.above()) || openWater(up.above())) {
                 mine(up); // shut in under one layer (leaves, ice): through it
-            } else if (roofOnly(up) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+                return false;
+            }
+            if (roofDig != null && from.containsKey(roofDig.below()) && !from.containsKey(roofDig) && roofOnly(roofDig)) {
+                roof = roofDig; // (the one begun)
+            }
+            roofDig = roof;
+            if (roof == null || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+                return false;
+            }
+            found = roof.below();
+            if (horizontalDistance(self.position(), Vec3.atCenterOf(roof)) < 0.7) {
+                up = roof;
                 // solid rock: water does not rise into a hole in the roof. From the ground, if the roof can be reached from there: afloat it takes five times as long
                 prepareAirRecovery();
                 moveDir = null;
@@ -1945,7 +1960,6 @@ public final class Motor {
                 roofAt = self.level().getGameTime(); // (nothing else is dug meanwhile: the two took turns, and neither got anywhere)
                 return true;
             }
-            return false;
         }
         BlockPos step = found;
         while (!from.get(step).equals(head)) {
@@ -1953,7 +1967,7 @@ public final class Motor {
         }
         recoveringAirPocket = true;
         prepareAirRecovery();
-        Vec3 to = Vec3.atCenterOf(step).subtract(self.position().add(0, self.getBbHeight() / 2, 0));
+        Vec3 to = Vec3.atCenterOf(step).subtract(self.getEyePosition()); // (the way is one for the head: with the middle of the body led along it, the head hung on a cell above)
         Vec3 flat = new Vec3(to.x, 0, to.z);
         moveDir = flat.lengthSqr() > 0.01 ? flat.scale(Math.min(3.0, 1.0 / flat.length())) : null; // (right under a hole one block wide: 0.2 off the middle does not fit)
         if (to.y > 0.3) {
