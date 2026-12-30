@@ -184,7 +184,7 @@ public final class Endgame {
         if (pick < 1 && (stage == Stage.IRON || stage == Stage.DIAMONDS) && Crafting.makeable(self, Items.STONE_PICKAXE)) {
             return stage; // (worn out down there: another one of the stone all round, not the long way up)
         }
-        Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 ? Stage.DIAMONDS
+        Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 && (self.getArmorValue() >= 10 || Progression.ironShort(self) == 0) /* (the armour first: with nothing on they do not live to see the diamonds) */ ? Stage.DIAMONDS
                 : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
         if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || stage == Stage.IRON && dig == Stage.DIAMONDS && !spentForDig() || lacksForDig().isEmpty())) {
             return dig; // (with the iron pickaxe made down there straight on to the diamonds)
@@ -436,6 +436,7 @@ public final class Endgame {
     /** Three pieces of iron in hand, or in the furnace: the pickaxe is made of them where we stand. */
     private boolean forging;
     private int forgeTicks;
+    private long forgeAfter;
 
     /** Nothing left to go on with, down there. */
     private boolean spentForDig() {
@@ -478,13 +479,22 @@ public final class Endgame {
         if (stageTicks % 200 == 0) {
             self.controller().stairs().dropJunk();
         }
-        if (!gems && Progression.pickLevel(self) == 1 && (forging || count(Items.RAW_IRON) + count(Items.IRON_INGOT) >= 3)) {
-            note = "makes the iron pickaxe: " + self.controller().crafting().smeltTrace();
-            forging = self.onGround() && ++forgeTicks < 4000 && self.controller().crafting().forgeTick();
+        int iron = count(Items.RAW_IRON) + count(Items.IRON_INGOT);
+        boolean wear = Progression.pickLevel(self) >= 2; // (soak: 57 pieces of iron in the bag and not a piece of armour on, there was never a time to make it)
+        if (forging || self.onGround() && (wear ? now >= forgeAfter && iron >= Math.min(12, Progression.ironNeed(self)) && self.controller().crafting().toForge() != null
+                : !gems && Progression.pickLevel(self) == 1 && iron >= 3)) {
+            note = "makes the iron " + (wear ? "armour: " : "pickaxe: ") + self.controller().crafting().smeltTrace();
+            if (forging && !self.onGround() && !self.isInWater()) {
+                return true; // (lands first)
+            }
+            forging = self.onGround() && ++forgeTicks < (wear ? 8000 : 4000) && self.controller().crafting().forgeTick();
             if (forging) {
                 return true;
             }
-            if (forgeTicks >= 4000) {
+            if (wear) {
+                forgeTicks = 0;
+                forgeAfter = now + 2400;
+            } else if (forgeTicks >= 4000) {
                 forgeTicks = 0;
                 return rest(now, 1200, "no iron pickaxe comes of it");
             }

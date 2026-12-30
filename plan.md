@@ -1236,6 +1236,9 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
     - 届かない有害ブロック(鍾乳石)の掃除を25000ティック → 一度諦めたら二度と選ばない(`notToClean`)。
     - 鉄がクワ・シャベル・斧・トロッコに消える → 鉄の装備が揃うまで作らない(`Progression.ironNeed`)。
     - 地形の生成待ちの間に海へ沈んで溺れる → 待つ間は動かない(`ClonePlayer.waiting`、人間のクライアントと同じ)。
+    - 鉄を57個持ったまま防具0(作る番が来ない) → 坑道でその場で溶かして着る(`Crafting.toForge` / `Endgame.digTick`)。順番は防具 → ダイヤ。
+    - 息継ぎに上がる間も全力疾走の指示が残り、視線の先(魚)へ沈んで溺れる → `Motor` で切る。深いほど早く上がる(`comingUp`)。扉の技は水面より底が近い時だけ(`DoorBreath.floor`)。
+    - 「逃げる」を off にすると、敵の前で REST / FOLLOW が選べてしまっていた(`Senses.strategyMask`)。
     - 効果が無かったので入れていない: 骸骨1〜2体には逃げずに必ず向かう(`stage archer` の決闘で、どちらも128戦5敗)。
 - そのために直したもの:
   - 溶岩: 開けた場所で溶岩をブロックでせき止めると上からあふれる → 天井があるときだけ(`Trek.seals`)。流れ落ちる溶岩の中を泳いで登らない。

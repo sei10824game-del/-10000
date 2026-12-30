@@ -595,38 +595,6 @@ public final class EndgameTests {
         }).thenSucceed();
     }
 
-    /** No armour, a stone sword, one archer across open ground: at it, not away from it with the back to its arrows. */
-    @GameTest(template = ARENA, timeoutTicks = 700, batch = "endgame-trek")
-    public static void goesForALoneArcher(GameTestHelper h) {
-        for (int x = 0; x <= 14; x++) {
-            for (int z = 0; z <= 14; z++) {
-                h.setBlock(new BlockPos(x, 1, z), Blocks.STONE);
-            }
-        }
-        ClonePlayer c = CloneGameTests.clone(h, 1.5, 7.5, -90f, true);
-        c.getInventory().clearContent();
-        c.getInventory().add(new ItemStack(Items.STONE_SWORD));
-        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 32));
-        var archer = h.spawn(net.minecraft.world.entity.EntityType.SKELETON, new Vec3(12.5, 2, 7.5));
-        archer.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
-        archer.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.STONE_BUTTON)); // (no sunburn)
-        archer.setTarget(c);
-        var told = new StringBuilder();
-        float[] had = {c.getHealth()};
-        h.onEachTick(() -> {
-            if (c.getHealth() < had[0]) {
-                told.append(String.format(java.util.Locale.ROOT, " %d:%.0f %s %.0f away", h.getTick(), c.getHealth(), c.controller().option(), archer.distanceTo(c)));
-            }
-            had[0] = c.getHealth();
-            h.assertTrue(c.isAlive(), "shot dead, the archer at " + archer.getHealth() + told);
-        });
-        h.succeedWhen(() -> {
-            h.assertTrue(!archer.isAlive(), "the archer lives, " + archer.getHealth() + told);
-            com.rlclones.RLClones.LOGGER.info("ARCHER slain at {} hp {}{}", h.getTick(), c.getHealth(), told);
-            finish(h, c);
-        });
-    }
-
     /** A bow burns, too, and is of no use without arrows: kept all the same. */
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
     public static void keepsItsBow(GameTestHelper h) {
@@ -949,7 +917,9 @@ public final class EndgameTests {
             bag.add(new ItemStack(Items.OAK_LOG, 4));
             is.accept(com.rlclones.ai.Endgame.Stage.IRON, "a stone pickaxe, food, wood and blocks");
             bag.add(new ItemStack(Items.IRON_PICKAXE));
-            is.accept(com.rlclones.ai.Endgame.Stage.DIAMONDS, "an iron pickaxe");
+            is.accept(com.rlclones.ai.Endgame.Stage.IRON, "an iron pickaxe and no armour");
+            bag.add(new ItemStack(Items.RAW_IRON, 26));
+            is.accept(com.rlclones.ai.Endgame.Stage.DIAMONDS, "an iron pickaxe, and iron for the armour");
             bag.clearContent();
             bag.add(new ItemStack(Items.ENDER_EYE, 13));
             is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "thirteen eyes");
@@ -985,7 +955,7 @@ public final class EndgameTests {
         kit(c);
         var bag = c.getInventory();
         bag.items.replaceAll(s -> s.getItem() instanceof net.minecraft.world.item.PickaxeItem || s.is(Items.CRAFTING_TABLE) || s.is(Items.COBBLESTONE) || s.is(Items.OAK_LOG) ? ItemStack.EMPTY : s);
-        bag.add(new ItemStack(Items.OAK_LOG, 6));
+        bag.add(new ItemStack(Items.OAK_LOG, 12));
         bag.add(new ItemStack(Items.COBBLESTONE, 9));
         bag.add(new ItemStack(Items.NETHERRACK, 64)); // (to build with)
         bag.add(new ItemStack(Items.ENDER_EYE, 13));
@@ -1006,6 +976,52 @@ public final class EndgameTests {
         }
         h.succeedWhen(() -> {
             h.assertTrue(c.getInventory().contains(new ItemStack(Items.IRON_PICKAXE)), "an iron pickaxe (" + c.controller().option() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** With the iron pickaxe, and iron for a suit of armour: made and put on where it stands. */
+    @GameTest(template = ARENA, timeoutTicks = 8000, batch = "endgame-trek")
+    public static void makesItsArmourOnTheSpot(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.setAiEnabled(true);
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.RAW_IRON, 32) /* (sword, shield and bucket take six) */, new ItemStack(Items.RAW_COPPER, 20), new ItemStack(Items.COAL, 8),
+                new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 6)}) {
+            c.getInventory().add(s);
+        }
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getArmorValue() >= 15, "armour " + c.getArmorValue() + " (" + c.controller().option() + ", " + c.controller().endgame().report() + ") raw " + c.getInventory().countItem(Items.RAW_IRON)
+                    + " ingots " + c.getInventory().countItem(Items.IRON_INGOT));
+            finish(h, c);
+        });
+    }
+
+    /** After something at the bottom, as fast as it can and with its eyes on it: up for air all the same, in time. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-trek")
+    public static void comesUpForAirWhileItChases(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 2; y <= 7; y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.WATER);
+                }
+            }
+        }
+        Vec3 at = h.absoluteVec(new Vec3(3.5, 2, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        c.setAirSupply(110);
+        float[] least = {c.getHealth()};
+        h.onEachTick(() -> {
+            var motor = c.controller().motor();
+            Vec3 prey = h.absoluteVec(new Vec3(h.getTick() / 60 % 2 == 0 ? 12.5 : 2.5, 2, 7.5));
+            motor.navigate(prey, 0.5, true);
+            motor.lookAt(prey);
+            motor.tick();
+            least[0] = Math.min(least[0], c.getHealth());
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getAirSupply() > 230, "air " + c.getAirSupply() + " at y " + (c.getY() - h.absoluteVec(Vec3.ZERO).y));
+            h.assertTrue(least[0] >= c.getMaxHealth(), "nearly drowned: " + least[0]);
             finish(h, c);
         });
     }

@@ -57,6 +57,16 @@ public final class DoorBreath {
         return d;
     }
 
+    /** Water under the feet: how far is the bottom? */
+    private int floor() {
+        BlockPos p = self.blockPosition().below();
+        int d = 0;
+        while (d < 40 && self.level().getFluidState(p.below(d)).is(net.minecraft.tags.FluidTags.WATER)) {
+            d++;
+        }
+        return d;
+    }
+
     /** @return true while it has the clone's hands. */
     public boolean tick(long now) {
         ServerLevel level = self.serverLevel();
@@ -66,7 +76,7 @@ public final class DoorBreath {
                     && self.position().distanceToSqr(Vec3.atCenterOf(lastDoor)) < 14 * 14;
             if (now < cooldownUntil || !self.isInWater() || self.isPassenger() || self.isCreative() || doorSlot() < 0 && !standing
                     || self.getAirSupply() >= self.getMaxAirSupply() * 0.4 || self.hasEffect(MobEffects.WATER_BREATHING)
-                    || !Config.get(Config.ALLOW_BLOCK_PLACING, true) && !standing || depth() <= self.getAirSupply() / 8) {
+                    || !Config.get(Config.ALLOW_BLOCK_PLACING, true) && !standing || depth() <= Math.max(self.getAirSupply() / 8, floor()) /* (soak: from two blocks under the surface back down to the bottom with it, and drowned there) */) {
                 return false;
             }
             ticks = 0;
@@ -77,7 +87,7 @@ public final class DoorBreath {
                 stage = PLACE;
             }
         }
-        if (++ticks > 400) {
+        if (++ticks > (self.getAirSupply() <= 0 ? 60 : 400)) {
             reset(now);
             return false;
         }

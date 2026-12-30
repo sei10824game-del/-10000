@@ -700,6 +700,9 @@ public final class Crafting {
             out.removeIf(it -> it == Items.SHIELD || it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.IRON
                     || it instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.IRON);
         }
+        if (cobble(p) < 12 && Equipment.wantsStonePickaxe(p)) {
+            out.removeIf(it -> it instanceof TieredItem t && t.getTier() == Tiers.STONE && !(it instanceof PickaxeItem)); // (the third pickaxe's stone went into an axe)
+        }
         if (Progression.ironNeed(p) > 0) {
             // soak: of sixteen with nothing on, hoes, shovels and axes of iron for one suit of armour; those of stone do
             out.removeIf(it -> it instanceof TieredItem t && t.getTier() == Tiers.IRON && !(it instanceof PickaxeItem) && !(it instanceof SwordItem));
@@ -1126,6 +1129,10 @@ public final class Crafting {
     }
 
     /** Can this pickaxe be made right now from what is in the bag (sticks, the head material, a table here or in the bag)? */
+    private static boolean tableToBeHad(Player p) {
+        return count(p, Items.CRAFTING_TABLE) > 0 || tableNearby(p) || countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4 >= 4;
+    }
+
     public static boolean makeable(Player p, Item pick) {
         int wood = countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4;
         int need = (count(p, Items.STICK) >= 2 ? 0 : 2) + (count(p, Items.CRAFTING_TABLE) > 0 || tableNearby(p) ? 0 : 4);
@@ -1558,17 +1565,42 @@ public final class Crafting {
 
     private boolean forging;
 
-    /** One tick of turning three pieces of iron into a pickaxe on the spot (a furnace put down, the iron smelted, the pickaxe made, and nothing else); false when something is lacking for it here. */
+    /** What the iron goes into on the spot: the pickaxe, then armour, the biggest piece first; null = there is all of it. */
+    @Nullable
+    public Item toForge() {
+        if (tierOf(self, PickaxeItem.class) < Tiers.IRON.getLevel()) {
+            return Items.IRON_PICKAXE;
+        }
+        List<Item> better = new ArrayList<>();
+        addArmorUpgrades(self, better);
+        return FORGED.keySet().stream().filter(better::contains).findFirst().orElse(null);
+    }
+
+    private static final java.util.Map<Item, Integer> FORGED = new java.util.LinkedHashMap<>();
+    static {
+        FORGED.put(Items.IRON_CHESTPLATE, 8);
+        FORGED.put(Items.IRON_LEGGINGS, 7);
+        FORGED.put(Items.IRON_HELMET, 5);
+        FORGED.put(Items.IRON_BOOTS, 4);
+    }
+
+    /** One tick of turning iron into a pickaxe or armour on the spot (a furnace put down, the iron smelted, the pickaxe made, and nothing else); false when something is lacking for it here. */
     public boolean forgeTick() {
         if (stage == 0) {
-            if (count(self, Items.IRON_INGOT) >= 3) {
-                if (!makeable(self, Items.IRON_PICKAXE)) {
+            Item next = toForge();
+            if (next == null) {
+                return false;
+            }
+            if (count(self, Items.IRON_INGOT) >= FORGED.getOrDefault(next, 3)) {
+                if (next == Items.IRON_PICKAXE ? !makeable(self, next) : !tableToBeHad(self)) {
                     return false;
                 }
-                forcedTarget = Items.IRON_PICKAXE;
+                forcedTarget = next;
             } else if (furnaceBusy()) {
                 motor.stop(); // (half a minute for three)
                 return true;
+            } else if (count(self, Items.RAW_IRON) == 0 && !furnaceReady() && doneFurnace() == null) {
+                return false; // (not enough for the next piece)
             } else if (!furnaceReady() && !smeltWork() && doneFurnace() == null && stationToPlace() == null) {
                 if (!furnaceFirst() || cobble(self) < 8 || fuelSlot(self) < 0) {
                     return false;

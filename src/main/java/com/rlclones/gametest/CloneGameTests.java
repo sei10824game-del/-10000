@@ -8583,8 +8583,27 @@ public final class CloneGameTests {
         });
     }
 
+    /** "/rlclone flee off", an enemy in sight: a rest is no more to be chosen than with fleeing on. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r11pit2")
+    public static void restsBeforeNoEnemyWithFleeingOff(GameTestHelper h) {
+        ClonePlayer c = clone(h, 4.5, 7.5, -90f, true);
+        target(h, 9.5, 7.5, 40f).setNoAi(true);
+        var manager = com.rlclones.clone.CloneManager.get(h.getLevel().getServer());
+        h.succeedWhen(() -> {
+            long now = h.getLevel().getGameTime();
+            var seen = c.controller().perception();
+            h.assertTrue(!com.rlclones.ai.Senses.threats(seen, c, now, 24).isEmpty(), "sees it");
+            boolean flee = com.rlclones.clone.CloneManager.fleeAllowed();
+            manager.setFleeAllowed(false);
+            int mask = com.rlclones.ai.Senses.strategyDecision(seen, c, c, c.getCloneBrain(), now).mask();
+            manager.setFleeAllowed(flee);
+            h.assertTrue((mask & com.rlclones.ai.strategy.Option.REST.bit()) == 0 && (mask & com.rlclones.ai.strategy.Option.FIGHT.bit()) != 0, "may rest: " + mask);
+            finish(h, c);
+        });
+    }
+
     /** Something bites while it lays the cover: its hands are free for the fight at once. */
-    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r11pit")
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r11pit2")
     public static void leavesTheHoleBeForAFight(GameTestHelper h) {
         clearBases(h);
         baseAt(h, new BlockPos(2, 2, 2));

@@ -1789,7 +1789,16 @@ public final class Motor {
     /** Low on air: up, and up there until the lungs are nearly full again (turning back at the same mark meant bobbing just under the surface). */
     private boolean comingUp() {
         double air = self.getAirSupply() / (double) self.getMaxAirSupply();
-        comingUp = air < (comingUp ? 0.8 : Caution.airUp(self.level().getGameTime()));
+        double mark = comingUp ? 0.8 : Caution.airUp(self.level().getGameTime());
+        if (air >= mark && air < 0.75) {
+            BlockPos eye = BlockPos.containing(self.getEyePosition());
+            int deep = 0;
+            while (deep < 20 && water(eye.above(deep))) {
+                deep++;
+            }
+            mark = Math.min(0.75, (deep * 12 + 30) / (double) self.getMaxAirSupply()); // (a block takes ten ticks and more)
+        }
+        comingUp = air < mark;
         return comingUp;
     }
 
@@ -2093,6 +2102,8 @@ public final class Motor {
         }
         if (stroke) {
             sprint = true; // swimming is sprinting in water
+        } else if (sprint && !recoveringAirPocket && self.isUnderWater() && comingUp()) {
+            sprint = false; // (lying flat it goes where it looks, the jump key or not: soak, drowned with its eyes on a fish)
         }
         boolean canSprint = sprint && zza >= 0.8f && !using && !sneak && !self.hasEffect(MobEffects.BLINDNESS)
                 && (self.getFoodData().getFoodLevel() > 6 || self.getAbilities().mayfly)
