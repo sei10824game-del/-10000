@@ -155,7 +155,7 @@ public final class Trek {
         for (Direction d : Direction.Plane.HORIZONTAL) { // lava on its way to us: a block into it before it is here
             for (int y = 0; y < 2; y++) {
                 BlockPos p = feet.relative(d).above(y);
-                if (lava(p) && !level.getFluidState(p).isSource() && blocks > 0 && plugs < 40) {
+                if (lava(p) && !level.getFluidState(p).isSource() && blocks > 0 && plugs < 40 && seals(feet, p)) {
                     plugs++;
                     put(p);
                     return Status.WORKING;
@@ -165,6 +165,11 @@ public final class Trek {
         plugs = 0;
         go(feet, next);
         return Status.WORKING;
+    }
+
+    /** A block into the lava beside us keeps it out only under a ceiling; in the open it is dammed up and comes over the top, down on our heads (soak: five of eight that fell into lava had done it themselves). */
+    private boolean seals(BlockPos feet, BlockPos p) {
+        return level.getBlockState(feet.above(2)).blocksMotion() || level.getBlockState(p.atY(feet.getY() + 2)).blocksMotion();
     }
 
     /** In the lava, whatever it was about: out of it. */
@@ -184,7 +189,7 @@ public final class Trek {
         BlockPos bank = null;
         while (bank == null && !queue.isEmpty() && back.size() < 600) {
             BlockPos at = queue.poll();
-            for (Direction d : Direction.values()) {
+            for (Direction d : LEVEL_FIRST) {
                 BlockPos p = at.relative(d);
                 if (!level.getBlockState(p).getCollisionShape(level, p).isEmpty() || !level.getBlockState(p.above()).getCollisionShape(level, p.above()).isEmpty() || back.putIfAbsent(p, at) != null) {
                     continue;
@@ -204,8 +209,12 @@ public final class Trek {
         }
         motor.dare();
         motor.moveToward(Vec3.atBottomCenterOf(to));
-        motor.jump();
+        if (to.getY() > feet.getY() || !lava(feet.above())) {
+            motor.jump(); // (not on the level in a fall of lava: that is swimming up it, 130 ticks until it was dead)
+        }
     }
+
+    private static final Direction[] LEVEL_FIRST = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.UP, Direction.DOWN};
 
     /** Ticks spent in a row on shutting lava out. */
     private int plugs;
@@ -337,7 +346,9 @@ public final class Trek {
         }
         if (lava(p)) { // it has run in since the plan was made: shut out, and another way round
             avoid.add(p.asLong());
-            put(p);
+            if (seals(self.blockPosition(), p)) {
+                put(p);
+            }
             steps.clear();
             return false;
         }
@@ -626,12 +637,14 @@ public final class Trek {
         return false;
     }
 
-    /** Lava beside the feet, magma or a campfire under them. */
+    /** Lava beside the feet (running lava: beside the head or over it too), magma or a campfire under them. */
     private int danger(BlockPos p) {
-        int n = 0;
+        int n = running(p.above(2)) ? RUNNING : 0;
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockState st = state(p.relative(d));
-            if (st != null && (st.getFluidState().is(FluidTags.LAVA) || st.getBlock() instanceof BaseFireBlock)) {
+            if (running(p.relative(d)) || running(p.relative(d).above())) {
+                n += RUNNING;
+            } else if (st != null && (st.getFluidState().is(FluidTags.LAVA) || st.getBlock() instanceof BaseFireBlock)) {
                 n += 12;
             }
         }
@@ -640,6 +653,14 @@ public final class Trek {
             n += 40;
         }
         return n;
+    }
+
+    /** Beside running lava a body that is not quite in the middle of its cell touches it: ten blocks round are better. */
+    private static final int RUNNING = 60;
+
+    private boolean running(BlockPos p) {
+        BlockState st = state(p);
+        return st != null && st.getFluidState().is(FluidTags.LAVA) && !st.getFluidState().isSource();
     }
 
     private boolean holds(BlockPos p) {

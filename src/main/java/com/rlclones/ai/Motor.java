@@ -2112,7 +2112,7 @@ public final class Motor {
                 jump = true;
             }
         }
-        if (self.isInLava()) {
+        if (self.isInLava() && !daring) { // (whoever dares sees to it himself: in a fall of lava this swims up it for good)
             jump = true;
         } else if (self.isInWater()) {
             if (stroke) {

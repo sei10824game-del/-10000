@@ -505,6 +505,51 @@ public final class EndgameTests {
         });
     }
 
+    private static int falls;
+
+    /** A fall of lava running over rough ground in the Nether, another one for each of four: past it (soak: they dammed the fall up, and that came over the top, down on their heads). One of them may have bad luck. */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "endgame-trek")
+    public static void passesALavaFall(GameTestHelper h) {
+        var nether = h.getLevel().getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        var walks = new java.util.LinkedHashMap<ClonePlayer, Trek>();
+        var there = new java.util.HashSet<ClonePlayer>();
+        var goals = new java.util.HashMap<ClonePlayer, BlockPos>();
+        ClonePlayer first = corridor(h);
+        for (int i = 0; i < 4; i++) {
+            ClonePlayer c = i == 0 ? first : CloneGameTests.clone(h, 2.5, 5.5 + i, -90f, false);
+            kit(c);
+            BlockPos o = new BlockPos(100000, 70, 100000 + 24 * falls++);
+            var rnd = c.getRandom();
+            double a = rnd.nextDouble() * 6, b = rnd.nextDouble() * 6;
+            for (BlockPos p : BlockPos.betweenClosed(o.offset(-3, -4, -9), o.offset(24, 9, 9))) {
+                int x = p.getX() - o.getX(), y = p.getY() - o.getY(), z = p.getZ() - o.getZ();
+                boolean rock = x < 0 || x > 21 || y < 0 || y > 7 || Math.abs(z) > 7 || x > 9 && x < 15
+                        || y < (x < 2 || x > 16 ? 6 /* (it waits out of its reach) */ : 2 + 2.5 * Math.sin(x * 0.7 + a) * Math.cos(z * 0.6 + b));
+                nether.setBlock(p, (rock ? Blocks.NETHERRACK : Blocks.AIR).defaultBlockState(), 2);
+            }
+            nether.setBlock(o.offset(4 + rnd.nextInt(6), 7, 2 * rnd.nextInt(3) - 2), Blocks.LAVA.defaultBlockState(), 3);
+            c.teleportTo(nether, o.getX() + 0.5, o.getY() + 6, o.getZ() + 0.5, -90, 0);
+            walks.put(c, new Trek(c, c.controller().motor()));
+            goals.put(c, o.offset(18, 6, 0));
+        }
+        h.onEachTick(() -> {
+            if (h.getTick() > 250) { // (it has run down)
+                walks.forEach((c, trek) -> {
+                    if (c.isAlive() && !there.contains(c)) {
+                        if (trek.to(goals.get(c), 1) == Trek.Status.ARRIVED) {
+                            there.add(c);
+                        }
+                        c.controller().motor().tick();
+                    }
+                });
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(there.size() >= 3, there.size() + " of 4 past it");
+            walks.keySet().forEach(c -> finish(h, c));
+        });
+    }
+
     /** At the bottom of a flooded shaft and nearly out of breath: up. */
     @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
     public static void comesUpForAir(GameTestHelper h) {
