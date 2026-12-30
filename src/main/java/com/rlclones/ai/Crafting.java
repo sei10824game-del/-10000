@@ -658,7 +658,7 @@ public final class Crafting {
         if (launcher && count(p, Items.ARROW) < 16 && hasItem(p, Items.FLINT) && hasItem(p, Items.FEATHER) && sticksAndPlanks >= 1) {
             out.add(Items.ARROW);
         }
-        if (Fishing.rodSlot(p) < 0 && count(p, Items.STRING) >= 2 && sticksAndPlanks >= 3) {
+        if (Fishing.rodSlot(p) < 0 && count(p, Items.STRING) >= (launcher ? 2 : 5) /* (three of them are for the bow) */ && sticksAndPlanks >= 3) {
             out.add(Items.FISHING_ROD);
         }
         if (count(p, Items.WHEAT) >= 3 && FoodAid.foodItems(p) < 12) {
@@ -1521,6 +1521,7 @@ public final class Crafting {
         awayTarget = null;
         placeOnly = false;
         placeItem = null;
+        another = false;
         closeUi();
         stage = 0;
         timer = 0;
@@ -1596,21 +1597,40 @@ public final class Crafting {
     /** One tick of turning iron into a pickaxe or armour on the spot (a furnace put down, the iron smelted, the pickaxe made, and nothing else); false when something is lacking for it here. */
     public boolean forgeTick() {
         if (stage == 0) {
+            enough = false;
             Item next = toForge();
             if (next == null) {
                 return false;
             }
-            if (count(self, Items.IRON_INGOT) >= (next == Items.FLINT_AND_STEEL || next == Items.SHIELD ? 1 : FORGED.getOrDefault(next, 3))) {
+            int need = next == Items.FLINT_AND_STEEL || next == Items.SHIELD ? 1 : FORGED.getOrDefault(next, 3);
+            if (furnace != null && !furnaceFar()) {
+                fires.add(furnace); // (a batch put in before the quest)
+                furnace = null;
+            }
+            if (count(self, Items.IRON_INGOT) >= need) {
                 if (next == Items.IRON_PICKAXE ? !makeable(self, next) : !tableToBeHad(self)) {
                     return false;
                 }
                 forcedTarget = next;
-            } else if (furnaceBusy()) {
-                motor.stop(); // (half a minute for three)
+                enough = true;
+            } else if (anotherFire()) {
+                if (count(self, Items.FURNACE) == 0) {
+                    forcedTarget = Items.FURNACE;
+                } else {
+                    smelting = true;
+                    another = true;
+                    stage = 1;
+                }
+            } else if (cooked(false) > 0 && count(self, Items.IRON_INGOT) + cooked(true) < need) {
+                motor.stop(); // (as soon as there is enough of it for the next piece, not when the whole lot is done: soak, 22 pieces in one furnace, given up as hopeless after 4000 ticks of 4400)
                 return true;
-            } else if (count(self, Items.RAW_IRON) == 0 && !furnaceReady() && doneFurnace() == null) {
+            } else if (count(self, Items.RAW_IRON) == 0 && ironDone() == null) {
                 return false; // (not enough for the next piece)
-            } else if (!furnaceReady() && !smeltWork() && doneFurnace() == null && stationToPlace() == null) {
+            } else if (ironDone() == null && freeFurnace() != null) {
+                smelting = true;
+                station = freeFurnace();
+                stage = 2;
+            } else if (!smeltWork() && ironDone() == null && stationToPlace() == null) {
                 if (!furnaceFirst() || cobble(self) < 8 || fuelSlot(self) < 0) {
                     return false;
                 }
@@ -1623,6 +1643,94 @@ public final class Crafting {
         return s != Status.DONE || forcedTarget == null || !blocked(forcedTarget);
     }
 
+    /** The furnaces the iron is in, and until when there is no room for one more. */
+    private final java.util.Set<BlockPos> fires = new java.util.HashSet<>();
+    private long crampedUntil;
+    private boolean another;
+    /** The iron for the next piece is in the bag. */
+    private boolean enough;
+
+    /** Pieces of iron in them: done, or still to do with something to burn. */
+    private int cooked(boolean done) {
+        int n = 0;
+        for (var it = fires.iterator(); it.hasNext(); ) {
+            BlockPos p = it.next();
+            if (p.distSqr(self.blockPosition()) > 30 * 30 || !(self.level().getBlockEntity(p) instanceof AbstractFurnaceBlockEntity f) || f.getItem(0).isEmpty() && f.getItem(2).isEmpty()) {
+                it.remove();
+            } else if (done) {
+                n += f.getItem(2).is(Items.IRON_INGOT) ? f.getItem(2).getCount() : 0;
+            } else if (f.getBlockState().getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT) || !f.getItem(1).isEmpty()) {
+                n += f.getItem(0).getCount();
+            }
+        }
+        return n;
+    }
+
+    /** One close by with nothing in it, or iron. */
+    @Nullable
+    private BlockPos freeFurnace() {
+        return Senses.nearestBlock(perception, self, Perception.BlockKind.FURNACE, 5, p -> reachable(p) && self.level().getBlockEntity(p) instanceof AbstractFurnaceBlockEntity f
+                && (f.getItem(0).isEmpty() || f.getItem(0).is(Items.RAW_IRON)));
+    }
+
+    /** The nearest with iron ready to be taken out, ours or one that somebody left close by. */
+    @Nullable
+    private BlockPos ironDone() {
+        return Senses.nearestBlock(perception, self, Perception.BlockKind.FURNACE, 30, p -> (fires.contains(p) || p.closerThan(self.blockPosition(), 8)) && reachable(p)
+                && self.level().getBlockEntity(p) instanceof AbstractFurnaceBlockEntity f && f.getItem(2).is(Items.IRON_INGOT));
+    }
+
+    /** More iron in the bag than one fire does in a minute, coal for another one, and a furnace or the stone for it: side by side, up to four of them. */
+    private boolean anotherFire() {
+        return count(self, Items.RAW_IRON) > (fires.isEmpty() && freeFurnace() != null /* (the one that is 20 blocks off behind the rock is no use: 2400 ticks on the way to it) */ ? 6 : 0)
+                && fires.size() < 4 && (fires.isEmpty() ? fuelSlot(self) >= 0 : count(self, Items.COAL) + count(self, Items.CHARCOAL) > 0)
+                && (count(self, Items.FURNACE) > 0 || cobble(self) >= 24 && tableToBeHad(self)) && self.level().getGameTime() >= crampedUntil && !noRoomHere();
+    }
+
+    /** What is done out of the furnace, and its share of the iron in, with the coal for that much and no more. */
+    private void stoke(AbstractContainerMenu menu) {
+        if (!menu.getSlot(2).getItem().isEmpty()) {
+            menu.clicked(2, 0, ClickType.QUICK_MOVE, self);
+            smelted++;
+            if (!menu.getSlot(2).getItem().isEmpty()) {
+                avoidStation(station); // no room in the bag for it: not over and over
+            }
+        }
+        int raw = self.getInventory().findSlotMatchingItem(new ItemStack(Items.RAW_IRON));
+        if (raw >= 0 && (menu.getSlot(0).getItem().isEmpty() || menu.getSlot(0).getItem().is(Items.RAW_IRON))) {
+            int more = self.level().getGameTime() < crampedUntil ? 0 : Math.min(3 - Math.min(3, fires.size()), Math.max(count(self, Items.FURNACE), cobble(self) / 16));
+            int all = count(self, Items.RAW_IRON);
+            loadSome(menu, raw, 0, all <= 6 ? all : (all + more) / (1 + more));
+        }
+        if (raw >= 0 && !menu.getSlot(0).getItem().isEmpty() && !menu.getSlot(0).getItem().is(Items.RAW_IRON)) {
+            avoidStation(station); // somebody's dinner is in it
+        }
+        int fuel = fuelSlot(self);
+        if (fuel >= 0 && !menu.getSlot(0).getItem().isEmpty()) {
+            int burn = Math.max(1, net.minecraftforge.common.ForgeHooks.getBurnTime(self.getInventory().items.get(fuel), net.minecraft.world.item.crafting.RecipeType.SMELTING));
+            loadSome(menu, fuel, 1, (menu.getSlot(0).getItem().getCount() * 200 + burn - 1) / burn - menu.getSlot(1).getItem().getCount());
+        }
+        if (!menu.getSlot(0).getItem().isEmpty()) {
+            fires.add(station.immutable());
+        }
+        furnace = null; // (kept account of in fires)
+        self.closeContainer();
+    }
+
+    /** So many out of a stack in the bag, one by one with the right button. */
+    private void loadSome(AbstractContainerMenu menu, int inventoryIndex, int to, int n) {
+        for (Slot slot : menu.slots) {
+            if (n > 0 && slot.container == self.getInventory() && slot.getContainerSlot() == inventoryIndex) {
+                menu.clicked(slot.index, 0, ClickType.PICKUP, self);
+                for (int i = 0; i < n && !menu.getCarried().isEmpty(); i++) {
+                    menu.clicked(to, 1, ClickType.PICKUP, self);
+                }
+                menu.clicked(slot.index, 0, ClickType.PICKUP, self);
+                return;
+            }
+        }
+    }
+
     private boolean blocked(Item item) {
         return self.level().getGameTime() < blockedUntil.getOrDefault(item, 0L);
     }
@@ -1630,20 +1738,21 @@ public final class Crafting {
     private Status choose() {
         closeUi();
         station = null;
-        if (furnaceReady()) {
+        boolean make = forging && enough && forcedTarget != null; // (the iron for it is in the bag: soak, 3000 ticks from one furnace to the next that had something in it, with fifteen ingots and nothing on)
+        if (!make && furnaceReady()) {
             smelting = true;
             station = furnace;
             stage = 2;
             return Status.WORKING;
         }
-        BlockPos done = doneFurnace();
+        BlockPos done = make ? null : forging ? ironDone() : doneFurnace();
         if (done != null) {
             smelting = true;
             station = done; // what is cooked and left in a furnace is taken out
             stage = 2;
             return Status.WORKING;
         }
-        Item toPlace = stationToPlace();
+        Item toPlace = make ? null : stationToPlace();
         if (toPlace != null) {
             placeItem = toPlace;
             placeOnly = true;
@@ -1718,7 +1827,7 @@ public final class Crafting {
             stage = -1;
             return;
         }
-        BlockPos existing = item == Items.FURNACE && placeOnly && furnaceBusy() ? null : existingStation(item); // (a busy furnace is no reason not to put down another)
+        BlockPos existing = item == Items.FURNACE && (another || placeOnly && furnaceBusy()) ? null : existingStation(item); // (a busy furnace is no reason not to put down another)
         if (existing != null && reachable(existing)) {
             // one stands within a dozen blocks (not necessarily in view): use it, do not put down another beside it
             perception.noteBlock(existing);
@@ -1787,6 +1896,7 @@ public final class Crafting {
     }
 
     private void noRoom() {
+        crampedUntil = self.level().getGameTime() + 1200;
         noRoomAt = self.blockPosition();
         noRoomUntil = self.level().getGameTime() + 2400;
     }
@@ -2074,6 +2184,10 @@ public final class Crafting {
     }
 
     private void furnaceUi(AbstractContainerMenu menu) {
+        if (forging) {
+            stoke(menu);
+            return;
+        }
         // 1) take finished output
         if (!menu.getSlot(2).getItem().isEmpty()) {
             menu.clicked(2, 0, ClickType.QUICK_MOVE, self);

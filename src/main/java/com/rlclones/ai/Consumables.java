@@ -444,8 +444,28 @@ public final class Consumables {
 
     // ------------------------------------------------------------------ chores: fill buckets, milk cows
 
+    /** Water within reach and an empty bucket, none full yet. */
+    public boolean fillsBucket() {
+        int empty = slotOf(s -> s.is(Items.BUCKET));
+        // The active spring project owns ordinary water filling until it finishes.
+        // Emergency bucket handling and milk acquisition are unaffected.
+        if (empty < 0 || slotOf(s -> s.is(Items.WATER_BUCKET)) >= 0 || self.controller() != null && self.controller().water().buildingSpring()) {
+            return false;
+        }
+        BlockPos water = visibleWaterSource();
+        if (water == null) {
+            return false;
+        }
+        Equipment.select(self, empty);
+        lookAtNow(Vec3.atCenterOf(water).add(0, 0.2, 0));
+        if (motor.useHeldItem(InteractionHand.MAIN_HAND)) {
+            bucketsFilled++;
+        }
+        return true;
+    }
+
     private boolean chores() {
-        if (plantSapling()) {
+        if (fillsBucket() || plantSapling()) {
             return true;
         }
         int empty = slotOf(s -> s.is(Items.BUCKET));
@@ -453,19 +473,6 @@ public final class Consumables {
             return false;
         }
         boolean hasWater = slotOf(s -> s.is(Items.WATER_BUCKET)) >= 0;
-        // The active spring project owns ordinary water filling until it finishes.
-        // Emergency bucket handling and milk acquisition are unaffected.
-        if (!hasWater && (self.controller() == null || !self.controller().water().buildingSpring())) {
-            BlockPos water = visibleWaterSource();
-            if (water != null) {
-                Equipment.select(self, empty);
-                lookAtNow(Vec3.atCenterOf(water).add(0, 0.2, 0));
-                if (motor.useHeldItem(InteractionHand.MAIN_HAND)) {
-                    bucketsFilled++;
-                }
-                return true;
-            }
-        }
         boolean hasMilk = slotOf(s -> s.is(Items.MILK_BUCKET)) >= 0;
         if (!hasMilk && (hasWater || self.getInventory().countItem(Items.BUCKET) >= 2)) {
             List<Cow> cows = self.level().getEntitiesOfClass(Cow.class, self.getBoundingBox().inflate(3), c -> c.isAlive() && !c.isBaby() && perception.isVisible(c));

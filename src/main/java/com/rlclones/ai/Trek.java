@@ -95,7 +95,8 @@ public final class Trek {
         this.near = near;
         level = self.serverLevel();
         BlockPos feet = feet();
-        if (self.position().distanceTo(Vec3.atBottomCenterOf(goal)) <= near) {
+        if (self.position().distanceTo(Vec3.atBottomCenterOf(goal)) <= near && (self.onGround() || self.isInWater() || self.onClimbable())) { // (at the top of a leap one is not there yet: the block
+            // that goes under it was never put down, and it leapt on the spot for thousands of ticks, a new plan every time)
             steps.clear();
             return Status.ARRIVED;
         }
@@ -261,6 +262,12 @@ public final class Trek {
         return next == null || from == null || next.getX() == from.getX() && next.getZ() == from.getZ() ? null : Direction.getNearest(next.getX() - from.getX(), 0, next.getZ() - from.getZ());
     }
 
+    /** Where it is on the way, for the soak log. */
+    public String state() {
+        return steps.size() + " left, " + stepTicks + "/" + budget + " ticks on " + (steps.isEmpty() || from == null ? "-" : from.toShortString() + " -> " + steps.peek().toShortString()) + ", " + plans + " plans, " + fails + " fails, "
+                + doing + " (" + motor.mineDebug() + ")" + (self.onGround() ? "" : " in the air") + String.format(java.util.Locale.ROOT, " %.2f,%.2f,%.2f", self.getX(), self.getY(), self.getZ());
+    }
+
     public String path() {
         return doing + " " + path + around(self.blockPosition());
     }
@@ -410,6 +417,10 @@ public final class Trek {
         budget = Math.max(budget, 160 + 2 * Math.min(1000, digTicks.getOrDefault(level.getBlockState(p), 0)));
         Equipment.select(self, Equipment.bestToolSlot(self, level.getBlockState(p)));
         motor.mine(p);
+        if (motor.mineDebug().startsWith("stair tread")) { // somebody's staircase: round it, there is no digging through (soak: 2400 ticks before one of its steps)
+            avoid.add(p.asLong());
+            steps.clear();
+        }
         return false;
     }
 

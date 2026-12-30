@@ -515,12 +515,13 @@ public final class Equipment {
     public static int pillarBlockSlot(Player p) {
         Inventory inv = p.getInventory();
         boolean far = farAfield(p);
+        boolean end = p.level().dimension() == net.minecraft.world.level.Level.END;
         int best = -1;
         double bestValue = Double.MAX_VALUE;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (isBuildingBlock(p, s)) {
-                double v = ItemValue.of(p, s) + (far && s.is(net.minecraft.tags.ItemTags.STONE_CRAFTING_MATERIALS) ? 1000 : 0); // (kept for pickaxes: netherrack makes none)
+                double v = ItemValue.of(p, s) + (far && s.is(net.minecraft.tags.ItemTags.STONE_CRAFTING_MATERIALS) ? 1000 : 0) + (end && !s.is(Items.END_STONE) ? 500 : 0) /* (the dragon flies through the rest) */; // (kept for pickaxes: netherrack makes none)
                 if (v < bestValue - 1.0e-9) {
                     bestValue = v;
                     best = i;

@@ -229,6 +229,11 @@ public final class Endgame {
         return count(Items.ENDER_EYE) > 0 ? 24 : 12;
     }
 
+    /** Nothing but food keeps it from going down for iron. */
+    public boolean shortOfFood() {
+        return stage == Stage.NONE && digNext && lacksForDig().equals("food");
+    }
+
     /** The eyes in the bag, and not the wood to set out with. */
     public boolean shortOfWood() {
         return stage == Stage.NONE && (count(Items.ENDER_EYE) > 0 && Crafting.woodUnits(self) < woodWanted() || digNext && Crafting.woodUnits(self) < DIG_WOOD);
@@ -336,7 +341,7 @@ public final class Endgame {
             lacks = "dragon " + (int) d.getHealth() + " " + d.getPhaseManager().getCurrentPhase().getPhase() + " crystals " + level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64)).size()
                     + " arrows " + count(Items.ARROW);
         }
-        return stage + " " + note + (lacks.isEmpty() ? "" : " lacks " + lacks) + " | " + trek.debug + " | " + trek.trouble;
+        return stage + " " + note + (lacks.isEmpty() ? "" : " lacks " + lacks) + (stage == Stage.NONE ? " (pick " + Progression.pickLevel(self) + ", to go down: " + lacksForDig() + ")" : "") + " | " + trek.debug + " | " + trek.trouble + " | " + trek.state();
     }
 
     /** @return false when there is nothing (more) to do for now */
@@ -473,7 +478,7 @@ public final class Endgame {
                 lowest = Math.min(lowest, h);
             }
         }
-        return next - self.getY() <= 2 ? 0 : least - self.getY(); // (in a cave behind a steep slope it is as deep as the rock over its head)
+        return next - self.getY() <= 2 && level().getBrightness(net.minecraft.world.level.LightLayer.SKY, self.blockPosition()) > 0 /* (not walled in by the rock of a steep slope) */ ? 0 : least - self.getY(); // (in a cave behind a steep slope it is as deep as the rock over its head)
     }
 
     private int surface(int dx, int dz) {
@@ -560,6 +565,8 @@ public final class Endgame {
 
     /** Water it has been in, up there. */
     private BlockPos pond;
+    private int pondTicks;
+    private long pondAfter;
     private boolean making;
     private BlockPos spot;
     private int places;
@@ -674,7 +681,7 @@ public final class Endgame {
         if (depth() > 6 && !self.isInWater()) {
             return climb(now, "water");
         }
-        if (pond == null) {
+        if (pond == null && now >= pondAfter) {
             pond = column(self.blockPosition(), true);
         }
         if (pond == null) { // on over the land until there is some (soak: one with the diamond pickaxe strolled about for 25000 ticks)
@@ -692,6 +699,15 @@ public final class Endgame {
             return true;
         }
         note = "to the water at " + pond.toShortString();
+        if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(pond)) < 5 && ++pondTicks % 10 == 0 && self.controller().consumables().fillsBucket()) {
+            return true; // (not left to the chores: soak, 25000 ticks in the middle of a pond, there was always a sapling to be planted first)
+        }
+        if (pondTicks > 600) {
+            pondTicks = 0;
+            pond = null;
+            pondAfter = now + 1200; // to another one
+            return true;
+        }
         if (trek.to(pond, 1.5) != Trek.Status.WORKING && !self.isInWater()) {
             pond = null;
         }
@@ -735,7 +751,8 @@ public final class Endgame {
         for (ItemStack s : self.getInventory().items) {
             planks += s.is(net.minecraft.tags.ItemTags.LOGS) ? 4 * s.getCount() : s.is(net.minecraft.tags.ItemTags.PLANKS) ? s.getCount() : 0;
         }
-        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 12 || planks < DIG_WOOD && depth() < 6 && Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32) ? "wood" : "";
+        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) == 0 || FoodAid.foodItems(self) + Math.max(0, self.getFoodData().getFoodLevel() - 8) / 5 < 3 /* (a full stomach lasts for 20000 ticks of digging; three pieces in the bag as well was what
+                three in ten of them were waiting for up there at any time) */ ? "food" : blocks() < 16 ? "blocks" : planks < 12 || planks < DIG_WOOD && depth() < 6 && Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32) ? "wood" : "";
     }
 
     /** Down in one go, then a tunnel straight on; what is looked for is dug out wherever it is in sight, iron and coal also when they lie by the way. */
@@ -786,7 +803,10 @@ public final class Endgame {
             gravel = null;
             flint = null;
         }
-        BlockPos ore = flint != null ? flint : Senses.nearestBlock(self.controller().perception(), self, Perception.BlockKind.ORE, 16, p -> {
+        // (the one in hand is kept to: some count only from five blocks, and a step this way and a step that way between two of them, planned anew every tick, went on for 33000 ticks)
+        boolean kept = vein != null && !lostOres.contains(vein.asLong()) && vein.closerThan(self.blockPosition(), 20) && Perception.classify(level().getBlockState(vein)) == Perception.BlockKind.ORE
+                && Equipment.canHarvest(self, level().getBlockState(vein));
+        BlockPos ore = flint != null ? flint : kept ? vein : Senses.nearestBlock(self.controller().perception(), self, Perception.BlockKind.ORE, 16, p -> {
             BlockState st = level().getBlockState(p);
             return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st) && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || Direction.stream().allMatch(d -> level().getFluidState(p.relative(d)).isEmpty()))
                     && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || st.is(net.minecraftforge.common.Tags.Blocks.ORES_IRON) && (!gems || Vec3.atCenterOf(p).distanceTo(eye) < 5)
@@ -794,20 +814,23 @@ public final class Endgame {
                     || st.is(net.minecraftforge.common.Tags.Blocks.ORES_COAL) && count(Items.COAL) < 16 && (count(Items.COAL) == 0 || Vec3.atCenterOf(p).distanceTo(eye) < 5));
         });
         if (ore != null) {
-            note = "digs " + level().getBlockState(ore).getBlock().getDescriptionId() + " at " + ore.toShortString();
+            note = "digs " + level().getBlockState(ore).getBlock().getDescriptionId() + " at " + ore.toShortString() + (oreTicks < 200 ? "" : " (" + oreTicks + " " + hidden + " " + motor.mineDebug() + ")");
             if (!ore.equals(vein)) {
-                vein = ore;
+                vein = ore.immutable();
                 hidden = 0;
                 oreTicks = 0;
             }
             boolean near = Vec3.atCenterOf(ore).distanceTo(eye) < 4.2 && self.onGround() && hidden < 10;
-            Trek.Status way = near ? Trek.Status.ARRIVED : trek.to(ore, hidden < 10 ? 3 : 1.6);
+            Trek.Status way = near ? Trek.Status.ARRIVED : trek.to(ore, hidden < 10 ? 3 : 0.5); // (right into it: from round the corner it is out of sight at one and a half too, and 1200 ticks were spent there on it)
             if (way == Trek.Status.ARRIVED) {
                 motor.stop();
                 Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(ore)));
                 motor.mine(ore);
                 if (motor.mineDebug().startsWith("aim")) {
                     hidden++; // rock in front of it: right up to it
+                } else if (motor.mineDebug().startsWith("stair tread")) {
+                    lostOres.add(ore.asLong()); // somebody's staircase
+                    return true;
                 }
             }
             if (way != Trek.Status.FAILED && ++oreTicks < 1200) {
@@ -2308,6 +2331,113 @@ public final class Endgame {
     public int crystalsShot;
     private int draw;
 
+    /** No bow: the crystal to go up to, one that nobody else is at. */
+    @Nullable
+    private EndCrystal byHand() {
+        if (aimed != null && aimed.isAlive() && !caged.contains(aimed.getUUID())) {
+            return aimed;
+        }
+        nest = null;
+        aimedTicks = 0;
+        stands = 0;
+        return aimed = nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70 && !caged.contains(e.getUUID())
+                && party().stream().noneMatch(c -> c != self && c.controller().endgame().aimed == e)));
+    }
+
+    /** The foot of the tower we are on top of. */
+    @Nullable
+    private BlockPos towerFoot;
+
+    /** Off a tower the way one came, and not by a bridge through the air to where one is going: the dragon sweeps that clean (seven of sixteen). */
+    private boolean comesDown() {
+        if (self.getY() < 72) {
+            towerFoot = null;
+            return false;
+        }
+        if (towerFoot == null || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(towerFoot)) > 14) {
+            towerFoot = null;
+            for (BlockPos p : BlockPos.betweenClosed(self.blockPosition().offset(-9, 0, -9), self.blockPosition().offset(9, 0, 9))) {
+                BlockPos ground = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, p);
+                if (ground.getY() > 45 && ground.getY() < 70 && (towerFoot == null || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(ground)) < Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(towerFoot)))) {
+                    towerFoot = ground;
+                }
+            }
+        }
+        note = "down from the tower";
+        stopDrawing();
+        BlockPos under = self.blockPosition().below();
+        BlockState pillar = level().getBlockState(under);
+        if (self.onGround() && !pillar.is(Blocks.OBSIDIAN) && pillar.isCollisionShapeFullBlock(level(), under) && pillar.getDestroySpeed(level(), under) >= 0
+                && level().getBlockState(under.below()).isCollisionShapeFullBlock(level(), under.below())) { // the pillar we came up by, from the top
+            trek.reset();
+            motor.stop();
+            Equipment.select(self, Equipment.bestToolSlot(self, pillar));
+            motor.mine(under);
+            return true;
+        }
+        return towerFoot != null && trek.to(towerFoot, 2) != Trek.Status.FAILED;
+    }
+
+    /** Up beside it, four walls with a window towards it, and a blow through that: what comes back through so small a hole is a third of the blast, and nobody is thrown off. */
+    private boolean climbsTo(EndCrystal crystal, long now) {
+        stopDrawing();
+        if (++aimedTicks > 9000 || stands > 3) {
+            caged.add(crystal.getUUID());
+            return true;
+        }
+        if (nest == null) {
+            if (Motor.horizontalDistance(self.position(), crystal.position()) > 12 && comesDown() || moreBlocks()) {
+                return true;
+            }
+            Vec3 off = self.position().subtract(crystal.position());
+            Direction side = Direction.getNearest(off.x, 0, off.z);
+            for (int i = 0; i < stands; i++) {
+                side = side.getClockWise();
+            }
+            nest = crystal.blockPosition().relative(side, 3).below();
+            window = side.getOpposite();
+            stubborn.clear();
+        }
+        Vec3 middle = Vec3.atBottomCenterOf(nest);
+        double off = Motor.horizontalDistance(self.position(), middle);
+        boolean floor = !level().getBlockState(nest.below()).getCollisionShape(level(), nest.below()).isEmpty(); // (in the last leap it is up there already, and nothing put under it: 33 leaps on the spot, and then the dragon)
+        if (!floor || off > 0.6 || Math.abs(self.getY() - nest.getY()) > 0.6) {
+            note = "up to a crystal at " + crystal.blockPosition().toShortString();
+            if (floor && off < 1.2 && Math.abs(self.getY() - nest.getY()) < 0.6) {
+                motor.movePrecisely(middle);
+            } else if (trek.to(nest, 0.5) == Trek.Status.FAILED) {
+                stands++; // from another side
+                nest = null;
+            }
+            return true;
+        }
+        note = "at the crystal at " + crystal.blockPosition().toShortString();
+        if (walls(false)) {
+            return true;
+        }
+        motor.stop();
+        centre();
+        for (int i = 1; i <= 2; i++) { // (the cage of it)
+            BlockPos bar = nest.above().relative(window, i);
+            if (!level().getBlockState(bar).getCollisionShape(level(), bar).isEmpty()) {
+                Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(bar)));
+                motor.mine(bar);
+                return true;
+            }
+        }
+        if (self.getHealth() < self.getMaxHealth() * 0.95f && canHeal()) {
+            eat();
+            return true;
+        }
+        motor.lookAt(crystal.getBoundingBox().getCenter());
+        if (motor.canHit(crystal)) {
+            self.attack(crystal);
+            self.swing(InteractionHand.MAIN_HAND);
+            crystalsShot++;
+        }
+        return true;
+    }
+
     private boolean mending;
     private boolean ashore;
     /** The crystal in hand and the ticks spent on it; those in cages, that no arrow gets at, are left. */
@@ -2378,6 +2508,15 @@ public final class Endgame {
         ashore = self.getY() >= 55 && out <= (ashore ? 76 : 60) || out <= 20; // (the way round a tower leaves the sixty for a few steps: soak, to and fro there for thousands of ticks)
         if (!ashore) {
             note = "over to the island";
+            for (ClonePlayer c : party()) {
+                Endgame e = c == self || c.controller() == null ? this : c.controller().endgame();
+                double gone = Math.sqrt(c.getX() * c.getX() + c.getZ() * c.getZ());
+                if (e != this && !e.ashore && c.distanceTo(self) < 4 && (gone < out || gone == out && c.getId() < self.getId())) { // one after the other over the same bridge (soak: sixteen building at once on the platform took 5000 ticks to get off it, one alone 280)
+                    note = "over to the island after " + c.getGameProfile().getName();
+                    motor.stop();
+                    return true;
+                }
+            }
             BlockPos to = BlockPos.containing(self.getX() * 54 / Math.max(1, out), 60, self.getZ() * 54 / Math.max(1, out));
             BlockPos top = level().getChunkSource().getChunkNow(to.getX() >> 4, to.getZ() >> 4) == null ? to : level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, to);
             return trek.to(top.getY() > 40 ? top : to, 5) != Trek.Status.FAILED || rest(now, 40, "no way to the island");
@@ -2389,7 +2528,8 @@ public final class Endgame {
         boolean bow = slotOf(Items.BOW) >= 0 && (count(Items.ARROW) > 0 || count(Items.SPECTRAL_ARROW) > 0);
         EndCrystal crystal = !bow ? null : standFor != null && standFor.isAlive() && !caged.contains(standFor.getUUID()) ? standFor
                 : nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70 && !caged.contains(e.getUUID())));
-        if (dragon.getPhaseManager().getCurrentPhase().isSitting() && (crystal == null || dragon.distanceTo(self) < 16)) { // (it is healed as long as there are crystals: no run across the island for that)
+        EndCrystal climb = bow ? null : byHand();
+        if (dragon.getPhaseManager().getCurrentPhase().isSitting() && (crystal == null && climb == null || dragon.distanceTo(self) < 16)) { // (it is healed as long as there are crystals: no run across the island for that)
             note = "the dragon sits";
             EnderDragonPart part = null;
             for (EnderDragonPart e : dragon.getSubEntities()) {
@@ -2410,6 +2550,12 @@ public final class Endgame {
             stopDrawing();
             Vec3 to = part == null ? dragon.position() : part.position();
             motor.navigate(new Vec3(to.x, self.getY(), to.z), 1.5, true);
+            return true;
+        }
+        if (climb != null) {
+            return climbsTo(climb, now);
+        }
+        if (crystal == null && comesDown()) {
             return true;
         }
         if (crystal != null) {
@@ -2514,8 +2660,9 @@ public final class Endgame {
     /** Netherrack to build with, from the walls round about. */
     private boolean moreBlocks() {
         long now = level().getGameTime();
-        int have = blocks();
-        if (have >= (gathering ? 64 : 20) || !self.onGround() || now < quarryRest) {
+        boolean end = level().dimension() == Level.END; // (up a tower and four walls at the top of it, of what the dragon does not fly through: the ground beside us)
+        int have = end ? count(Items.END_STONE) : blocks();
+        if (have >= (end ? gathering ? 110 : 70 : gathering ? 64 : 20) || !self.onGround() || now < quarryRest) {
             gathering = false;
             return false;
         }
@@ -2528,8 +2675,8 @@ public final class Endgame {
         }
         gathering = true;
         BlockPos feet = self.blockPosition();
-        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, 0, -3), feet.offset(3, 2, 3))) {
-            if (level().getBlockState(p).is(Blocks.NETHERRACK) && !stubborn.containsKey(p)) {
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, end ? -1 : 0, -3), feet.offset(3, 2, 3))) {
+            if (level().getBlockState(p).is(end ? Blocks.END_STONE : Blocks.NETHERRACK) && !(p.getX() == feet.getX() && p.getZ() == feet.getZ()) && !stubborn.containsKey(p)) {
                 boolean wet = false;
                 for (Direction d : Direction.values()) {
                     wet |= !level().getFluidState(p.relative(d)).isEmpty();
@@ -2537,7 +2684,7 @@ public final class Endgame {
                 if (wet) {
                     continue;
                 }
-                note = "digs netherrack to build with (" + motor.mineDebug() + ", " + (p.getX() - feet.getX()) + " " + (p.getY() - feet.getY()) + " " + (p.getZ() - feet.getZ()) + ")";
+                note = "digs for blocks to build with (" + motor.mineDebug() + ", " + (p.getX() - feet.getX()) + " " + (p.getY() - feet.getY()) + " " + (p.getZ() - feet.getZ()) + ")";
                 motor.stop();
                 Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(p)));
                 motor.mine(p);

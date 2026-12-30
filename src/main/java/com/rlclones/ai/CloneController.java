@@ -1866,6 +1866,14 @@ public final class CloneController {
 
     /** Iron / diamonds are still to be found, there is depth left to dig for them, and the last digs did not all get nowhere. */
     /** Only a wooden pickaxe and no stone in sight: a staircase down through the dirt gets to it (and the cobblestone comes of the digging). */
+    /** Not to break off a dig for a better pickaxe again before this (there may be no room for the table). */
+    private long upgradeStop;
+
+    /** Out of doors, or nearly. */
+    private boolean depth0() {
+        return self.level().canSeeSky(self.blockPosition()) || self.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, self.getBlockX(), self.getBlockZ()) - self.getBlockY() <= 3;
+    }
+
     private boolean stoneDig(int mask) {
         return Progression.need(self) == Progression.Need.STONE && (mask & Option.QUARRY.bit()) == 0 && Config.get(Config.ALLOW_BLOCK_BREAKING, true);
     }
@@ -2044,10 +2052,10 @@ public final class CloneController {
         if (breeding.canStart()) {
             mask |= Option.BREED.bit();
         }
-        if (!hungryNoFood() && stairs.wanted() && (option == Option.STAIRS || diggersNear(24) < MAX_DIGGERS)) {
+        if (!hungryNoFood() && stairs.wanted() && !(endgame.shortOfFood() && depth0()) /* (no game down there: food first, and then down for good) */ && (option == Option.STAIRS || diggersNear(24) < MAX_DIGGERS)) {
             mask |= Option.STAIRS.bit(); // (when idle, or while iron / diamonds are to be had: see startOption)
         }
-        if (!hungryNoFood() && shafts.wanted()) {
+        if (!hungryNoFood() && shafts.wanted() && !(endgame.shortOfFood() && depth0())) {
             mask |= Option.SHAFT.bit(); // the other way down (same)
         }
         if (achievements.hasGoal(now)) {
@@ -2923,6 +2931,9 @@ public final class CloneController {
         if ((mask & Option.HUNT.bit()) != 0 && FoodAid.foodItems(self) < 12 && !hungryNoFood() && random.nextFloat() < 0.6f) {
             return Option.HUNT; // game in sight (not chickens) and the bag short of food: hunted without waiting to be hungry
         }
+        if ((mask & Option.EXPLORE.bit()) != 0 && endgame.shortOfFood() && depth0() && random.nextFloat() < 0.5f) {
+            return Option.EXPLORE; // none in sight: somewhere else there is some
+        }
         if ((mask & Option.FEED.bit()) != 0 && random.nextFloat() < 0.85f) {
             return Option.FEED;
         }
@@ -3521,8 +3532,15 @@ public final class CloneController {
         }
         // a smelt waiting (ore in the bag and a furnace at hand, or iron ready in it): digging and the like give way, or the iron is never taken
         // (the soak left raw iron in the bag and finished batches in the furnace for thousands of ticks)
-        return optionTicks > 200 && (option == Option.STAIRS || option == Option.SHAFT || option == Option.QUARRY || option == Option.MINE || option == Option.EXPLORE)
-                && crafting.smeltDue();
+        if (optionTicks <= 200 || option != Option.STAIRS && option != Option.SHAFT && option != Option.QUARRY && option != Option.MINE && option != Option.EXPLORE) {
+            return false;
+        }
+        // the stone for a better pickaxe is dug up on the way, and the way takes half the time with it (soak: one in five of those on the stairs went on with the wooden one, for 1200 ticks and more)
+        if (now >= upgradeStop && Crafting.pickaxeUpgrade(self) != null) {
+            upgradeStop = now + 1200;
+            return true;
+        }
+        return crafting.smeltDue();
     }
 
     // ------------------------------------------------------------------ fighting (per enemy type Q-table)

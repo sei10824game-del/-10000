@@ -61,6 +61,22 @@ public final class EndgameTests {
         });
     }
 
+    /** Up a pillar of its own to a place in the air: there when it stands there, the last block under it (soak: leapt below the last step for thousands of ticks, "arrived" at the top of every leap). */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
+    public static void theLastBlockOfItsPillar(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        BlockPos top = c.blockPosition().above(3);
+        Trek trek = new Trek(c, c.controller().motor());
+        h.onEachTick(() -> {
+            trek.to(top, 0.5);
+            c.controller().motor().tick();
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.onGround() && c.blockPosition().equals(top), "at " + (c.getY() - top.getY()) + " " + trek.state());
+            finish(h, c);
+        });
+    }
+
     /** Through a wall it cannot walk round, then over a trench of lava with blocks of its own. */
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
     public static void digsThroughAWallAndBridgesLava(GameTestHelper h) {
@@ -1001,6 +1017,59 @@ public final class EndgameTests {
         });
     }
 
+    /** Two dozen pieces of raw iron at once: the pickaxe as soon as three of them are done, and the suit out of several furnaces (soak: all in one, and left there after 4000 ticks of the 4400 it takes). */
+    @GameTest(template = ARENA, timeoutTicks = 4000, batch = "endgame-trek")
+    public static void severalFurnacesForALotOfIron(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.setAiEnabled(true);
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.RAW_IRON, 31), new ItemStack(Items.COAL, 8), new ItemStack(Items.COBBLESTONE, 64),
+                new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 6)}) {
+            c.getInventory().add(s);
+        }
+        h.setBlock(new BlockPos(5, 2, 5), Blocks.FURNACE); // somebody else's copper is in the one that stands there
+        var theirs = (net.minecraft.world.level.block.entity.FurnaceBlockEntity) h.getBlockEntity(new BlockPos(5, 2, 5));
+        theirs.setItem(0, new ItemStack(Items.RAW_COPPER, 9));
+        theirs.setItem(2, new ItemStack(Items.COPPER_INGOT, 5));
+        c.getInventory().add(new ItemStack(Items.RAW_COPPER, 7));
+        c.getInventory().add(new ItemStack(Items.RAW_GOLD, 2));
+        long[] pick = {0};
+        h.onEachTick(() -> pick[0] = pick[0] == 0 && c.getInventory().contains(new ItemStack(Items.IRON_PICKAXE)) ? h.getTick() : pick[0]);
+        h.succeedWhen(() -> {
+            h.assertTrue(pick[0] > 0 && pick[0] < 1500 && c.getArmorValue() >= 15, "pickaxe at " + pick[0] + " armour " + c.getArmorValue() + " (" + c.controller().option() + ", " + c.controller().endgame().report() + ") raw "
+                    + c.getInventory().countItem(Items.RAW_IRON) + " ingots " + c.getInventory().countItem(Items.IRON_INGOT));
+            finish(h, c);
+        });
+    }
+
+    /** Ore round the corner in the wall of a gallery, behind the rock from wherever one first stands: got out in the time it takes to dig, not looked at for 1200 ticks (soak: nearly every one of them). */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
+    public static void digsOreRoundTheCorner(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 5; y++) {
+                    h.setBlock(new BlockPos(x, y, z), z == 7 && (y == 2 || y == 3) && x <= 7 ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        BlockPos[] ores = {new BlockPos(8, 1, 8), new BlockPos(5, 1, 6), new BlockPos(8, 4, 6)};
+        for (BlockPos o : ores) {
+            h.setBlock(o, Blocks.IRON_ORE);
+            c.controller().perception().noteBlock(h.absolutePos(o));
+        }
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.COAL, 16), new ItemStack(Items.COBBLESTONE, 32),
+                new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 16)}) {
+            c.getInventory().add(s);
+        }
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            long left = java.util.Arrays.stream(ores).filter(o -> h.getBlockState(o).is(Blocks.IRON_ORE)).count();
+            h.assertTrue(left == 0, left + " left (" + c.controller().option() + " at " + h.relativePos(c.blockPosition()).toShortString() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
     /** With the iron pickaxe, and iron for a suit of armour: made and put on where it stands. */
     @GameTest(template = ARENA, timeoutTicks = 8000, batch = "endgame-trek")
     public static void makesItsArmourOnTheSpot(GameTestHelper h) {
@@ -1309,7 +1378,7 @@ public final class EndgameTests {
         c.getFoodData().setFoodLevel(3);
         c.setAiEnabled(true);
         h.succeedWhen(() -> {
-            h.assertTrue(c.isAlive() && h.getLevel().canSeeSky(c.blockPosition().above()) && !c.blockPosition().closerThan(at, 5), "out in the open (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + at.toShortString() + ", food "
+            h.assertTrue(c.isAlive() && h.getLevel().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getBlockX(), c.getBlockZ()) - c.getBlockY() <= 1 /* (a tree over it is no roof) */ && !c.blockPosition().closerThan(at, 5), "out in the open (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + at.toShortString() + ", food "
                     + c.getFoodData().getFoodLevel() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
@@ -1562,7 +1631,7 @@ public final class EndgameTests {
                             c.level().dimension().location().getPath(), c.isAlive() ? c.blockPosition().toShortString() : "DEAD", (int) c.getHealth(), c.getFoodData().getFoodLevel(),
                             cc.option() + "/" + cc.optionTicks() + " " + cc.recentOptions(), cc.idleWhy, c.getInventory().countItem(Items.BLAZE_ROD), c.getInventory().countItem(Items.ENDER_PEARL), c.getInventory().countItem(Items.ENDER_EYE), c.getInventory().countItem(Items.DIAMOND),
                             c.getInventory().countItem(Items.IRON_INGOT) + c.getInventory().countItem(Items.RAW_IRON), c.getArmorValue(),
-                            cc.endgame().report() + (cc.endgame().stage() == com.rlclones.ai.Endgame.Stage.NONE ? " | crafts " + cc.crafting().trace() : ""));
+                            cc.endgame().report() + (cc.endgame().stage() == com.rlclones.ai.Endgame.Stage.NONE ? " | crafts " + cc.crafting().trace() : "") + (cc.option() == com.rlclones.ai.strategy.Option.STAIRS ? " | stairs " + cc.stairs().debug + " " + cc.stairs().trace : ""));
                 }
             }
         }).thenExecute(() -> {
