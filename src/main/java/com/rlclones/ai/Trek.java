@@ -380,7 +380,7 @@ public final class Trek {
             return false;
         }
         BlockPos under = self.blockPosition().below();
-        if (self.isUnderWater() && !self.onGround() && blocks > 0) { // afloat it takes five times as long, more than there is air for: something to stand on
+        if (self.isInWater() && !self.onGround() && blocks > 0) { // afloat it takes five times as long, more than there is air (or patience) for: something to stand on
             if (water(under)) {
                 put(under);
                 return false;

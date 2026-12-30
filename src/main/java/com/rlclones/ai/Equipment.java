@@ -493,8 +493,8 @@ public final class Equipment {
         }
         Block block = bi.getBlock();
         if (block instanceof EntityBlock || block instanceof FallingBlock || block instanceof net.minecraft.world.level.block.MagmaBlock
-                || block instanceof net.minecraft.world.level.block.TntBlock) {
-            return false;
+                || block instanceof net.minecraft.world.level.block.TntBlock || block instanceof net.minecraft.world.level.block.CraftingTableBlock || block == net.minecraft.world.level.block.Blocks.OBSIDIAN) {
+            return false; // (the last two are wanted for something else)
         }
         BlockState state = block.defaultBlockState();
         return state.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO)

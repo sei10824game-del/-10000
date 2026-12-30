@@ -32,6 +32,7 @@ public final class AttackTells {
     /** A cue unseen for this long is over (the next sighting is a new appearance). */
     private static final int GONE = 10;
     private static final int MIN_HITS = 3;
+    private static final String BOW = "use:bow";
     private static final double MIN_RATE = 0.6;
     /** A shield takes 5 ticks to come up: raise it this many ticks before the blow is due. */
     private static final int LEAD = 10;
@@ -100,12 +101,15 @@ public final class AttackTells {
     /** Has this cue proved to come before this kind's attacks? */
     public static boolean isTell(EnemyKnowledge k, String cue) {
         int hits = hits(k, cue);
-        return hits >= MIN_HITS && hits >= MIN_RATE * k.traits.getInt("tell#:" + cue);
+        return hits < MIN_HITS && BOW.equals(cue) /* (who shoots a bow himself knows what it means to have one drawn on him) */ || hits >= MIN_HITS && hits >= MIN_RATE * k.traits.getInt("tell#:" + cue);
     }
 
     /** Average ticks from the cue showing to the attack. */
     public static int delay(EnemyKnowledge k, String cue) {
         int hits = Math.max(1, hits(k, cue));
+        if (hits < MIN_HITS && BOW.equals(cue)) {
+            return 20;
+        }
         return k.traits.getInt("telld:" + cue) / hits;
     }
 

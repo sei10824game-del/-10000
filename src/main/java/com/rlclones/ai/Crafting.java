@@ -408,7 +408,9 @@ public final class Crafting {
 
     /** A forced pickaxe the player has (or better) by now is not wanted again. */
     private static boolean satisfied(Player p, @Nullable Item forced) {
-        return forced instanceof PickaxeItem fp && tierOf(p, PickaxeItem.class) >= ((TieredItem) fp).getTier().getLevel()
+        return forced == Items.SHIELD && hasShield(p) || forced == Items.BUCKET && hasBucket(p) || forced == Items.FLINT_AND_STEEL && hasItem(p, forced)
+                || forced instanceof ArmorItem a && (p.getItemBySlot(a.getEquipmentSlot()).is(a) || hasItem(p, a))
+                || forced instanceof PickaxeItem fp && tierOf(p, PickaxeItem.class) >= ((TieredItem) fp).getTier().getLevel()
                 && !(fp == Items.STONE_PICKAXE && Equipment.wantsStonePickaxe(p)) /* (a spare one) */;
     }
 
@@ -696,8 +698,9 @@ public final class Crafting {
         addWornReplacements(p, out);
         addModGear(p, out);
         if (pick < Tiers.IRON.getLevel()) {
-            // soak: ingots arrive one by one and a shield / iron sword / iron armour took them before the third: nothing of iron but the pickaxe until it is made
-            out.removeIf(it -> it == Items.SHIELD || it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.IRON
+            // soak: ingots arrive one by one and an iron sword / iron armour took them before the third: nothing of iron but the pickaxe until it is made
+            // (and the shield, for the very first: of 64 wounded clones a skeleton shot 11 without one, 1 with it)
+            out.removeIf(it -> it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.IRON
                     || it instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.IRON);
         }
         if (cobble(p) < 12 && Equipment.wantsStonePickaxe(p)) {
@@ -976,12 +979,15 @@ public final class Crafting {
         boolean tableAccess = haveTable && !noRoom || tableNearby(p);
         Item forced = p instanceof com.rlclones.clone.ClonePlayer fc && fc.controller() != null ? fc.controller().crafting().forcedTarget : null;
         if (satisfied(p, forced)) {
+            if (p instanceof com.rlclones.clone.ClonePlayer fc && fc.controller().crafting().forging) {
+                return null; // (one of it, and on to the next: two shields took the iron of the pickaxe)
+            }
             forced = null;
         }
         if (forced == null && tierOf(p, PickaxeItem.class) < 0) {
             forced = pickaxeUpgrade(p); // none left (it broke down in the tunnel): before a furnace, torches and the rest (soak: 18 raw iron in the bag, a furnace planned, no pickaxe for 6000 ticks)
         }
-        if (forced instanceof PickaxeItem || forced instanceof ArmorItem) {
+        if (forced instanceof PickaxeItem || forced instanceof ArmorItem || forced != null && p instanceof com.rlclones.clone.ClonePlayer fc && fc.controller().crafting().forging) {
             wanted = List.of(forced); // a pickaxe for the mining at hand: nothing else may eat up its materials
         } else if (furnaceWanted(p)) {
             // raw meat / ore in the bag and the stone for a furnace: the furnace comes before anything else made of stone
@@ -1568,12 +1574,15 @@ public final class Crafting {
     /** What the iron goes into on the spot: the pickaxe, then armour, the biggest piece first; null = there is all of it. */
     @Nullable
     public Item toForge() {
+        if (!hasShield(self) && woodUnits(self) >= (count(self, Items.CRAFTING_TABLE) > 0 || tableNearby(self) ? 8 : 12) /* (six, and two for the sticks of a pickaxe) */ && count(self, Items.IRON_INGOT) + count(self, Items.RAW_IRON) >= 1) {
+            return Items.SHIELD;
+        }
         if (tierOf(self, PickaxeItem.class) < Tiers.IRON.getLevel()) {
             return Items.IRON_PICKAXE;
         }
         List<Item> better = new ArrayList<>();
         addArmorUpgrades(self, better);
-        return FORGED.keySet().stream().filter(better::contains).findFirst().orElse(null);
+        return FORGED.keySet().stream().filter(better::contains).findFirst().orElseGet(() -> self instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null ? c.controller().endgame().portalKit() : null);
     }
 
     private static final java.util.Map<Item, Integer> FORGED = new java.util.LinkedHashMap<>();
@@ -1591,7 +1600,7 @@ public final class Crafting {
             if (next == null) {
                 return false;
             }
-            if (count(self, Items.IRON_INGOT) >= FORGED.getOrDefault(next, 3)) {
+            if (count(self, Items.IRON_INGOT) >= (next == Items.FLINT_AND_STEEL || next == Items.SHIELD ? 1 : FORGED.getOrDefault(next, 3))) {
                 if (next == Items.IRON_PICKAXE ? !makeable(self, next) : !tableToBeHad(self)) {
                     return false;
                 }

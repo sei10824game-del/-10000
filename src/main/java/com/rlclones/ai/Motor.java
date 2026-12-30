@@ -1506,8 +1506,11 @@ public final class Motor {
             lookAt(hitVec);
             self.resetLastActionTime();
             wayMayHaveOpened();
+            boolean crouched = self.isShiftKeyDown();
+            self.setShiftKeyDown(true); // (or a crafting table opens, and nothing is ever put on it)
             InteractionResult r = self.gameMode.useItemOn(self, level, self.getMainHandItem(), InteractionHand.MAIN_HAND,
                     new BlockHitResult(hitVec, face, support, false));
+            self.setShiftKeyDown(crouched);
             if (r.consumesAction()) {
                 self.swing(InteractionHand.MAIN_HAND);
             }

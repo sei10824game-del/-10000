@@ -971,10 +971,11 @@ public final class EndgameTests {
     public static void makesTheIronPickaxeOnTheSpot(GameTestHelper h) {
         ClonePlayer c = corridor(h);
         c.setAiEnabled(true);
-        for (ItemStack s : new ItemStack[]{new ItemStack(Items.RAW_IRON, 3), new ItemStack(Items.COAL, 4), new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 4)}) {
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.RAW_IRON, 4) /* (one for a shield) */, new ItemStack(Items.COAL, 4), new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 6)}) {
             c.getInventory().add(s);
         }
         h.succeedWhen(() -> {
+            h.assertTrue(c.getOffhandItem().is(Items.SHIELD) || c.getInventory().contains(new ItemStack(Items.SHIELD)), "a shield first (" + c.controller().option() + ", " + c.controller().endgame().report() + ")");
             h.assertTrue(c.getInventory().contains(new ItemStack(Items.IRON_PICKAXE)), "an iron pickaxe (" + c.controller().option() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
@@ -1026,6 +1027,123 @@ public final class EndgameTests {
         });
     }
 
+    /** The last pickaxe broke in a shaft one block wide in the deep rock, wood and stone in the bag: a new one there, and not all the way up by hand. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
+    public static void makesAPickaxeInAShaft(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 8; y++) {
+                    h.setBlock(new BlockPos(x, y, z), x == 7 && z == 7 && (y == 2 || y == 3) ? Blocks.AIR : Blocks.DEEPSLATE);
+                }
+            }
+        }
+        var bag = c.getInventory();
+        bag.clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.BREAD, 8), new ItemStack(Items.COBBLESTONE, 40), new ItemStack(Items.OAK_PLANKS, 20), new ItemStack(Items.RAW_IRON, 2)}) {
+            bag.add(s);
+        }
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        c.setAiEnabled(true);
+        var did = new StringBuilder();
+        h.onEachTick(() -> {
+            if (h.getTick() % 100 == 0) {
+                did.append(' ').append(h.getTick()).append(':').append(c.controller().option()).append('/').append(c.controller().idleWhy).append('/').append(c.controller().crafting().debug(), 0, 60);
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(bag.countItem(Items.STONE_PICKAXE) > 0, c.controller().endgame().report() + did);
+            finish(h, c);
+        });
+    }
+
+    /** No pickaxe left and nothing to make one of, in a cave without a way out not far below the grass: up and out of it, and on to where it last felled a tree. */
+    @GameTest(template = ARENA, timeoutTicks = 5000, batch = "endgame-trek")
+    public static void digsOutAndGoesToTheTrees(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        BlockPos at = h.absolutePos(new BlockPos(7, 2, 7));
+        at = c.controller().endgame().dryLand(at).below(9);
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-4, -1, -4), at.offset(4, 5, 4))) {
+            boolean in = Math.abs(p.getX() - at.getX()) < 3 && Math.abs(p.getZ() - at.getZ()) < 3 && p.getY() >= at.getY() && p.getY() < at.getY() + 3;
+            h.getLevel().setBlockAndUpdate(p, (in ? Blocks.AIR : Blocks.DIRT).defaultBlockState());
+        }
+        var bag = c.getInventory();
+        bag.clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.BREAD, 8), new ItemStack(Items.DIRT, 40)}) {
+            bag.add(s);
+        }
+        c.teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        BlockPos trees = at.offset(60, 9, 0);
+        c.controller().onBlockBroken(Blocks.OAK_LOG.defaultBlockState(), trees);
+        c.setAiEnabled(true);
+        var did = new StringBuilder();
+        boolean[] wood = new boolean[1];
+        h.onEachTick(() -> {
+            wood[0] |= com.rlclones.ai.Senses.hasKnownResource(c.controller().perception(), c, com.rlclones.ai.Perception.BlockKind.LOG, 32); // (others seen on the way: as good)
+            if (h.getTick() % 250 == 0) {
+                did.append(' ').append(h.getTick()).append(':').append(c.controller().option()).append('/').append(c.controller().idleWhy).append('@').append(c.blockPosition().toShortString());
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(com.rlclones.ai.Motor.horizontalDistance(c.position(), Vec3.atCenterOf(trees)) < 24 || wood[0], "at " + c.blockPosition().toShortString() + " for " + trees.toShortString() + " " + c.controller().option() + " " + c.controller().endgame().report() + did);
+            finish(h, c);
+        });
+    }
+
+    /** Afloat in a flooded shaft, no pickaxe: something to stand on before it digs (five times as slow afloat, and it gave each block up half way; soak: 30000 ticks, 29 pieces of iron in the bag). */
+    @GameTest(template = ARENA, timeoutTicks = 2400, batch = "endgame-trek")
+    public static void standsToDigInAFloodedShaft(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 8; y++) {
+                    boolean shaft = x == 7 && z == 7 && y >= 2 && y <= 5;
+                    h.setBlock(new BlockPos(x, y, z), shaft && y <= 4 ? Blocks.WATER : shaft || x >= 10 && z == 7 && y >= 7 ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 20));
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 4, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        trek(h, c, new BlockPos(11, 7, 7), 1.5);
+    }
+
+    /** Deep down with the diamond pickaxe and no portal known: obsidian from the lava, a flint from the gravel, the lighter made, up, and the frame put up and lit. */
+    @GameTest(template = ARENA, timeoutTicks = 12000, batch = "endgame-portal")
+    public static void makesAPortalOfItsOwn(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
+        ClonePlayer c = corridor(h);
+        for (int x = 9; x <= 12; x++) {
+            for (int z = 6; z <= 8; z++) {
+                h.setBlock(new BlockPos(x, 1, z), Blocks.LAVA);
+            }
+        }
+        h.setBlock(new BlockPos(2, 2, 9), Blocks.GRAVEL);
+        for (int y = 9; y <= 12; y++) {
+            h.setBlock(new BlockPos(3, y, 7), Blocks.STONE); // (a way out through the bedrock)
+        }
+        kit(c);
+        var bag = c.getInventory();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.WATER_BUCKET), new ItemStack(Items.OBSIDIAN, 8), new ItemStack(Items.FLINT), new ItemStack(Items.IRON_INGOT, 1), new ItemStack(Items.COBBLESTONE, 64)}) {
+            bag.add(s);
+        }
+        c.setAiEnabled(true);
+        var did = new StringBuilder();
+        h.onEachTick(() -> {
+            if (h.getTick() % 500 == 0) {
+                did.append(" | ").append(h.getTick()).append(' ').append(c.controller().option()).append('/').append(c.controller().idleWhy).append(' ').append(c.blockPosition().toShortString()).append(' ').append(c.controller().endgame().report().split("lacks|\\|")[0])
+                        .append(" obsidian ").append(bag.countItem(Items.OBSIDIAN));
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().portals().portalsBuilt > 0, c.controller().portals().debug + did);
+            finish(h, c);
+            CloneGameTests.clearBases(h);
+        });
+    }
+
     /** Down through solid rock. */
     @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
     public static void digsItsWayDown(GameTestHelper h) {
@@ -1074,6 +1192,9 @@ public final class EndgameTests {
             bag.clearContent();
             for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.COBBLESTONE, 32), new ItemStack(Items.BREAD, 6)}) {
                 bag.add(s);
+            }
+            if (CloneGameTests.soakLine("shield") != null) {
+                c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
             }
             c.setHealth(10);
             c.getFoodData().setFoodLevel(12);

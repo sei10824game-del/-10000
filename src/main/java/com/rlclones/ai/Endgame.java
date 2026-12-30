@@ -43,7 +43,7 @@ import java.util.Set;
  * world generator: only blocks and creatures in the land loaded around the clone are looked at.
  */
 public final class Endgame {
-    public enum Stage {NONE, IRON, DIAMONDS, UP, GO_NETHER, FORTRESS, RODS, PEARLS, GO_HOME, STRONGHOLD, FRAMES, GO_END, DRAGON}
+    public enum Stage {NONE, IRON, DIAMONDS, UP, PORTAL, GO_NETHER, FORTRESS, RODS, PEARLS, GO_HOME, STRONGHOLD, FRAMES, GO_END, DRAGON}
 
     public static final String DRAGON_FLAG = "slew:minecraft:ender_dragon";
     public static final int EYES = 13; // twelve frames less the one or two already filled, and one or two eyes that break on the way
@@ -185,15 +185,18 @@ public final class Endgame {
             return stage; // (worn out down there: another one of the stone all round, not the long way up)
         }
         Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 && (self.getArmorValue() >= 10 || Progression.ironShort(self) == 0) /* (the armour first: with nothing on they do not live to see the diamonds) */ ? Stage.DIAMONDS
-                : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && Progression.ironShort(self) > 0 ? Stage.IRON : Stage.NONE;
-        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || stage == Stage.IRON && dig == Stage.DIAMONDS && !spentForDig() || lacksForDig().isEmpty())) {
-            return dig; // (with the iron pickaxe made down there straight on to the diamonds)
+                : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && ironShort() > 0 ? Stage.IRON : pick >= 3 && noPortal() ? Stage.PORTAL : Stage.NONE;
+        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
+            return dig; // (with the iron pickaxe made down there straight on to the diamonds, and to the lava)
         }
-        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.UP) && surface() - self.getY() > 6 && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.PORTAL || stage == Stage.UP) && surface() - self.getY() > (stage == Stage.UP ? 1 : 6) /* (out in the open: soak, left in a cave six below the grass, no pickaxe and no way on, for 30000 ticks) */ && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
             return Stage.UP; // what is lacking is up there; and the shaft we came down by is no staircase
         }
         if (dig != Stage.NONE) {
             return Stage.NONE;
+        }
+        if (pick < 0 && (eyes == 0 || surface() - self.getY() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
+            return Stage.UP;
         }
         if (bases().endPortal != null) {
             return ready() && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(bases().endPortal)) < 3000 ? Stage.GO_END : Stage.NONE;
@@ -269,7 +272,7 @@ public final class Endgame {
     /** Down for diamonds: once begun nothing of the rest (the furnace, the chest, the trees) calls it back up. */
     public boolean digs() {
         Stage s = stage();
-        return s == Stage.IRON || s == Stage.DIAMONDS || s == Stage.UP;
+        return s == Stage.IRON || s == Stage.DIAMONDS || s == Stage.PORTAL || s == Stage.UP;
     }
 
     /** A pickaxe is to be made before going on; asked for now and then, not again and again when it comes to nothing. */
@@ -284,7 +287,7 @@ public final class Endgame {
     /** Counted out for the dragon: not to be given away as samples. */
     static final Set<Item> PRECIOUS = Set.of(Items.BLAZE_ROD, Items.BLAZE_POWDER, Items.ENDER_PEARL, Items.ENDER_EYE, Items.DIAMOND);
     private long craftRest;
-    private int craftAt = 100;
+    private long craftAt;
     /** Home once with the rods: the next trip is for the pearls. */
     private boolean restocked;
 
@@ -335,11 +338,12 @@ public final class Endgame {
                     count(Items.ENDER_EYE), count(Items.BLAZE_ROD), count(Items.ENDER_PEARL));
             stage = s;
             stageTicks = 0;
-            craftAt = 100;
+            craftAt = now + 100;
             trek.reset();
         }
-        if (++stageTicks >= craftAt && self.onGround() && !holdsGround()) {
-            craftAt = stageTicks + 100; // (not "every hundredth tick": who hops along is in the air just then, time and again)
+        stageTicks++;
+        if (now >= craftAt && self.onGround() && !holdsGround()) { // (by the clock: digging by hand there is one tick of thought to a block, and a hundred of them took an hour)
+            craftAt = now + 100; // (not "every hundredth tick": who hops along is in the air just then, time and again)
             if (now >= craftRest && needsPickaxe() && self.controller().crafting().toolsPending() || self.controller().crafting().eyesPending()) {
                 return false; // a pickaxe (or the eyes) first (see drive())
             }
@@ -356,7 +360,7 @@ public final class Endgame {
         if (leavesLava()) {
             return true;
         }
-        if (stageTicks % 200 == 0 && s != Stage.IRON && s != Stage.DIAMONDS && s != Stage.UP) {
+        if (stageTicks % 200 == 0 && !digging(s)) {
             tidyBag();
         }
         if (underWay() && s != Stage.PEARLS /* (see there) */ && s != Stage.DRAGON && !covered && !(s == Stage.RODS && fort(self.position())) && fendsOff()) {
@@ -405,6 +409,7 @@ public final class Endgame {
             case NONE -> false;
             case IRON, DIAMONDS -> digTick(now, s == Stage.DIAMONDS);
             case UP -> upTick(now);
+            case PORTAL -> makePortalTick(now);
             case GO_NETHER, GO_HOME -> portalTick(now);
             case FORTRESS -> fortressTick(now);
             case RODS -> rodsTick(now);
@@ -447,22 +452,221 @@ public final class Endgame {
         return level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, self.getBlockX(), self.getBlockZ());
     }
 
-    /** Up to the open sky, straight through the rock. */
-    private boolean upTick(long now) {
-        if (dig == null || dig.getY() < self.getY()) {
-            dig = self.blockPosition().atY(surface());
+    /** Where it last felled a tree: there are others about. */
+    private BlockPos trees;
+    private boolean below;
+
+    void felled(BlockPos at) {
+        if (level().dimension() == Level.OVERWORLD) {
+            trees = at.immutable();
         }
-        note = "up to " + dig.toShortString() + " for " + lacksForDig();
-        Trek.Status st = trek.to(dig, 2);
+    }
+
+    /** No tree in sight, and it is under the ground or knows where some are (soak: in full iron, no pickaxe, 30000 ticks about in the sea). */
+    private boolean woodAway() {
+        if (Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32)) {
+            return false;
+        }
+        if (trees != null && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(trees)) < 20) {
+            trees = null; // none left here
+        }
+        return trees != null || surface() - self.getY() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true);
+    }
+
+    /** Where to come up near {@code at}: the nearest column with no water on top (nothing is dug under a pond). */
+    public BlockPos dryLand(BlockPos at) {
+        BlockPos best = null;
+        for (int dx = -64; dx <= 64; dx += 4) {
+            for (int dz = -64; dz <= 64; dz += 4) {
+                BlockPos p = at.offset(dx, 0, dz);
+                if ((best == null || p.distSqr(at) < best.atY(at.getY()).distSqr(at)) && level().hasChunkAt(p)) {
+                    BlockPos top = level().getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p);
+                    best = level().getFluidState(top.below()).isEmpty() ? top : best;
+                }
+            }
+        }
+        return best == null ? level().getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at) : best;
+    }
+
+    /** Up to the open sky, straight through the rock; and on to the trees, if it is for the wood of a pickaxe. */
+    private boolean upTick(long now) {
+        double under = surface() - self.getY();
+        below = under > 1 && (below || trees == null || stageTicks <= 1); // (once out in the open the way to the trees may lead through a cave)
+        if (!below && (trees != null || under <= 1)) {
+            note = "to the trees";
+            if (trees != null && trek.to(trees, 12) == Trek.Status.FAILED) {
+                trees = null;
+            }
+            return trees != null;
+        }
+        return climb(now, lacksForDig());
+    }
+
+    private boolean climb(long now, String what) {
+        if (dig == null || dig.getY() < self.getY()) {
+            dig = dryLand(self.blockPosition());
+        }
+        note = "up to " + dig.toShortString() + " for " + what;
+        Trek.Status st = trek.to(dig, 1);
         if (st == Trek.Status.ARRIVED) {
             dig = null; // (the end of the tunnel it dug before this: soak, one stood there for 20000 ticks with fourteen eyes)
         }
         if (st == Trek.Status.FAILED) {
-            dig = dig.relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 12);
+            dig = dryLand(dig.relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 12));
             trek.reset();
             return ++turns % 5 != 0 || rest(now, 600, "no way up");
         }
         return true;
+    }
+
+    // ------------------------------------------------------------------ a portal of its own
+
+    /** Water it has been in, up there. */
+    private BlockPos pond;
+    private boolean making;
+    private BlockPos spot;
+    private BlockPos gravel;
+    private long gravelAt;
+    private long lavaAt;
+    private BlockPos shore;
+    private int gravelTicks;
+    private long leftAt;
+
+    /** Once a second, whatever it is doing. */
+    void remember() {
+        if (self.isInWater() && self.getY() > 50 && level().dimension() == Level.OVERWORLD) {
+            pond = self.blockPosition();
+        }
+    }
+
+    private static boolean digging(Stage s) {
+        return s == Stage.IRON || s == Stage.DIAMONDS || s == Stage.PORTAL || s == Stage.UP;
+    }
+
+    private boolean noPortal() {
+        return Config.get(Config.ALLOW_BLOCK_PLACING, true) && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && bases().nearestPortal(Level.OVERWORLD, self.position(), 800) == null;
+    }
+
+    /** Iron for a bucket and a lighter, if a portal is to be made. */
+    private int kitIron() {
+        return level().dimension() != Level.OVERWORLD || !noPortal() ? 0 : (Crafting.hasBucket(self) ? 0 : 3) + (count(Items.FLINT_AND_STEEL) > 0 ? 0 : 1);
+    }
+
+    private int ironShort() {
+        return Math.max(0, Progression.ironShort(self) + Math.max(0, kitIron() - Math.max(0, count(Items.IRON_INGOT) + count(Items.RAW_IRON) - Progression.ironNeed(self))));
+    }
+
+    /** What the iron goes into once the armour is on: the bucket and the lighter for a portal. */
+    Item portalKit() {
+        return kitIron() == 0 ? null : !Crafting.hasBucket(self) ? Items.BUCKET : count(Items.FLINT) > 0 && count(Items.FLINT_AND_STEEL) == 0 ? Items.FLINT_AND_STEEL : null;
+    }
+
+    /** None known: water into the bucket, down to the lava, ten pieces of obsidian, a flint, and the frame put up and lit in the open (soak: nine of thirty-two had the diamond pickaxe, and there it ended). */
+    private boolean makePortalTick(long now) {
+        Portals portals = self.controller().portals();
+        if (making) {
+            Portals.Status st = portals.tick();
+            note = "portal: " + portals.debug;
+            making = st == Portals.Status.WORKING;
+            if (!making) {
+                trek.reset();
+            }
+            return true;
+        }
+        if (portals.canBuild()) {
+            if (surface() - self.getY() > 1) {
+                return climb(now, "the portal");
+            }
+            if (portals.frame() != null) {
+                spot = portals.frame().offset(1, 0, -2);
+            } else if (spot == null) {
+                spot = dryLand(self.blockPosition().relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 10));
+            }
+            note = "looks for a place for the portal";
+            if (trek.to(spot, 2) != Trek.Status.WORKING) {
+                spot = null;
+                making = true;
+                portals.begin();
+            }
+            return true;
+        }
+        if (count(Items.OBSIDIAN) < 10) {
+            if (count(Items.WATER_BUCKET) == 0) {
+                return waterTick(now);
+            }
+            if (self.onGround() && now >= lavaAt) {
+                lavaAt = now + 40;
+                shore = portals.pourStand();
+            }
+            if (shore != null) {
+                note = "to the lava, to pour the water from " + shore.toShortString();
+                Trek.Status st = trek.to(shore, 0.8);
+                if (st == Trek.Status.ARRIVED) {
+                    making = true;
+                    portals.begin();
+                } else if (st == Trek.Status.FAILED) {
+                    lavaAt = now + 1200; // (on with the tunnel, to another lake)
+                    shore = null;
+                }
+                return true;
+            }
+        }
+        return digTick(now, true);
+    }
+
+    /** Up and to the water it knows; there the bucket fills by itself (see Consumables). */
+    private boolean waterTick(long now) {
+        BlockPos left = self.controller().portals().waterLeft();
+        if (left != null && now >= leftAt) {
+            note = "back for the water at " + left.toShortString();
+            Trek.Status st = trek.to(left, 1.5);
+            if (st == Trek.Status.WORKING) {
+                return true;
+            }
+            leftAt = now + (st == Trek.Status.ARRIVED ? 100 : 2400);
+        }
+        if (surface() - self.getY() > 6 && !self.isInWater()) {
+            return climb(now, "water");
+        }
+        if (pond == null) {
+            return rest(now, 600, "knows no water");
+        }
+        note = "to the water at " + pond.toShortString();
+        if (trek.to(pond, 1.5) != Trek.Status.WORKING && !self.isInWater()) {
+            pond = null;
+        }
+        return true;
+    }
+
+    /** Gravel to dig for a flint: some near, or what is in the bag put down again. */
+    private BlockPos gravel(long now) {
+        if (kitIron() == 0 || count(Items.FLINT) + count(Items.FLINT_AND_STEEL) > 0) {
+            return null;
+        }
+        if (gravel != null && !lostOres.contains(gravel.asLong()) && level().getBlockState(gravel).is(Blocks.GRAVEL)) {
+            return gravel;
+        }
+        gravel = null;
+        if (now < gravelAt || !self.onGround()) {
+            return null;
+        }
+        gravelAt = now + 20;
+        BlockPos feet = self.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-6, 0, -6), feet.offset(6, 3, 6))) {
+            if (level().getBlockState(p).is(Blocks.GRAVEL) && !lostOres.contains(p.asLong()) && (gravel == null || p.distSqr(feet) < gravel.distSqr(feet))
+                    && BlockPos.betweenClosedStream(p.offset(-2, -3, -2), p.offset(2, 1, 2)).allMatch(q -> level().getFluidState(q).isEmpty()) /* (the rest of it comes down with us on it) */) {
+                gravel = p.immutable();
+            }
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos p = feet.relative(d);
+            if (gravel == null && count(Items.GRAVEL) > 0 && level().getBlockState(p).canBeReplaced() && level().getBlockState(p.below()).blocksMotion()) {
+                Equipment.select(self, self.getInventory().findSlotMatchingItem(new ItemStack(Items.GRAVEL)));
+                gravel = motor.placeBlockAt(p) ? p : null;
+                lostOres.remove(p.asLong());
+            }
+        }
+        return gravel;
     }
 
     /** What is still missing for the way down ("" = nothing): food, blocks, and the wood for the pickaxes that wear out on the way. */
@@ -481,8 +685,8 @@ public final class Endgame {
         }
         int iron = count(Items.RAW_IRON) + count(Items.IRON_INGOT);
         boolean wear = Progression.pickLevel(self) >= 2; // (soak: 57 pieces of iron in the bag and not a piece of armour on, there was never a time to make it)
-        if (forging || self.onGround() && (wear ? now >= forgeAfter && iron >= Math.min(12, Progression.ironNeed(self)) && self.controller().crafting().toForge() != null
-                : !gems && Progression.pickLevel(self) == 1 && iron >= 3)) {
+        if (forging || self.onGround() && (wear ? now >= forgeAfter && iron >= Math.min(12, Progression.ironNeed(self) + kitIron()) && self.controller().crafting().toForge() != null
+                : !gems && Progression.pickLevel(self) == 1 && iron >= (self.controller().crafting().toForge() == Items.SHIELD ? 1 : 3))) {
             note = "makes the iron " + (wear ? "armour: " : "pickaxe: ") + self.controller().crafting().smeltTrace();
             if (forging && !self.onGround() && !self.isInWater()) {
                 return true; // (lands first)
@@ -515,7 +719,14 @@ public final class Endgame {
             }
         }
         Vec3 eye = self.getEyePosition();
-        BlockPos ore = Senses.nearestBlock(self.controller().perception(), self, Perception.BlockKind.ORE, 16, p -> {
+        BlockPos flint = gravel(now);
+        if (flint != null && ++gravelTicks > 2400) { // (in a hill of it there is always another one)
+            gravelTicks = 0;
+            gravelAt = now + 6000;
+            gravel = null;
+            flint = null;
+        }
+        BlockPos ore = flint != null ? flint : Senses.nearestBlock(self.controller().perception(), self, Perception.BlockKind.ORE, 16, p -> {
             BlockState st = level().getBlockState(p);
             return !lostOres.contains(p.asLong()) && Equipment.canHarvest(self, st) && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || Direction.stream().allMatch(d -> level().getFluidState(p.relative(d)).isEmpty()))
                     && (st.is(net.minecraftforge.common.Tags.Blocks.ORES_DIAMOND) || st.is(net.minecraftforge.common.Tags.Blocks.ORES_IRON) && (!gems || Vec3.atCenterOf(p).distanceTo(eye) < 5)
@@ -851,7 +1062,7 @@ public final class Endgame {
 
     /** On the long road, whatever the stage. */
     public boolean underWay() {
-        return stage != Stage.NONE && stage != Stage.IRON && stage != Stage.DIAMONDS && stage != Stage.UP;
+        return stage != Stage.NONE && !digging(stage);
     }
 
     /** The spawner is the point of it all: no torches on it. */

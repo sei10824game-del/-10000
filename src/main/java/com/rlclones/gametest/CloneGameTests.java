@@ -847,6 +847,26 @@ public final class CloneGameTests {
         h.succeed();
     }
 
+    /** With a shield there is no need to run, and in a tunnel no room to: it is held up, and nothing of the blast comes through. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r21blast")
+    public static void takesTheBlastOnTheShield(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(3, 2, 6), new BlockPos(11, 4, 8))) {
+            h.setBlock(p, p.getZ() == 7 && p.getY() < 4 && p.getX() > 3 && p.getX() < 11 ? Blocks.AIR : Blocks.OBSIDIAN);
+        }
+        ClonePlayer c = clone(h, 5.5, 7.5, 180f, false);
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        c.setAiEnabled(true);
+        var creeper = h.spawn(net.minecraft.world.entity.EntityType.CREEPER, new net.minecraft.world.phys.Vec3(8.5, 2, 7.5));
+        creeper.setNoAi(true);
+        creeper.ignite();
+        h.succeedWhen(() -> {
+            h.assertTrue(!creeper.isAlive(), "the creeper goes off");
+            h.assertTrue(c.isAlive() && c.getHealth() >= 19, "and the shield takes it (health " + c.getHealth() + ")");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 200)
     public static void runsFromALitCreeperAtOnce(GameTestHelper h) {
         clearBases(h);

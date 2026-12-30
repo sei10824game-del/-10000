@@ -905,9 +905,12 @@ public final class CloneController {
         boolean trapCheck = !escaping && !itemBusy && now - lastTrapCheck >= 20 && self.onGround();
         if (trapCheck) {
             lastTrapCheck = now;
+            endgame.remember();
         }
         if (trapCheck && !endgame.holdsGround() && now - escapeFailedAt > 600 && !motor.isFlying() && !hostileWithin(3.5, now) && option != Option.SHAFT && option != Option.STAIRS && option != Option.QUEST
-                && forcedOption != Option.SHAFT && forcedOption != Option.STAIRS && escape.isTrapped()) {
+                && forcedOption != Option.SHAFT && forcedOption != Option.STAIRS && escape.isTrapped()
+                // (a new pickaxe is the way out, if one can be made: soak, 40 blocks up by hand with wood and stone in the bag)
+                && !(option == Option.CRAFT || Progression.pickLevel(self) < 0 && Crafting.pickaxeUpgrade(self) != null && Crafting.plan(self) != null)) {
             // reflex, like a player who notices he fell into a hole: get out before doing anything else
             if (option != null) {
                 finishOption(false);
@@ -2348,6 +2351,7 @@ public final class CloneController {
         brain().learnBlock(Perception.blockId(state));
         Perception.BlockKind kind = Perception.classify(state);
         if (kind == Perception.BlockKind.LOG) {
+            endgame.felled(pos);
             optionReward += 0.5f;
         } else if (kind == Perception.BlockKind.ORE) {
             optionReward += 0.8f;
@@ -5374,9 +5378,24 @@ public final class CloneController {
                 fuse = c;
             }
         }
+        if (blastShield && (fuse == null || fuse.distanceTo(self) >= 6)) {
+            blastShield = false;
+            self.stopUsingItem();
+        }
         if (fuse == null || fuse.distanceTo(self) >= 9) {
             blastTurn = 0;
             return false;
+        }
+        if (fuse.distanceTo(self) < 6 && Equipment.hasShield(self)) { // nothing of the blast comes through it; a tunnel leaves nowhere to run
+            motor.stop();
+            motor.lookAt(fuse.getEyePosition());
+            if (!self.isUsingItem() || !(self.getUseItem().getItem() instanceof net.minecraft.world.item.ShieldItem)) {
+                self.stopUsingItem();
+                motor.useHeldItem(InteractionHand.OFF_HAND);
+            }
+            blastShield = true;
+            blastRuns++;
+            return true;
         }
         Vec3 away = self.position().subtract(fuse.position());
         away = new Vec3(away.x, 0, away.z);
@@ -5393,6 +5412,7 @@ public final class CloneController {
     }
 
     private int blastTurn;
+    private boolean blastShield;
     /** Ticks spent running from a lit fuse (diagnostics, tests). */
     public int blastRuns;
 

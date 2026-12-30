@@ -166,9 +166,34 @@ public final class Portals {
         return n;
     }
 
-    private boolean canBuild() {
+    boolean canBuild() {
+        int have = count(Items.OBSIDIAN) + begun();
         return count(Items.FLINT_AND_STEEL) > 0 && knownPortal(128) == null && com.rlclones.Config.get(com.rlclones.Config.ALLOW_BLOCK_PLACING, true)
-                && (count(Items.OBSIDIAN) >= 14 || count(Items.OBSIDIAN) >= 10 && cornerBlocks() >= 4);
+                && (have >= 14 || have >= 10 && cornerBlocks() >= 4);
+    }
+
+    /** Obsidian standing in the frame we began. */
+    int begun() {
+        int n = 0;
+        if (origin != null && level().dimension() == Level.OVERWORLD && origin.closerThan(self.blockPosition(), 48)) {
+            for (BlockPos p : plan) {
+                n += level().getBlockState(p).is(Blocks.OBSIDIAN) ? 1 : 0;
+            }
+        }
+        return n;
+    }
+
+    /** The water we poured and did not get back; null when there is none. */
+    @Nullable
+    BlockPos waterLeft() {
+        return waterAt != null && level().dimension() == Level.OVERWORLD && level().isLoaded(waterAt) && waterAt.closerThan(self.blockPosition(), 48)
+                && level().getFluidState(waterAt).is(FluidTags.WATER) && level().getFluidState(waterAt).isSource() ? waterAt : null;
+    }
+
+    /** The frame begun, to go back to; null when none is. */
+    @Nullable
+    BlockPos frame() {
+        return begun() > 0 ? origin : null;
     }
 
     private boolean wantsVisit() {
@@ -236,7 +261,7 @@ public final class Portals {
                 // close enough to pour, but not standing next to the lava
                 Vec3 pour = new Vec3(waterAt.getX() + 0.5, waterAt.getY(), waterAt.getZ() + 0.5);
                 double d = self.getEyePosition().distanceTo(pour);
-                if (d > 3.8 || Motor.horizontalDistance(self.position(), Vec3.atCenterOf(lava)) < 1.8) {
+                if (d > 3.8 || Motor.horizontalDistance(self.position(), Vec3.atCenterOf(lava)) < 1.3) {
                     Vec3 away = new Vec3(waterAt.getX() - lava.getX(), 0, waterAt.getZ() - lava.getZ()).normalize();
                     Vec3 stand = Vec3.atBottomCenterOf(waterAt).add(away.scale(1.5));
                     motor.navigate(stand, 0.6, false);
@@ -259,42 +284,35 @@ public final class Portals {
                 }
             }
             case 2 -> {
-                // the water turned the lava source to obsidian: take the water back
+                // the water needs a moment to run over the lava; all it reaches turns to obsidian
                 motor.stop();
                 note = "poured: lava now " + level().getBlockState(lava) + " water " + level().getFluidState(waterAt).isSource();
-                if (level().getBlockState(lava).is(Blocks.OBSIDIAN)) {
-                    obsidianAt = lava;
-                }
-                Vec3 water = Vec3.atBottomCenterOf(waterAt).add(0, 0.6, 0);
-                if (!level().getFluidState(waterAt).is(FluidTags.WATER) || !level().getFluidState(waterAt).isSource()) {
+                if (++tries > 40 || level().getBlockState(lava).is(Blocks.OBSIDIAN) && tries > 25) {
                     stage = 3;
-                    return Status.WORKING;
-                }
-                if (obsidianAt == null && tries++ < 40) {
-                    return Status.WORKING; // the water needs a moment to run over the lava
-                }
-                aimAt(water);
-                if (aimed(water) && slotOf(Items.BUCKET) >= 0) {
-                    Equipment.select(self, slotOf(Items.BUCKET));
-                    motor.useHeldItem(InteractionHand.MAIN_HAND);
-                }
-                if (++tries > 60) {
-                    stage = 3;
+                    tries = 0;
                 }
             }
             case 3 -> {
-                if (obsidianAt == null || !level().getBlockState(obsidianAt).is(Blocks.OBSIDIAN)) {
-                    if (obsidianAt == null && level().getBlockState(lava).is(Blocks.OBSIDIAN)) {
-                        obsidianAt = lava;
-                        return Status.WORKING;
-                    }
-                    stage = obsidianAt == null ? 0 : 4; // mined (or nothing came of it)
+                // dug with the water left where it is: what falls floats, and there is no lava under the next one
+                if (obsidianAt != null && !level().getBlockState(obsidianAt).is(Blocks.OBSIDIAN)) {
+                    obsidianMade++;
+                    stage = 4;
                     tries = 0;
                     return Status.WORKING;
                 }
-                if (self.getEyePosition().distanceTo(Vec3.atCenterOf(obsidianAt)) > Motor.BLOCK_REACH - 0.5) {
-                    motor.navigate(motor.approachPoint(obsidianAt), 1.5, false);
-                    return motor.stuckCount() > 6 ? Status.FAILED : Status.WORKING;
+                if (obsidianAt == null) {
+                    obsidianAt = count(Items.OBSIDIAN) >= 10 ? null : obsidianNear();
+                    tries = 0;
+                    if (obsidianAt == null) {
+                        stage = 5;
+                        return Status.WORKING;
+                    }
+                }
+                note = "digs the obsidian at " + obsidianAt.toShortString();
+                if (++tries > 600) {
+                    skipped.add(obsidianAt.asLong());
+                    obsidianAt = null;
+                    return Status.WORKING;
                 }
                 motor.stop();
                 BlockPos ob = motor.obstruction(obsidianAt);
@@ -308,23 +326,22 @@ public final class Portals {
                     }
                 }
                 Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(obsidianAt)));
-                if (motor.mine(obsidianAt)) {
-                    obsidianMade++;
-                    stage = 4;
-                    tries = 0;
-                }
+                motor.mine(obsidianAt);
             }
             case 4 -> {
                 // walk over the dropped block (wherever it popped out to)
                 var drops = level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, self.getBoundingBox().inflate(8),
-                        e -> e.getItem().is(Items.OBSIDIAN));
-                if (++tries > 100 || obsidianAt == null || drops.isEmpty() && tries > 10) {
+                        e -> e.getItem().is(Items.OBSIDIAN) && !level().getFluidState(e.blockPosition().below()).is(FluidTags.LAVA) && !level().getFluidState(e.blockPosition()).is(FluidTags.LAVA));
+                if (++tries > 100 || drops.isEmpty() && tries > 10) {
                     obsidianAt = null;
-                    stage = 0;
-                    return count(Items.OBSIDIAN) >= 10 ? Status.DONE : Status.WORKING;
+                    stage = 3;
+                    return Status.WORKING;
                 }
-                Vec3 to = drops.isEmpty() ? Vec3.atBottomCenterOf(obsidianAt) : drops.get(0).position();
-                if (!drops.isEmpty() && drops.get(0).getY() < self.getY() - 0.4) {
+                if (drops.isEmpty()) {
+                    return Status.WORKING;
+                }
+                Vec3 to = drops.get(0).position();
+                if (drops.get(0).getY() < self.getY() - 0.4) {
                     to = Vec3.atBottomCenterOf(drops.get(0).blockPosition()); // down in the hole it left: into the middle of it, or we stand on the rim
                 }
                 motor.navigate(to, 0.3, false);
@@ -332,11 +349,58 @@ public final class Portals {
                     motor.moveToward(to);
                 }
             }
+            case 5 -> {
+                // the water back into the bucket
+                boolean again = count(Items.OBSIDIAN) < 10;
+                if (waterAt == null || !level().getFluidState(waterAt).is(FluidTags.WATER) || !level().getFluidState(waterAt).isSource() || slotOf(Items.BUCKET) < 0 || ++tries > 200) {
+                    stage = 0;
+                    tries = 0;
+                    return again && lavaSource() != null ? Status.WORKING : Status.DONE;
+                }
+                note = "scoops the water up at " + waterAt.toShortString();
+                Vec3 water = Vec3.atBottomCenterOf(waterAt).add(0, 0.6, 0);
+                if (self.getEyePosition().distanceTo(water) > 3.8) {
+                    motor.navigate(water, 1.5, false);
+                    return Status.WORKING;
+                }
+                motor.stop();
+                aimAt(water);
+                if (aimed(water)) {
+                    Equipment.select(self, slotOf(Items.BUCKET));
+                    motor.useHeldItem(InteractionHand.MAIN_HAND);
+                }
+            }
             default -> {
                 return Status.DONE;
             }
         }
         return Status.WORKING;
+    }
+
+    /** Obsidian within reach, not the one we stand on. */
+    @Nullable
+    private BlockPos obsidianNear() {
+        BlockPos feet = self.blockPosition();
+        Vec3 eye = self.getEyePosition();
+        BlockPos best = null;
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-4, -2, -4), feet.offset(4, 3, 4))) {
+            double d = Vec3.atCenterOf(p).distanceTo(eye);
+            if (d < Motor.BLOCK_REACH - 0.5 && level().getBlockState(p).is(Blocks.OBSIDIAN) && !p.equals(feet.below()) && !skipped.contains(p.asLong())
+                    && (best == null || d < Vec3.atCenterOf(best).distanceTo(eye))) {
+                best = p.immutable();
+            }
+        }
+        return best;
+    }
+
+    private final java.util.Set<Long> skipped = new java.util.HashSet<>();
+
+    /** Where to stand to pour the water: two steps from the lava with the water between; null when there is none about. */
+    @Nullable
+    BlockPos pourStand() {
+        BlockPos l = wantsObsidian() ? lavaSource() : null;
+        BlockPos w = l == null ? null : waterSpot(l);
+        return w == null ? null : w.offset(w.getX() - l.getX(), 0, w.getZ() - l.getZ());
     }
 
     // ================================================================== building
@@ -388,7 +452,9 @@ public final class Portals {
     private Status buildTick() {
         switch (stage) {
             case 0 -> {
-                origin = findSite();
+                if (begun() == 0) { // (else on with the one that was begun)
+                    origin = findSite();
+                }
                 if (origin == null) {
                     return Status.FAILED;
                 }
@@ -434,20 +500,16 @@ public final class Portals {
                 boolean cornerSpot = corner(next.subtract(origin));
                 int slot = slotOf(Items.OBSIDIAN);
                 if (cornerSpot && count(Items.OBSIDIAN) < 14) {
-                    slot = -1;
-                    Inventory inv = self.getInventory();
-                    for (int i = 0; i < inv.items.size(); i++) {
-                        if (Equipment.isBuildingBlock(self, inv.items.get(i)) && !inv.items.get(i).is(Items.OBSIDIAN)) {
-                            slot = i;
-                            break;
-                        }
-                    }
+                    slot = Equipment.pillarBlockSlot(self); // (the cheapest: not the crafting table)
                 }
                 if (slot < 0) {
                     return Status.FAILED;
                 }
                 Equipment.select(self, slot);
-                if (!motor.placeBlockAt(next) && ++tries > 40) {
+                note = "places " + next.subtract(origin).toShortString() + " tries " + tries + " beside " + level().getBlockState(next.west()).getBlock() + "/" + level().getBlockState(next.below()).getBlock() + "/" + level().getBlockState(next.east()).getBlock() + " of " + self.getMainHandItem();
+                if (motor.placeBlockAt(next)) {
+                    tries = 0;
+                } else if (++tries > 40) {
                     return Status.FAILED;
                 }
             }
