@@ -1069,14 +1069,17 @@ public final class EndgameTests {
             h.getLevel().setBlockAndUpdate(p, (in ? Blocks.AIR : Blocks.DIRT).defaultBlockState());
         }
         var bag = c.getInventory();
-        bag.clearContent();
-        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.BREAD, 8), new ItemStack(Items.DIRT, 40)}) {
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.BREAD, 8), new ItemStack(Items.DIRT, 40), new ItemStack(Items.OAK_LOG, 6)}) {
             bag.add(s);
         }
         c.teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
         BlockPos trees = at.offset(60, 9, 0);
         c.controller().onBlockBroken(Blocks.OAK_LOG.defaultBlockState(), trees);
         c.setAiEnabled(true);
+        h.runAfterDelay(20, () -> { // (off for iron; and then it broke)
+            h.assertTrue(c.controller().endgame().digs(), "digs");
+            bag.items.replaceAll(s -> s.is(Items.STONE_PICKAXE) || s.is(Items.OAK_LOG) || s.is(Items.OAK_PLANKS) || s.is(Items.STICK) || s.is(Items.CRAFTING_TABLE) || s.is(Items.COBBLESTONE) ? ItemStack.EMPTY : s);
+        });
         var did = new StringBuilder();
         boolean[] wood = new boolean[1];
         h.onEachTick(() -> {

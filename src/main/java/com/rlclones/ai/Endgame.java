@@ -195,7 +195,7 @@ public final class Endgame {
         if (dig != Stage.NONE) {
             return Stage.NONE;
         }
-        if (pick < 0 && (eyes == 0 || surface() - self.getY() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
+        if (delved && pick < 0 && (eyes == 0 || surface() - self.getY() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
             return Stage.UP;
         }
         if (bases().endPortal != null) {
@@ -337,6 +337,7 @@ public final class Endgame {
             com.rlclones.RLClones.LOGGER.info("QUEST {} {} -> {} at {} eyes={} rods={} pearls={}", self.getGameProfile().getName(), stage, s, self.blockPosition().toShortString(),
                     count(Items.ENDER_EYE), count(Items.BLAZE_ROD), count(Items.ENDER_PEARL));
             stage = s;
+            delved |= s == Stage.IRON || s == Stage.DIAMONDS || s == Stage.PORTAL;
             stageTicks = 0;
             craftAt = now + 100;
             trek.reset();
@@ -455,6 +456,8 @@ public final class Endgame {
     /** Where it last felled a tree: there are others about. */
     private BlockPos trees;
     private boolean below;
+    /** Has been down for ore: who has not may live down there, and has the stairs. */
+    private boolean delved;
 
     void felled(BlockPos at) {
         if (level().dimension() == Level.OVERWORLD) {
