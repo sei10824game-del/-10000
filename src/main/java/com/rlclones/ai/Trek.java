@@ -330,7 +330,7 @@ public final class Trek {
         } else {
             motor.dare(); // (the plan has seen to the floor)
         }
-        if (edge && dy < 0) {
+        if (edge && dy < 0 && holds(from.below()) /* (on the rim of a hole that is slow enough to go down it instead) */) {
             Vec3 way = new Vec3(to.x - self.getX(), 0, to.z - self.getZ());
             motor.movePrecisely(self.position().add(way.length() < 0.15 ? way : way.normalize().scale(0.15))); // let down slowly: the swing of a stride goes past a single block
         } else {

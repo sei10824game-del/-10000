@@ -7280,13 +7280,17 @@ public final class CloneGameTests {
         ClonePlayer c = clone(h, 5.5, 7.5, -90f, false);
         c.getInventory().add(new ItemStack(Items.IRON_SWORD));
         c.setAiEnabled(true);
-        h.runAfterDelay(150, () -> {
-            var cc = c.controller();
-            long now = h.getLevel().getGameTime();
-            int mask = com.rlclones.ai.Senses.strategyMask(cc.perception(), c, c, now);
-            List<String> log = new ArrayList<>(cc.optionLog);
+        int[] masks = {0, 0}; // what it might have done while it was a coward, and after that
+        h.onEachTick(() -> masks[h.getTick() < 150 ? 0 : 1] |= com.rlclones.ai.Senses.strategyMask(c.controller().perception(), c, c, h.getLevel().getGameTime()));
+        List<String> log = new ArrayList<>();
+        h.runAtTickTime(150, () -> {
+            log.addAll(c.controller().optionLog);
             server.getCommands().performPrefixedCommand(src, "rlclone coward off");
-            int maskOff = com.rlclones.ai.Senses.strategyMask(cc.perception(), c, c, now);
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getTick() > 151, "not yet");
+            int mask = masks[0];
+            int maskOff = masks[1];
             var r = new com.rlclones.clone.CloneRoster();
             r.coward = true;
             boolean saved = com.rlclones.clone.CloneRoster.load(r.save(new net.minecraft.nbt.CompoundTag())).coward;
@@ -7296,7 +7300,6 @@ public final class CloneGameTests {
             h.assertTrue(!CloneManager.coward() && (maskOff & opt("FIGHT").bit()) != 0, "/rlclone coward off: fighting is back");
             h.assertTrue(saved, "the setting is saved with the world");
             finish(h, c);
-            h.succeed();
         });
     }
 

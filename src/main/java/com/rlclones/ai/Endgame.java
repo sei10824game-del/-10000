@@ -355,6 +355,9 @@ public final class Endgame {
             motor.stop();
             return true;
         }
+        if (level().dimension() == Level.NETHER && strikesBack()) {
+            return true;
+        }
         if (level().dimension() == Level.NETHER && !holdsGround() && moreBlocks()) {
             return true;
         }
@@ -730,13 +733,32 @@ public final class Endgame {
     }
 
     /** A fireball that is going to hit us: the shield up towards it (one that is stopped does not set us alight either, and the fire does more harm than the shot). */
+    /** A ghast's fireball on its way to us goes back where it came from: behind the shield its blast still throws us off the bridge (soak: from full health, six of fifteen deaths were falls). */
+    public boolean strikesBack() {
+        var ball = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.LargeFireball.class, self.getBoundingBox().inflate(24), p -> comesAtUs(p) && self.hasLineOfSight(p)));
+        if (ball == null) {
+            return false;
+        }
+        note = "strikes the fireball back";
+        self.stopUsingItem();
+        draw = 0;
+        motor.stop();
+        motor.lookAt(ball.getBoundingBox().getCenter());
+        if (gap(ball) <= self.getEntityReach()) {
+            self.attack(ball);
+            self.swing(InteractionHand.MAIN_HAND);
+        }
+        return true;
+    }
+
+    private boolean comesAtUs(net.minecraft.world.entity.projectile.AbstractHurtingProjectile p) {
+        Vec3 to = self.getBoundingBox().getCenter().subtract(p.position());
+        double along = to.dot(p.getDeltaMovement().normalize());
+        return p.getOwner() != self && along > 0 && to.lengthSqr() - along * along < 2.25;
+    }
+
     private boolean ward() {
-        Vec3 chest = self.getBoundingBox().getCenter();
-        var shot = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractHurtingProjectile.class, self.getBoundingBox().inflate(16), p -> {
-            Vec3 to = chest.subtract(p.position());
-            double along = to.dot(p.getDeltaMovement().normalize());
-            return p.getOwner() != self && along > 0 && to.lengthSqr() - along * along < 2.25;
-        }));
+        var shot = nearest(level().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractHurtingProjectile.class, self.getBoundingBox().inflate(16), this::comesAtUs));
         if (shot != null && self.getOffhandItem().is(Items.SHIELD)) {
             note = "holds the shield against a shot";
             motor.stop();
@@ -1106,12 +1128,11 @@ public final class Endgame {
     private Vec3 shows(Entity e) {
         Vec3 eye = self.getEyePosition();
         AABB b = e.getBoundingBox();
-        for (double y : new double[]{0.5, 0.85, 0.15}) {
-            for (double x : new double[]{0.5, 0.1, 0.9}) {
-                for (double z : new double[]{0.5, 0.1, 0.9}) {
+        for (double y : e instanceof EnderMan ? new double[]{0.5, 0.15, 0.85, 0.98 /* (all that the sword reaches from a post) */} : new double[]{0.5, 0.85, 0.15}) {
+            for (double x : new double[]{0.5, 0.05, 0.95}) {
+                for (double z : new double[]{0.5, 0.05, 0.95}) {
                     Vec3 p = new Vec3(b.minX + x * b.getXsize(), b.minY + y * b.getYsize(), b.minZ + z * b.getZsize());
-                    if (p.closerThan(eye, self.getEntityReach()) && level().clip(new net.minecraft.world.level.ClipContext(eye, p, net.minecraft.world.level.ClipContext.Block.COLLIDER,
-                            net.minecraft.world.level.ClipContext.Fluid.NONE, self)).getType() == net.minecraft.world.phys.HitResult.Type.MISS) {
+                    if (openTo(p)) {
                         return p;
                     }
                 }
@@ -1120,15 +1141,22 @@ public final class Endgame {
         return null;
     }
 
+    private boolean openTo(Vec3 p) {
+        Vec3 eye = self.getEyePosition();
+        return p.closerThan(eye, self.getEntityReach()) && level().clip(new net.minecraft.world.level.ClipContext(eye, p, net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                net.minecraft.world.level.ClipContext.Fluid.NONE, self)).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+    }
+
     /** Hit from where we stand. */
     private boolean strike(net.minecraft.world.entity.Mob foe) {
         note = "hits " + foe.getType().toShortString();
         stopDrawing();
         motor.stop();
-        if (foe instanceof EnderMan) {
-            motor.lookAt(new Vec3(foe.getX(), Math.min(self.getEyeY(), foe.getY() + 1.4), foe.getZ())); // (looked in the eye from near it goes off somewhere else)
+        Vec3 chest = new Vec3(foe.getX(), Math.min(self.getEyeY(), foe.getY() + 1.4), foe.getZ());
+        if (foe instanceof EnderMan && openTo(chest)) {
+            motor.lookAt(chest); // (looked in the eye from near it goes off somewhere else)
         } else {
-            Vec3 part = shows(foe);
+            Vec3 part = shows(foe); // (a block before the middle of it: 1 fight in 20 stood still like that, sword in hand)
             if (part == null) {
                 motor.lookAt(foe);
             } else {
@@ -1365,6 +1393,10 @@ public final class Endgame {
             }
             if (angry && motor.withinReach(man)) {
                 return strike(man); // no room for one
+            }
+            if (angry && man.distanceTo(self) < 8 && trek.to(man.blockPosition(), 1.5) != Trek.Status.FAILED) {
+                note = "goes for the enderman"; // (three blocks above it, neither got at the other)
+                return true;
             }
         }
         if (level().dimension() != Level.NETHER) {

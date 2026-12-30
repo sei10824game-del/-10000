@@ -550,6 +550,61 @@ public final class EndgameTests {
         });
     }
 
+    /** A ghast's fireball comes at it: struck back, not caught with the shield. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
+    public static void strikesTheFireballBack(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        Vec3 at = c.position();
+        var ball = new net.minecraft.world.entity.projectile.LargeFireball[1];
+        boolean[] struck = {false};
+        h.onEachTick(() -> {
+            if (h.getTick() == 80) { // (it can be hurt from then on)
+                ball[0] = h.spawn(net.minecraft.world.entity.EntityType.FIREBALL, new Vec3(12.5, 3, 7.5));
+                ball[0].setDeltaMovement(-0.8, 0, 0);
+                ball[0].xPower = -0.1;
+            }
+            if (ball[0] != null && c.isAlive()) {
+                c.controller().endgame().strikesBack();
+                c.controller().motor().tick();
+                struck[0] |= ball[0].getOwner() == c && ball[0].getDeltaMovement().x > 0;
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getTick() > 130, "not yet");
+            h.assertTrue(struck[0] && c.getHealth() > 19 && c.position().distanceTo(at) < 0.5, "hp " + c.getHealth() + " moved " + c.position().distanceTo(at) + " struck " + struck[0]);
+            finish(h, c);
+        });
+    }
+
+    /** On the rim of a hole, over no block of its own, and one step down on the other side of it: across, not down the hole. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-trek")
+    public static void stepsAcrossTheHoleItStandsOver(GameTestHelper h) {
+        var nether = h.getLevel().getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        ClonePlayer c = corridor(h);
+        kit(c);
+        BlockPos o = new BlockPos(100000, 100, 100000 + 24 * falls++);
+        for (BlockPos p : BlockPos.betweenClosed(o.offset(-5, -34, -5), o.offset(9, 4, 5))) {
+            int x = p.getX() - o.getX(), y = p.getY() - o.getY(), z = p.getZ() - o.getZ();
+            boolean rock = Math.abs(z) > 0 || x < -3 || y < (x < 0 ? 0 : x == 0 ? -30 : -1);
+            nether.setBlock(p, (rock ? Blocks.OBSIDIAN : Blocks.AIR).defaultBlockState(), 2);
+        }
+        c.teleportTo(nether, o.getX() + 0.2, o.getY(), o.getZ() + 0.5, -90, 0);
+        Trek trek = new Trek(c, c.controller().motor());
+        boolean[] there = {false};
+        h.onEachTick(() -> {
+            if (h.getTick() > 80 && c.isAlive() && !there[0]) {
+                there[0] = trek.to(o.offset(6, -1, 0), 1) == Trek.Status.ARRIVED;
+                c.controller().motor().tick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(there[0], "at " + c.blockPosition().subtract(o) + " hp " + c.getHealth() + " " + trek.debug);
+            h.assertTrue(c.getHealth() > 19, "hp " + c.getHealth());
+            finish(h, c);
+        });
+    }
+
     /** On the way straight down when another one, further down the same shaft, has dug on: it does not take away its own floor over the hole. */
     @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
     public static void looksBeforeItDigsItsFloorAway(GameTestHelper h) {
@@ -1042,7 +1097,7 @@ public final class EndgameTests {
                     var by = c.getLastDamageSource();
                     var who = by == null ? null : by.getEntity();
                     last.add(String.format(java.util.Locale.ROOT, "%d %.0f>%.0f %s%s armour %d at %s: %s", h.getTick(), health[i], now, by == null ? "?" : by.getMsgId(),
-                            who == null ? "" : String.format(java.util.Locale.ROOT, " %s %.1f away", who.getType().toShortString(), who.distanceTo(c)), c.getArmorValue(), c.blockPosition().toShortString(),
+                            who == null ? "" : String.format(java.util.Locale.ROOT, " %s %.1f away", who.getType().toShortString(), who.distanceTo(c)), c.getArmorValue(), c.blockPosition().toShortString() + " " + c.controller().option() + "/" + c.controller().idleWhy + (c.isBlocking() ? " shield up" : "") + " " + c.getOffhandItem().getItem(),
                             c.controller().endgame().report().split("lacks|\\|")[0].trim()));
                     if (last.size() > 14) {
                         last.poll();
