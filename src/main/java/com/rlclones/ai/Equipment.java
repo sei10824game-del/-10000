@@ -514,12 +514,13 @@ public final class Equipment {
     /** The building block to use when any will do: the cheapest by {@link ItemValue} (dirt before planks before logs); the first of equals. */
     public static int pillarBlockSlot(Player p) {
         Inventory inv = p.getInventory();
+        boolean far = farAfield(p);
         int best = -1;
         double bestValue = Double.MAX_VALUE;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (isBuildingBlock(p, s)) {
-                double v = ItemValue.of(p, s);
+                double v = ItemValue.of(p, s) + (far && s.is(net.minecraft.tags.ItemTags.STONE_CRAFTING_MATERIALS) ? 1000 : 0); // (kept for pickaxes: netherrack makes none)
                 if (v < bestValue - 1.0e-9) {
                     bestValue = v;
                     best = i;
@@ -539,16 +540,22 @@ public final class Equipment {
         return false;
     }
 
-    /** An iron pickaxe is the best there is and no sound stone one is beside it to save it for the diamonds. */
+    /** In the Nether, or with the eyes for the End in the bag: far from any wood and stone. */
+    static boolean farAfield(Player p) {
+        return p.level().dimension() == net.minecraft.world.level.Level.NETHER || p.getInventory().countItem(Items.ENDER_EYE) > 0;
+    }
+
+    /** An iron pickaxe is the best there is and no sound stone one is beside it to save it for the diamonds; or a long way before us and a table at hand: three at once (soak: a new table for every one of them, and no wood left half way). */
     public static boolean wantsStonePickaxe(Player p) {
         boolean iron = false;
+        int sound = 0;
         for (ItemStack s : p.getInventory().items) {
             if (s.is(Items.DIAMOND_PICKAXE) || s.is(Items.NETHERITE_PICKAXE) || s.is(Items.STONE_PICKAXE) && !worn(s)) {
-                return false;
+                sound++;
             }
             iron |= s.is(Items.IRON_PICKAXE);
         }
-        return iron;
+        return sound == 0 ? iron : sound < 3 && farAfield(p) && Crafting.tableNearby(p);
     }
 
     public static int bestToolSlot(Player p, BlockState state) {

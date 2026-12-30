@@ -107,10 +107,20 @@ public final class Endgame {
         return lacks().isEmpty();
     }
 
+    /** Enough for the way to the End; once under way fewer do, as some break and there are frames that have theirs (soak: one with fourteen threw two, and went down for ore with the twelve). */
+    private boolean enoughEyes(int eyes) {
+        return frame != null ? eyes >= missing : eyes >= EYES || eyes > 0 && (site != null || lastWay != null && eyes >= 8);
+    }
+
+    /** (Tests) an eye was thrown and flew that way. */
+    public void sawTheWay(Vec3 way) {
+        lastWay = way;
+    }
+
     /** What is still missing for the Nether ("" = nothing). */
     private String lacks() {
         int weapon = Equipment.bestWeaponSlot(self);
-        int pick = level().dimension() == Level.NETHER ? 0 : count(Items.ENDER_EYE) >= EYES || bases().endPortal != null ? 1 : 2; // (nothing there or on the way to the End needs iron: soak, they went home 500 blocks for it, and down for ore with fourteen eyes)
+        int pick = level().dimension() == Level.NETHER ? 0 : enoughEyes(count(Items.ENDER_EYE)) || bases().endPortal != null ? 1 : 2; // (nothing there or on the way to the End needs iron: soak, they went home 500 blocks for it, and down for ore with fourteen eyes)
         return Progression.pickLevel(self) < pick ? pick == 2 ? "an iron pickaxe" : "a pickaxe"
                 : self.getArmorValue() < 10 ? "armour (" + self.getArmorValue() + ")"
                 : weapon < 0 || Equipment.attackDamage(self.getInventory().getItem(weapon)) < 3.7 ? "a weapon" /* (an iron sword counts 3.8) */
@@ -170,8 +180,11 @@ public final class Endgame {
         if (dim != Level.OVERWORLD) {
             return Stage.NONE;
         }
+        if (bases().endPortal != null && self.position().closerThan(Vec3.atCenterOf(bases().endPortal), 48)) {
+            return Stage.GO_END; // whatever is lacking is a long way off, and there is lava under the portal (soak: it had put in the last eye, had no pickaxe left, went for one and burnt)
+        }
         int pick = Progression.pickLevel(self);
-        boolean go = (eyes >= EYES || bases().endPortal != null || stage == Stage.STRONGHOLD || stage == Stage.FRAMES || stage == Stage.GO_END) && ready(); // (no diamonds needed for the rest of it)
+        boolean go = (enoughEyes(eyes) || bases().endPortal != null) && ready(); // (no diamonds needed for the rest of it)
         if (pick < 1 && (stage == Stage.IRON || stage == Stage.DIAMONDS) && Crafting.makeable(self, Items.STONE_PICKAXE)) {
             return stage; // (worn out down there: another one of the stone all round, not the long way up)
         }
@@ -189,16 +202,20 @@ public final class Endgame {
         if (bases().endPortal != null) {
             return ready() && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(bases().endPortal)) < 3000 ? Stage.GO_END : Stage.NONE;
         }
+        boolean wood = Crafting.woodUnits(self) >= 12;
+        if (eyes > 0 && surface() - self.getY() < 6 && (pick < 0 || (pick < 1 || !wood) && stage != Stage.STRONGHOLD && stage != Stage.FRAMES)) {
+            return Stage.NONE; // a pickaxe first, and the wood for more: 1600 blocks, and forty of rock at the end (soak: dug by hand, 170 ticks a block)
+        }
         if (frame != null && eyes >= missing) {
             return Stage.FRAMES;
         }
-        if (eyes >= EYES || eyes > 0 && (site != null || stage == Stage.STRONGHOLD && eyes >= 8)) { // (some break on the way, and there are frames that have theirs)
+        if (enoughEyes(eyes)) {
             return Stage.STRONGHOLD;
         }
         if (eyes + Math.min(powder, pearls) >= EYES) {
             return Stage.NONE; // to be crafted
         }
-        return ready() && self.getHealth() >= self.getMaxHealth() * 0.8f && bases().nearestPortal(Level.OVERWORLD, self.position(), 800) != null ? Stage.GO_NETHER : Stage.NONE;
+        return ready() && wood && self.getHealth() >= self.getMaxHealth() * 0.8f && bases().nearestPortal(Level.OVERWORLD, self.position(), 800) != null ? Stage.GO_NETHER : Stage.NONE;
     }
 
     private int powder() {
@@ -258,6 +275,7 @@ public final class Endgame {
     /** Counted out for the dragon: not to be given away as samples. */
     static final Set<Item> PRECIOUS = Set.of(Items.BLAZE_ROD, Items.BLAZE_POWDER, Items.ENDER_PEARL, Items.ENDER_EYE, Items.DIAMOND);
     private long craftRest;
+    private int craftAt = 100;
     /** Home once with the rods: the next trip is for the pearls. */
     private boolean restocked;
 
@@ -308,10 +326,14 @@ public final class Endgame {
                     count(Items.ENDER_EYE), count(Items.BLAZE_ROD), count(Items.ENDER_PEARL));
             stage = s;
             stageTicks = 0;
+            craftAt = 100;
             trek.reset();
         }
-        if (++stageTicks % 100 == 0 && self.onGround() && !holdsGround() && (now >= craftRest && needsPickaxe() && self.controller().crafting().toolsPending() || self.controller().crafting().eyesPending())) {
-            return false; // a pickaxe (or the eyes) first (see drive())
+        if (++stageTicks >= craftAt && self.onGround() && !holdsGround()) {
+            craftAt = stageTicks + 100; // (not "every hundredth tick": who hops along is in the air just then, time and again)
+            if (now >= craftRest && needsPickaxe() && self.controller().crafting().toolsPending() || self.controller().crafting().eyesPending()) {
+                return false; // a pickaxe (or the eyes) first (see drive())
+            }
         }
         if (stageTicks % 400 == 0) {
             stubborn.clear();

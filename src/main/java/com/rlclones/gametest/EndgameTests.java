@@ -776,8 +776,35 @@ public final class EndgameTests {
         });
         h.runAfterDelay(25 /* (the armour counts from the next tick) */, () -> {
             is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "thirteen eyes and stone pickaxes"); // (soak: down for iron with them)
+            c.controller().endgame().sawTheWay(new Vec3(1, 0, 0));
+            bag.clearOrCountMatchingItems(s -> s.is(Items.ENDER_EYE), 2, bag);
+            is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "two of them thrown");
+            var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
+            var portal = bases.endPortal;
+            bag.clearContent();
+            bases.endPortal = c.blockPosition().east(5);
+            is.accept(com.rlclones.ai.Endgame.Stage.GO_END, "the portal is lit, beside it");
+            bases.endPortal = portal;
             finish(h, c);
             h.succeed();
+        });
+    }
+
+    /** On the way to the End without a pickaxe: three of them at one table, not one now and another table for the next (soak: out of wood half way, the rest by hand). */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-trek")
+    public static void makesThreePickaxesAtOneTable(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        kit(c);
+        var bag = c.getInventory();
+        bag.items.replaceAll(s -> s.getItem() instanceof net.minecraft.world.item.PickaxeItem || s.is(Items.CRAFTING_TABLE) || s.is(Items.COBBLESTONE) || s.is(Items.OAK_LOG) ? ItemStack.EMPTY : s);
+        bag.add(new ItemStack(Items.OAK_LOG, 3));
+        bag.add(new ItemStack(Items.COBBLESTONE, 9));
+        bag.add(new ItemStack(Items.NETHERRACK, 64)); // (to build with)
+        bag.add(new ItemStack(Items.ENDER_EYE, 13));
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(bag.countItem(Items.STONE_PICKAXE) == 3, bag.countItem(Items.STONE_PICKAXE) + " pickaxes, " + c.controller().option() + " " + c.controller().endgame().report() + " " + c.controller().crafting().trace());
+            finish(h, c);
         });
     }
 

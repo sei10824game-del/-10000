@@ -408,7 +408,8 @@ public final class Crafting {
 
     /** A forced pickaxe the player has (or better) by now is not wanted again. */
     private static boolean satisfied(Player p, @Nullable Item forced) {
-        return forced instanceof PickaxeItem fp && tierOf(p, PickaxeItem.class) >= ((TieredItem) fp).getTier().getLevel();
+        return forced instanceof PickaxeItem fp && tierOf(p, PickaxeItem.class) >= ((TieredItem) fp).getTier().getLevel()
+                && !(fp == Items.STONE_PICKAXE && Equipment.wantsStonePickaxe(p)) /* (a spare one) */;
     }
 
     private static int countFresh(Player p, Item item) {
@@ -675,7 +676,7 @@ public final class Crafting {
             out.add(Items.FLINT_AND_STEEL); // to light the portal frame
         }
         // a base with no furnace by it: one for the house (cobblestone to spare; it is put down by the clone like any station)
-        if (p instanceof com.rlclones.clone.ClonePlayer hc && count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && !furnaceNearby(p)
+        if (p instanceof com.rlclones.clone.ClonePlayer hc && count(p, Items.FURNACE) == 0 && cobble(p) >= furnaceStone(p) && !furnaceNearby(p)
                 && com.rlclones.clone.Bases.get(hc.getServer()).nearest(hc.level().dimension(), hc.position(), 12) != null) {
             out.add(Items.FURNACE);
         }
@@ -1054,7 +1055,7 @@ public final class Crafting {
                 return r;
             }
         }
-        if (count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && !furnaceNearby(p)) {
+        if (count(p, Items.FURNACE) == 0 && cobble(p) >= furnaceStone(p) && !furnaceNearby(p)) {
             CraftingRecipe r = craftableItem(p, Items.FURNACE);
             if (r != null) {
                 return r;
@@ -1117,7 +1118,7 @@ public final class Crafting {
 
     /** No furnace anywhere near, the cobblestone for one (8) and something worth smelting in the bag. */
     public static boolean furnaceWanted(Player p) {
-        return count(p, Items.FURNACE) == 0 && cobble(p) >= 8 && (!furnaceNearby(p) || furnaceShort(p)) && !smeltables(p).isEmpty();
+        return count(p, Items.FURNACE) == 0 && cobble(p) >= furnaceStone(p) && (!furnaceNearby(p) || furnaceShort(p)) && !smeltables(p).isEmpty();
     }
 
     /** Can this pickaxe be made right now from what is in the bag (sticks, the head material, a table here or in the bag)? */
@@ -1144,6 +1145,11 @@ public final class Crafting {
         return wood >= need;
     }
 
+    /** The stone there must be for a furnace: far from home also that for three pickaxes. */
+    private static int furnaceStone(Player p) {
+        return Equipment.farAfield(p) ? 17 : 8;
+    }
+
     /** Planks, counting each log as four. */
     public static int woodUnits(Player p) {
         return countTag(p, ItemTags.PLANKS) + countTag(p, ItemTags.LOGS) * 4;
@@ -1159,11 +1165,15 @@ public final class Crafting {
         if (!table) {
             return null;
         }
+        if (Equipment.farAfield(p)) { // no furnace needed out there, and no axe, shovel or hoe: the stone is for pickaxes
+            return cobble(p) >= 3 && Equipment.wantsStonePickaxe(p) ? Items.STONE_PICKAXE
+                    : cobble(p) >= 2 && bestWeapon(p) < Equipment.attackDamage(new ItemStack(Items.STONE_SWORD)) - 0.01 ? Items.STONE_SWORD : null;
+        }
         if (tierOf(p, PickaxeItem.class) < 1 || count(p, Items.FURNACE) == 0 && !furnaceNearby(p) && cobble(p) < 12) {
             return null; // the stone pickaxe and the furnace come first (their cobblestone is not spent on the lesser tools)
         }
         int spare = cobble(p);
-        if (spare >= 3 && Equipment.wantsStonePickaxe(p) && (Progression.digWanted(p) || p.level().dimension() == net.minecraft.world.level.Level.NETHER)) {
+        if (spare >= 3 && Equipment.wantsStonePickaxe(p) && Progression.digWanted(p)) {
             return Items.STONE_PICKAXE; // the iron one is kept for what needs it
         }
         if (bestWeapon(p) < Equipment.attackDamage(new ItemStack(Items.STONE_SWORD)) - 0.01 && spare >= 2) {
@@ -1314,7 +1324,7 @@ public final class Crafting {
     }
 
     // Perception is per clone; the static planner only knows about stations the player can see right now.
-    private static boolean tableNearby(Player p) {
+    static boolean tableNearby(Player p) {
         return p instanceof com.rlclones.clone.ClonePlayer c
                 && c.controller().crafting().reachable(Senses.nearestBlock(c.controller().perception(), p, Perception.BlockKind.TABLE, 24)); // (a table no walk gets to is no table: another is made)
     }
