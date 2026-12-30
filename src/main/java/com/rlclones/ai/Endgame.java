@@ -117,7 +117,7 @@ public final class Endgame {
         int weapon = Equipment.bestWeaponSlot(self);
         int pick = level().dimension() == Level.NETHER ? 0 : enoughEyes(count(Items.ENDER_EYE)) || bases().endPortal != null ? 1 : 2; // (nothing there or on the way to the End needs iron: soak, they went home 500 blocks for it, and down for ore with fourteen eyes)
         boolean under = stage == Stage.STRONGHOLD || stage == Stage.FRAMES || stage == Stage.GO_END; // (no turning back for a few blocks: soak, they strolled about above the portal for 15000 ticks)
-        return Progression.pickLevel(self) < pick ? pick == 2 ? "an iron pickaxe" : "a pickaxe"
+        return Progression.pickLevel(self) < pick ? pick == 2 ? "an iron pickaxe" : "a pickaxe (wood " + Crafting.woodUnits(self) + ", stone " + count(Items.COBBLESTONE) + ")"
                 : self.getArmorValue() < 10 ? "armour (" + self.getArmorValue() + ")"
                 : weapon < 0 || Equipment.attackDamage(self.getInventory().getItem(weapon)) < 3.7 ? "a weapon" /* (an iron sword counts 3.8) */
                 : !under && FoodAid.foodItems(self) < 4 ? "food"
@@ -198,7 +198,10 @@ public final class Endgame {
         if (bases().endPortal != null) {
             return ready() && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(bases().endPortal)) < 3000 ? Stage.GO_END : Stage.NONE;
         }
-        boolean wood = Crafting.woodUnits(self) >= 12;
+        if (frame != null && eyes >= missing && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(frame)) < 100) {
+            return Stage.FRAMES; // with bare hands if need be (soak: the last pickaxe broke right above them, no wood, and it strolled about for 18000 ticks)
+        }
+        boolean wood = Crafting.woodUnits(self) >= woodWanted();
         if (eyes > 0 && surface() - self.getY() < 6 && (pick < 0 || (pick < 1 || !wood) && stage != Stage.STRONGHOLD && stage != Stage.FRAMES)) {
             return Stage.NONE; // a pickaxe first, and the wood for more: 1600 blocks, and forty of rock at the end (soak: dug by hand, 170 ticks a block)
         }
@@ -212,6 +215,16 @@ public final class Endgame {
             return Stage.NONE; // to be crafted
         }
         return ready() && wood && self.getHealth() >= self.getMaxHealth() * 0.8f && bases().nearestPortal(Level.OVERWORLD, self.position(), 800) != null ? Stage.GO_NETHER : Stage.NONE;
+    }
+
+    /** To set out with: a table and three pickaxes, for the 1600 blocks to a stronghold two more. */
+    private int woodWanted() {
+        return count(Items.ENDER_EYE) > 0 ? 24 : 12;
+    }
+
+    /** The eyes in the bag, and not the wood to set out with. */
+    public boolean shortOfWood() {
+        return stage == Stage.NONE && count(Items.ENDER_EYE) > 0 && Crafting.woodUnits(self) < woodWanted();
     }
 
     private int powder() {

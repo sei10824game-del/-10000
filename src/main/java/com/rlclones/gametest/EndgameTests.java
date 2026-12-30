@@ -871,6 +871,8 @@ public final class EndgameTests {
             c.controller().endgame().tick(h.getLevel().getGameTime()); // (it is on its way)
             bag.clearOrCountMatchingItems(s -> s.is(Items.ENDER_EYE), 2, bag);
             is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "two of them thrown");
+            bag.clearOrCountMatchingItems(s -> s.is(net.minecraft.tags.ItemTags.LOGS), 14, bag);
+            is.accept(com.rlclones.ai.Endgame.Stage.STRONGHOLD, "under way with little wood");
             var bases = com.rlclones.clone.Bases.get(h.getLevel().getServer());
             var portal = bases.endPortal;
             bag.clearContent();
@@ -889,7 +891,7 @@ public final class EndgameTests {
         kit(c);
         var bag = c.getInventory();
         bag.items.replaceAll(s -> s.getItem() instanceof net.minecraft.world.item.PickaxeItem || s.is(Items.CRAFTING_TABLE) || s.is(Items.COBBLESTONE) || s.is(Items.OAK_LOG) ? ItemStack.EMPTY : s);
-        bag.add(new ItemStack(Items.OAK_LOG, 3));
+        bag.add(new ItemStack(Items.OAK_LOG, 6));
         bag.add(new ItemStack(Items.COBBLESTONE, 9));
         bag.add(new ItemStack(Items.NETHERRACK, 64)); // (to build with)
         bag.add(new ItemStack(Items.ENDER_EYE, 13));
@@ -990,8 +992,10 @@ public final class EndgameTests {
             bag.add(new ItemStack(Items.ENDER_EYE, 16));
             BlockPos hold = over.findNearestMapStructure(net.minecraft.tags.StructureTags.EYE_OF_ENDER_LOCATED, BlockPos.ZERO, 100, false);
             land(c, over, hold.getX() + 350 + i * 8, hold.getZ() + 250);
-        } else if (stage.equals("trip")) { // the whole way there from home
-            bag.add(new ItemStack(Items.ENDER_EYE, 16));
+        } else if (stage.equals("trip")) { // the whole way there from home, with what they come back from the Nether with
+            bag.items.replaceAll(s -> s.is(Items.DIAMOND_PICKAXE) ? new ItemStack(Items.STONE_PICKAXE) : s);
+            bag.add(new ItemStack(Items.STONE_PICKAXE));
+            bag.add(new ItemStack(Items.ENDER_EYE, 13));
             land(c, over, i * 4, 40);
         } else if (stage.equals("end")) {
             bag.add(new ItemStack(Items.ARROW, 64));
@@ -1063,6 +1067,8 @@ public final class EndgameTests {
         var blows = new java.util.HashMap<ClonePlayer, java.util.ArrayDeque<String>>();
         var burnt = new java.util.HashMap<ClonePlayer, Long>();
         var dropped = new java.util.HashMap<ClonePlayer, Long>();
+        var bows = new java.util.HashMap<ClonePlayer, String>();
+        var shots = new java.util.HashMap<ClonePlayer, Integer>();
         com.rlclones.ai.Trek.trace = true;
         boolean rushed = CloneGameTests.soakLine("rushed") != null;
         h.startSequence().thenExecuteFor(ticks, () -> {
@@ -1091,6 +1097,17 @@ public final class EndgameTests {
                             c.controller().option(), c.controller().idleWhy, c.controller().endgame().report(), c.controller().endgame().trekPath());
                 } else if (c.onGround()) {
                     dropped.remove(c);
+                }
+                if (c.isAlive()) { // what became of its bow and arrows
+                    String bow = c.getInventory().items.stream().filter(s -> s.is(Items.BOW)).map(s -> s.getDamageValue() + "/384").findFirst().orElse(c.getOffhandItem().is(Items.BOW) ? "off hand" : "");
+                    int arrows = c.getInventory().countItem(Items.ARROW);
+                    String had = bows.put(c, bow);
+                    int before = shots.getOrDefault(c, arrows);
+                    shots.put(c, arrows);
+                    if (had != null && !had.isEmpty() && bow.isEmpty() || before - arrows > 8) {
+                        com.rlclones.RLClones.LOGGER.info("QUEST-BOW {} t={} bow {} -> {} arrows {} -> {} opt={} idle={} hand {} | {}", c.getGameProfile().getName(), h.getTick(), had, bow, before, arrows,
+                                c.controller().option(), c.controller().idleWhy, c.getMainHandItem(), c.controller().endgame().report());
+                    }
                 }
                 if (now < health[i] - 0.4f) {
                     var last = blows.computeIfAbsent(c, k -> new java.util.ArrayDeque<>());
