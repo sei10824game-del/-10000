@@ -2023,7 +2023,7 @@ public final class Motor {
             targetPitch = wantPitch;
         } else if (moveDir != null) {
             targetYaw = (float) Math.toDegrees(Mth.atan2(moveDir.z, moveDir.x)) - 90.0F;
-            targetPitch = stroke ? swimPitch() : 0f;
+            targetPitch = stroke ? swimPitch() : self.level().dimension() == net.minecraft.world.level.Level.OVERWORLD ? 0f : 12f; // (level, the look meets the eyes of every enderman more than eighteen blocks off: soak, all of those that came after us in the End)
         }
         float dyaw = Mth.clamp(Mth.wrapDegrees(targetYaw - yaw), -MAX_YAW_STEP, MAX_YAW_STEP);
         float dpitch = Mth.clamp(targetPitch - pitch, -MAX_PITCH_STEP, MAX_PITCH_STEP);

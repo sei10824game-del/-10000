@@ -1892,6 +1892,7 @@ public final class Endgame {
     private int draw;
 
     private boolean mending;
+    private boolean ashore;
     /** The crystal in hand and the ticks spent on it; those in cages, that no arrow gets at, are left. */
     @Nullable
     private EndCrystal aimed;
@@ -1920,6 +1921,10 @@ public final class Endgame {
         for (var cloud : level().getEntitiesOfClass(net.minecraft.world.entity.AreaEffectCloud.class, self.getBoundingBox().inflate(6), e -> true)) {
             if (Motor.horizontalDistance(cloud.position(), self.position()) < cloud.getRadius() + 1.5) {
                 note = "out of the dragon's breath";
+                if (stand != null && Motor.horizontalDistance(cloud.position(), Vec3.atBottomCenterOf(stand)) < cloud.getRadius() + 1.5) {
+                    stand = null; // (it lies there for half a minute: soak, in and out of it)
+                    stands++;
+                }
                 stopDrawing();
                 trek.reset();
                 motor.sprint(true);
@@ -1953,7 +1958,8 @@ public final class Endgame {
         mending = false;
         // the arrival platform hangs in the void: over to the island first
         double out = Math.sqrt(self.getX() * self.getX() + self.getZ() * self.getZ());
-        if (out > 60 || self.getY() < 55 && out > 20) {
+        ashore = self.getY() >= 55 && out <= (ashore ? 76 : 60) || out <= 20; // (the way round a tower leaves the sixty for a few steps: soak, to and fro there for thousands of ticks)
+        if (!ashore) {
             note = "over to the island";
             BlockPos to = BlockPos.containing(self.getX() * 54 / Math.max(1, out), 60, self.getZ() * 54 / Math.max(1, out));
             BlockPos top = level().getChunkSource().getChunkNow(to.getX() >> 4, to.getZ() >> 4) == null ? to : level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, to);
@@ -1964,7 +1970,9 @@ public final class Endgame {
             return true; // (the fight begins when somebody is seen on the island)
         }
         boolean bow = slotOf(Items.BOW) >= 0 && (count(Items.ARROW) > 0 || count(Items.SPECTRAL_ARROW) > 0);
-        if (dragon.getPhaseManager().getCurrentPhase().isSitting()) {
+        EndCrystal crystal = !bow ? null : standFor != null && standFor.isAlive() && !caged.contains(standFor.getUUID()) ? standFor
+                : nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70 && !caged.contains(e.getUUID())));
+        if (dragon.getPhaseManager().getCurrentPhase().isSitting() && (crystal == null || dragon.distanceTo(self) < 16)) { // (it is healed as long as there are crystals: no run across the island for that)
             note = "the dragon sits";
             EnderDragonPart part = null;
             for (EnderDragonPart e : dragon.getSubEntities()) {
@@ -1987,7 +1995,6 @@ public final class Endgame {
             motor.navigate(new Vec3(to.x, self.getY(), to.z), 1.5, true);
             return true;
         }
-        EndCrystal crystal = bow ? nearest(level().getEntitiesOfClass(EndCrystal.class, new AABB(-64, 0, -64, 64, 200, 64), e -> e.isAlive() && e.getY() > 70 && !caged.contains(e.getUUID()))) : null;
         if (crystal != null) {
             note = "a crystal at " + crystal.blockPosition().toShortString();
             aimedTicks = crystal == aimed ? aimedTicks + 1 : 0;
@@ -2012,12 +2019,12 @@ public final class Endgame {
             }
             if (stand == null) {
                 Vec3 off = self.position().subtract(crystal.position()).multiply(1, 0, 1).normalize().yRot(stands * 0.9f).scale(new double[]{26, 38, 18, 50}[stands % 4]);
-                if (stands == 0 && Motor.horizontalDistance(self.position(), crystal.position()) < 45) {
+                if (stands == 0 && out < 56 && Motor.horizontalDistance(self.position(), crystal.position()) < 45) {
                     stand = self.blockPosition();
                 } else {
                     BlockPos to = level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, BlockPos.containing(crystal.position().add(off)));
-                    if (to.getY() < 45 || to.getY() > 72) {
-                        stands++; // the void, or the top of another tower
+                    if (to.getY() < 45 || to.getY() > 72 || to.distSqr(new BlockPos(0, to.getY(), 0)) > 56 * 56) {
+                        stands++; // the void, the top of another tower, or the rim (soak: to it and back "over to the island" for 2000 ticks)
                         return true;
                     }
                     stand = to;
@@ -2150,7 +2157,10 @@ public final class Endgame {
         motor.stop();
         Equipment.select(self, slotOf(Items.BOW));
         boolean crystal = at instanceof EndCrystal;
-        var aim = self.controller().rangedBow().aim(at, 20, crystal && lob, now);
+        // iron bars all round it: no way in but from above between those of the lid, for a shot half drawn that comes down steeply (one in two hits, from 6 to 30 blocks off)
+        boolean cage = crystal && level().getBlockState(at.blockPosition().offset(2, 0, 0)).is(Blocks.IRON_BARS);
+        int pull = cage ? 15 : 20;
+        var aim = self.controller().rangedBow().aim(at, pull, cage || crystal && lob, now);
         if (aim == null && crystal) {
             blockedShots += 10;
             return true;
@@ -2167,8 +2177,10 @@ public final class Endgame {
         if (!self.isUsingItem()) {
             motor.useHeldItem(InteractionHand.MAIN_HAND);
             draw = 0;
-        } else if (++draw >= 22 && Math.abs(net.minecraft.util.Mth.wrapDegrees(self.getYRot() - aim.yaw())) < 2 && Math.abs(self.getXRot() - aim.pitch()) < 2) {
-            if (crystal && !self.controller().rangedBow().safe(at, 20)) {
+        } else if (cage && self.getTicksUsingItem() > pull) {
+            stopDrawing(); // (had not turned there in time: once more)
+        } else if ((cage ? self.getTicksUsingItem() == pull : ++draw >= 22) && Math.abs(net.minecraft.util.Mth.wrapDegrees(self.getYRot() - aim.yaw())) < 2 && Math.abs(self.getXRot() - aim.pitch()) < 2) {
+            if (crystal && !cage && !self.controller().rangedBow().safe(at, 20)) {
                 blockedShots++;
                 return true;
             }
