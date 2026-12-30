@@ -167,6 +167,9 @@ public final class Storage {
         List<Integer> out = new ArrayList<>();
         int weapon = Equipment.bestWeaponSlot(p);
         int ranged = Equipment.rangedSlot(p);
+        for (int i = 0; ranged < 0 && i < inv.items.size(); i++) {
+            ranged = Equipment.isLauncher(inv.items.get(i)) ? i : -1; // (no arrows just now: they come again, a bow does not)
+        }
         int[] bestTool = {-1, -1, -1, -1};
         int[] bestTier = {-1, -1, -1, -1};
         for (int i = 0; i < inv.items.size(); i++) {

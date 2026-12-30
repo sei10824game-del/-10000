@@ -550,6 +550,23 @@ public final class EndgameTests {
         });
     }
 
+    /** A bow burns, too, and is of no use without arrows: kept all the same. */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-trek")
+    public static void keepsItsBow(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        var bag = c.getInventory();
+        bag.clearContent();
+        bag.add(new ItemStack(Items.IRON_SWORD));
+        bag.add(new ItemStack(Items.BOW));
+        bag.add(new ItemStack(Items.RAW_COPPER, 2));
+        h.assertTrue(com.rlclones.ai.Crafting.fuelSlot(c) < 0, "burns slot " + com.rlclones.ai.Crafting.fuelSlot(c));
+        h.assertTrue(!com.rlclones.ai.Storage.unneededSlots(c).contains(1), "puts it away");
+        bag.add(new ItemStack(Items.COAL));
+        h.assertTrue(com.rlclones.ai.Crafting.fuelSlot(c) == 3, "coal it is");
+        finish(h, c);
+        h.succeed();
+    }
+
     /** A ghast's fireball comes at it: struck back, not caught with the shield. */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
     public static void strikesTheFireballBack(GameTestHelper h) {
