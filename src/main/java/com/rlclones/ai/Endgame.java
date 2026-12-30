@@ -478,17 +478,24 @@ public final class Endgame {
 
     /** Where to come up near {@code at}: the nearest column with no water on top (nothing is dug under a pond). */
     public BlockPos dryLand(BlockPos at) {
+        BlockPos best = column(at, false);
+        return best == null ? level().getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at) : best;
+    }
+
+    @Nullable
+    private BlockPos column(BlockPos at, boolean wet) {
         BlockPos best = null;
         for (int dx = -64; dx <= 64; dx += 4) {
             for (int dz = -64; dz <= 64; dz += 4) {
                 BlockPos p = at.offset(dx, 0, dz);
                 if ((best == null || p.distSqr(at) < best.atY(at.getY()).distSqr(at)) && level().hasChunkAt(p)) {
                     BlockPos top = level().getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p);
-                    best = level().getFluidState(top.below()).isEmpty() ? top : best;
+                    var fluid = level().getFluidState(top.below());
+                    best = (wet ? fluid.is(net.minecraft.tags.FluidTags.WATER) && fluid.isSource() : fluid.isEmpty()) ? top : best;
                 }
             }
         }
-        return best == null ? level().getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at) : best;
+        return best;
     }
 
     /** Up to the open sky, straight through the rock; and on to the trees, if it is for the wood of a pickaxe. */
@@ -528,6 +535,7 @@ public final class Endgame {
     private BlockPos pond;
     private boolean making;
     private BlockPos spot;
+    private int places;
     private BlockPos gravel;
     private long gravelAt;
     private long lavaAt;
@@ -577,13 +585,14 @@ public final class Endgame {
             return true;
         }
         if (portals.canBuild()) {
-            if (surface() - self.getY() > 1) {
+            if (surface() - self.getY() > (spot == null ? 1 : 6)) { // (once out, the way to the place may lead under a cliff)
+                spot = null;
                 return climb(now, "the portal");
             }
             if (portals.frame() != null) {
                 spot = portals.frame().offset(1, 0, -2);
             } else if (spot == null) {
-                spot = dryLand(self.blockPosition().relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 10));
+                spot = dryLand(self.blockPosition().relative(Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()), 10 + 12 * (places++ % 6)) /* (further off every time: on an islet the nearest dry land is the islet) */);
             }
             note = "looks for a place for the portal";
             if (trek.to(spot, 2) != Trek.Status.WORKING) {
@@ -623,16 +632,34 @@ public final class Endgame {
         if (left != null && now >= leftAt) {
             note = "back for the water at " + left.toShortString();
             Trek.Status st = trek.to(left, 1.5);
-            if (st == Trek.Status.WORKING) {
-                return true;
+            if (st != Trek.Status.WORKING) {
+                leftAt = now + 2400;
+                if (st == Trek.Status.ARRIVED) {
+                    making = true;
+                    self.controller().portals().scoop();
+                }
             }
-            leftAt = now + (st == Trek.Status.ARRIVED ? 100 : 2400);
+            return true;
         }
         if (surface() - self.getY() > 6 && !self.isInWater()) {
             return climb(now, "water");
         }
         if (pond == null) {
-            return rest(now, 600, "knows no water");
+            pond = column(self.blockPosition(), true);
+        }
+        if (pond == null) { // on over the land until there is some (soak: one with the diamond pickaxe strolled about for 25000 ticks)
+            if (dig == null) {
+                heading = heading == null ? Direction.Plane.HORIZONTAL.getRandomDirection(self.getRandom()) : heading;
+                dig = dryLand(self.blockPosition().relative(heading, 48));
+            }
+            note = "looks for water, to " + dig.toShortString();
+            Trek.Status st = trek.to(dig, 4);
+            if (st != Trek.Status.WORKING) {
+                dig = null;
+                heading = st == Trek.Status.ARRIVED ? heading : null;
+                trek.reset();
+            }
+            return true;
         }
         note = "to the water at " + pond.toShortString();
         if (trek.to(pond, 1.5) != Trek.Status.WORKING && !self.isInWater()) {

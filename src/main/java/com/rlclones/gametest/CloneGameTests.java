@@ -847,6 +847,24 @@ public final class CloneGameTests {
         h.succeed();
     }
 
+    /** Shut in under water with rock all round: water does not rise, so a hole in the roof is air (soak: three drowned in the same flooded cave, standing still). */
+    @GameTest(template = ARENA, timeoutTicks = 1000, batch = "r21air")
+    public static void digsIntoTheRoofForAir(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(4, 2, 4), new BlockPos(10, 8, 10))) {
+            h.setBlock(p, p.getY() < 4 && p.getX() > 5 && p.getX() < 9 && p.getZ() > 5 && p.getZ() < 9 ? Blocks.WATER : Blocks.STONE);
+        }
+        ClonePlayer c = clone(h, 7.5, 7.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.setAirSupply(160);
+        c.setAiEnabled(true);
+        h.runAfterDelay(900, () -> {
+            h.assertTrue(c.isAlive() && c.getAirSupply() > 0 && c.getHealth() > 8, "with air (" + c.getAirSupply() + ", health " + c.getHealth() + ")");
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** With a shield there is no need to run, and in a tunnel no room to: it is held up, and nothing of the blast comes through. */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "r21blast")
     public static void takesTheBlastOnTheShield(GameTestHelper h) {

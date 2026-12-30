@@ -1141,7 +1141,26 @@ public final class EndgameTests {
             }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(c.controller().portals().portalsBuilt > 0, c.controller().portals().debug + did);
+            h.assertTrue(c.controller().portals().portalsBuilt > 0, c.controller().portals().debug + " " + c.controller().endgame().report() + did);
+            finish(h, c);
+            CloneGameTests.clearBases(h);
+        });
+    }
+
+    /** An empty bucket, and no water it ever saw: off to look for some (soak: strolled about for 25000 ticks with the diamond pickaxe). */
+    @GameTest(template = ARENA, timeoutTicks = 6000, batch = "endgame-water")
+    public static void looksForWaterForThePortal(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
+        ClonePlayer c = corridor(h);
+        kit(c);
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.BUCKET), new ItemStack(Items.FLINT_AND_STEEL), new ItemStack(Items.COBBLESTONE, 64)}) {
+            c.getInventory().add(s);
+        }
+        BlockPos up = c.controller().endgame().dryLand(c.blockPosition());
+        c.teleportTo(up.getX() + 0.5, up.getY(), up.getZ() + 0.5);
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.WATER_BUCKET) > 0, "a bucket of water (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + up.toShortString() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
             CloneGameTests.clearBases(h);
         });

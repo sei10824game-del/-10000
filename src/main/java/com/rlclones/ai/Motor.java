@@ -1195,6 +1195,9 @@ public final class Motor {
     }
 
     public boolean mine(BlockPos pos) {
+        if (self.level().getGameTime() - roofAt <= 1 && roofAt != Long.MIN_VALUE) {
+            return false; // digging for air
+        }
         if (!com.rlclones.clone.CloneMobs.canUseHands(self)) {
             mineDebug = "no hands";
             return false;
@@ -1860,6 +1863,10 @@ public final class Motor {
     // Once an emergency pocket is found, stay there until the air reserve is restored.
     private boolean recoveringAirPocket;
 
+    /** When it last dug into the roof for air. */
+    private long roofAt = Long.MIN_VALUE;
+    private boolean roofStand;
+
     public int breathStepsTaken() {
         return breathSteps;
     }
@@ -1919,6 +1926,24 @@ public final class Motor {
         if (found == null) {
             if (airCell(up.above()) || openWater(up.above())) {
                 mine(up); // shut in under one layer (leaves, ice): through it
+            } else if (roofOnly(up) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+                // solid rock: water does not rise into a hole in the roof. From the ground, if the roof can be reached from there: afloat it takes five times as long
+                prepareAirRecovery();
+                moveDir = null;
+                BlockPos floor = self.blockPosition();
+                while (openWater(floor.below()) && up.getY() - floor.getY() < 5) {
+                    floor = floor.below();
+                }
+                boolean stand = up.getY() - floor.getY() < 5;
+                roofStand = stand;
+                if (stand && !self.onGround()) {
+                    self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
+                }
+                Equipment.select(self, Equipment.bestToolSlot(self, self.level().getBlockState(up)));
+                roofAt = Long.MIN_VALUE;
+                mine(up);
+                roofAt = self.level().getGameTime(); // (nothing else is dug meanwhile: the two took turns, and neither got anywhere)
+                return true;
             }
             return false;
         }
@@ -1941,6 +1966,19 @@ public final class Motor {
             sprint = true; // a gap only one block high: swimming lies flat, standing does not fit
         }
         breathSteps++;
+        return true;
+    }
+
+    /** Rock that stays where it is, with no water or lava beside it to run into the hole. */
+    private boolean roofOnly(BlockPos p) {
+        if (self.level().getBlockState(p).getBlock() instanceof net.minecraft.world.level.block.FallingBlock || self.level().getBlockState(p.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+            return false;
+        }
+        for (Direction d : Direction.values()) {
+            if (d != Direction.DOWN && !self.level().getFluidState(p.relative(d)).isEmpty()) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -2148,6 +2186,8 @@ public final class Motor {
                     strokeFrom = self.position();
                     strokeTicks = 0;
                 }
+            } else if (roofStand && roofAt == self.level().getGameTime()) {
+                jump = false; // (on its feet: afloat it takes five times as long)
             } else if (dive && (diveHard || !comingUp())) {
                 // sink on purpose (what holding the sneak key does for a player in water)
                 jump = false;
