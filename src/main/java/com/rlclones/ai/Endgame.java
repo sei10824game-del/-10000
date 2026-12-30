@@ -190,16 +190,16 @@ public final class Endgame {
         if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
             return dig; // (with the iron pickaxe made down there straight on to the diamonds, and to the lava)
         }
-        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.PORTAL || stage == Stage.UP) && surface() - self.getY() > (stage == Stage.UP ? 1 : 6) /* (out in the open: soak, left in a cave six below the grass, no pickaxe and no way on, for 30000 ticks) */ && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.PORTAL || stage == Stage.UP) && depth() > (stage == Stage.UP ? 1 : 6) /* (out in the open: soak, left in a cave six below the grass, no pickaxe and no way on, for 30000 ticks) */ && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
             return Stage.UP; // what is lacking is up there; and the shaft we came down by is no staircase
         }
         if (dig != Stage.NONE) {
             return Stage.NONE;
         }
-        if (self.controller().hungryNoFood() && surface() - self.getY() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+        if (self.controller().hungryNoFood() && depth() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
             return Stage.UP; // nothing to eat down here, stairs or no stairs (soak: starving in a cave under a lake for 60000 ticks)
         }
-        if (delved && pick < 0 && (eyes == 0 || surface() - self.getY() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
+        if (delved && pick < 0 && (eyes == 0 || depth() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
             return Stage.UP;
         }
         if (bases().endPortal != null) {
@@ -209,7 +209,7 @@ public final class Endgame {
             return Stage.FRAMES; // with bare hands if need be (soak: the last pickaxe broke right above them, no wood, and it strolled about for 18000 ticks)
         }
         boolean wood = Crafting.woodUnits(self) >= woodWanted();
-        if (eyes > 0 && surface() - self.getY() < 6 && (pick < 0 || (pick < 1 || !wood) && stage != Stage.STRONGHOLD && stage != Stage.FRAMES)) {
+        if (eyes > 0 && depth() < 6 && (pick < 0 || (pick < 1 || !wood) && stage != Stage.STRONGHOLD && stage != Stage.FRAMES)) {
             return Stage.NONE; // a pickaxe first, and the wood for more: 1600 blocks, and forty of rock at the end (soak: dug by hand, 170 ticks a block)
         }
         if (frame != null && eyes >= missing) {
@@ -458,8 +458,23 @@ public final class Endgame {
         return FoodAid.foodItems(self) == 0 || blocks() < 16 || Crafting.woodUnits(self) + count(Items.STICK) / 2 < 2;
     }
 
-    private int surface() {
-        return level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, self.getBlockX(), self.getBlockZ());
+    /** How far below the open: under the edge of a cliff it is out already, with one hole in the roof (a shaft of its own) it is not. */
+    public double depth() {
+        int least = surface(0, 0);
+        int next = Integer.MAX_VALUE;
+        int lowest = Integer.MAX_VALUE;
+        if (least - self.getY() > 1) {
+            for (int i = 0; i < 9; i++) {
+                int h = i == 4 ? Integer.MAX_VALUE : surface(i % 3 * 3 - 3, i / 3 * 3 - 3);
+                next = Math.min(next, Math.max(h, lowest));
+                lowest = Math.min(lowest, h);
+            }
+        }
+        return Math.min(least, next) - self.getY();
+    }
+
+    private int surface(int dx, int dz) {
+        return level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, self.getBlockX() + dx, self.getBlockZ() + dz);
     }
 
     /** Where it last felled a tree: there are others about. */
@@ -482,7 +497,7 @@ public final class Endgame {
         if (trees != null && Motor.horizontalDistance(self.position(), Vec3.atCenterOf(trees)) < 20) {
             trees = null; // none left here
         }
-        return trees != null || surface() - self.getY() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true);
+        return trees != null || depth() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true);
     }
 
     /** Where to come up near {@code at}: the nearest column with no water on top (nothing is dug under a pond). */
@@ -509,7 +524,7 @@ public final class Endgame {
 
     /** Up to the open sky, straight through the rock; and on to the trees, if it is for the wood of a pickaxe. */
     private boolean upTick(long now) {
-        double under = surface() - self.getY();
+        double under = depth();
         below = under > 1 && (below || trees == null || stageTicks <= 1); // (once out in the open the way to the trees may lead through a cave)
         if (!below && (trees != null || under <= 1)) {
             note = "to the trees";
@@ -594,7 +609,7 @@ public final class Endgame {
             return true;
         }
         if (portals.canBuild()) {
-            if (surface() - self.getY() > (spot == null ? 1 : 6)) { // (once out, the way to the place may lead under a cliff)
+            if (depth() > (spot == null ? 1 : 6)) { // (once out, the way to the place may lead under a cliff)
                 spot = null;
                 return climb(now, "the portal");
             }
@@ -653,7 +668,7 @@ public final class Endgame {
             }
             return true;
         }
-        if (surface() - self.getY() > 6 && !self.isInWater()) {
+        if (depth() > 6 && !self.isInWater()) {
             return climb(now, "water");
         }
         if (pond == null) {
@@ -717,7 +732,7 @@ public final class Endgame {
         for (ItemStack s : self.getInventory().items) {
             planks += s.is(net.minecraft.tags.ItemTags.LOGS) ? 4 * s.getCount() : s.is(net.minecraft.tags.ItemTags.PLANKS) ? s.getCount() : 0;
         }
-        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 12 || planks < DIG_WOOD && surface() - self.getY() < 6 && Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32) ? "wood" : "";
+        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 12 || planks < DIG_WOOD && depth() < 6 && Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32) ? "wood" : "";
     }
 
     /** Down in one go, then a tunnel straight on; what is looked for is dug out wherever it is in sight, iron and coal also when they lie by the way. */

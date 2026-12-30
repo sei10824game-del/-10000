@@ -1186,6 +1186,27 @@ public final class EndgameTests {
         });
     }
 
+    /** Under the edge of a cliff it is out in the open; further in, and at the bottom of its own shaft's tunnel, it is not (soak: in and out under the edge for thousands of ticks, "up" and "to the water"). */
+    @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-depth")
+    public static void knowsWhenItIsOut(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        BlockPos at = c.controller().endgame().dryLand(c.blockPosition()).above(40);
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-8, -1, -8), at.offset(8, 12, 8))) {
+            h.getLevel().setBlockAndUpdate(p, (p.getY() < at.getY() || p.getY() == at.getY() + 12 && p.getX() > at.getX() && !p.equals(at.offset(6, 12, 3)) ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+        }
+        double[] depth = new double[3];
+        for (int i = 0; i < 3; i++) {
+            c.teleportTo(at.getX() + i * 3 - 1.5 + (i > 0 ? 1 : 0), at.getY(), at.getZ() + 0.5);
+            depth[i] = c.controller().endgame().depth();
+        }
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-8, -1, -8), at.offset(8, 12, 8))) {
+            h.getLevel().setBlockAndUpdate(p, Blocks.AIR.defaultBlockState());
+        }
+        h.assertTrue(depth[0] <= 1 && depth[1] <= 1 && depth[2] > 6, "out, out under the edge, and in: " + java.util.Arrays.toString(depth));
+        finish(h, c);
+        h.succeed();
+    }
+
     /** Starving in a cave, no pickaxe, no staircase known: up into the open by hand, on dry land. */
     @GameTest(template = ARENA, timeoutTicks = 5000, batch = "endgame-hungry")
     public static void starvingItComesUp(GameTestHelper h) {
