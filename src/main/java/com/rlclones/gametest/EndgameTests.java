@@ -1262,6 +1262,37 @@ public final class EndgameTests {
         h.succeed();
     }
 
+    /** The first night, out of doors with nothing on: into the ground with a lid on it, and out again in the morning. */
+    @GameTest(template = ARENA, timeoutTicks = 3000, batch = "endgame-night")
+    public static void sitsOutTheNightInAHole(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
+        ClonePlayer c = corridor(h);
+        var level = h.getLevel();
+        long before = level.getDayTime();
+        level.setDayTime(before - before % 24000L + 14000L);
+        BlockPos at = c.controller().endgame().dryLand(c.blockPosition());
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-6, -6, -6), at.offset(6, 6, 6))) {
+            level.setBlockAndUpdate(p, (p.getY() < at.getY() ? Blocks.DIRT : Blocks.AIR).defaultBlockState());
+        }
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.BREAD, 4));
+        c.teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        c.setAiEnabled(true);
+        boolean[] hid = {false};
+        h.succeedWhen(() -> {
+            BlockPos feet = c.blockPosition();
+            if (!hid[0] && h.getTick() > 600) {
+                h.assertTrue(feet.getY() == at.getY() - 3 && level.getBlockState(feet.above(2)).is(Blocks.DIRT) && c.controller().endgame().holdsGround(),
+                        "three down with a lid on (" + feet.getY() + " of " + at.getY() + ", " + level.getBlockState(feet.above(2)) + ", " + c.controller().option() + " " + c.controller().endgame().report() + ")");
+                hid[0] = true;
+                level.setDayTime(before - before % 24000L + 24500L);
+            }
+            h.assertTrue(hid[0] && feet.getY() >= at.getY() - 1 && c.isAlive(), "out again by day (" + feet.getY() + " of " + at.getY() + ", " + c.controller().option() + " " + c.controller().idleWhy + ")");
+            level.setDayTime(before);
+            finish(h, c);
+        });
+    }
+
     /** Starving in a cave, no pickaxe, no staircase known: up into the open by hand, on dry land. */
     @GameTest(template = ARENA, timeoutTicks = 5000, batch = "endgame-hungry")
     public static void starvingItComesUp(GameTestHelper h) {
@@ -1312,6 +1343,10 @@ public final class EndgameTests {
                 new ItemStack(Items.GOLDEN_BOOTS), new ItemStack(Items.BOW), new ItemStack(Items.ARROW, 64), new ItemStack(Items.ARROW, 64), new ItemStack(Items.COOKED_BEEF, 48), new ItemStack(Items.COBBLESTONE, 64), new ItemStack(Items.COBBLESTONE, 64),
                 new ItemStack(Items.CRAFTING_TABLE), new ItemStack(Items.TORCH, 32), new ItemStack(Items.OAK_LOG, 16)}) {
             inv.add(s);
+        }
+        if (CloneGameTests.soakLine("nobow") != null) { // (as they come from nothing: no bow, and a stone axe)
+            inv.clearOrCountMatchingItems(s -> s.is(Items.BOW) || s.is(Items.ARROW) || s.is(Items.DIAMOND_SWORD), -1, inv);
+            inv.add(new ItemStack(Items.STONE_AXE));
         }
         c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
     }

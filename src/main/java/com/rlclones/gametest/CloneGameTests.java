@@ -865,6 +865,25 @@ public final class CloneGameTests {
         });
     }
 
+    /** The only way to the air is at the height of its feet: lying flat, it goes through there (soak: stood before it until it was drowned). */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "r21air")
+    public static void swimsOutThroughAGapAtItsFeet(GameTestHelper h) {
+        clearBases(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(2, 2, 4), new BlockPos(13, 9, 10))) {
+            boolean room = p.getY() < 5 && p.getX() > 3 && p.getX() < 7 && p.getZ() > 5 && p.getZ() < 9;
+            boolean gap = p.getY() == 2 && p.getX() >= 7 && p.getX() < 12 && p.getZ() == 7;
+            boolean pocket = p.getY() > 2 && p.getY() < 6 && p.getX() > 9 && p.getX() < 12 && p.getZ() == 7;
+            h.setBlock(p, room || gap ? Blocks.WATER : pocket ? Blocks.AIR : Blocks.STONE);
+        }
+        ClonePlayer c = clone(h, 5.5, 7.5, 0f, false);
+        c.setAirSupply(100);
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(h.relativeVec(c.position()).x > 9.5 && c.getAirSupply() > 0 && c.isAlive(), "at the air on the other side (" + h.relativeVec(c.position()) + ", air " + c.getAirSupply() + ", health " + c.getHealth() + ", " + c.getPose() + ")");
+            finish(h, c);
+        });
+    }
+
     /** The same with a rock hanging over its head, and water beside that: to the next piece of roof that will hold. */
     @GameTest(template = ARENA, timeoutTicks = 1000, batch = "r21air")
     public static void findsARoofToDigInto(GameTestHelper h) {

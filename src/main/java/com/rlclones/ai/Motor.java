@@ -1969,21 +1969,26 @@ public final class Motor {
             }
         }
         BlockPos step = found;
-        while (!from.get(step).equals(head)) {
-            step = from.get(step);
+        BlockPos aside = null; // (the first one that is not straight above or below us)
+        for (BlockPos p = found; !p.equals(head); p = from.get(p)) {
+            step = p;
+            aside = p.getX() != head.getX() || p.getZ() != head.getZ() ? p : aside;
         }
         recoveringAirPocket = true;
         prepareAirRecovery();
         Vec3 to = Vec3.atCenterOf(step).subtract(self.getEyePosition()); // (the way is one for the head: with the middle of the body led along it, the head hung on a cell above)
-        Vec3 flat = new Vec3(to.x, 0, to.z);
+        boolean lie = step.getY() < head.getY() && step.getY() >= self.getBlockY() && aside != null && !self.isVisuallySwimming(); // (the way out is at the height of our feet: lying flat, or it stood there until it was drowned)
+        Vec3 flat = lie ? Vec3.atCenterOf(aside).subtract(self.position()).multiply(1, 0, 1) : new Vec3(to.x, 0, to.z);
         moveDir = flat.lengthSqr() > 0.01 ? flat.scale(Math.min(3.0, 1.0 / flat.length())) : null; // (right under a hole one block wide: 0.2 off the middle does not fit)
         if (to.y > 0.3) {
             jump = true;
             self.setDeltaMovement(self.getDeltaMovement().add(0, 0.04, 0));
         } else if (to.y < -0.3) {
-            self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));
+            dive = diveHard = true; // (with the jump key held, as it is when the air runs out, it hung there)
+        } else if (self.isVisuallySwimming()) {
+            self.setDeltaMovement(self.getDeltaMovement().add(0, to.y * 0.1, 0)); // (four hundredths too low it lay before a gap, held by the step under it)
         }
-        if (step.getY() == head.getY() && !openWater(step.below())) {
+        if (lie || step.getY() == head.getY() && !openWater(step.below())) {
             sprint = true; // a gap only one block high: swimming lies flat, standing does not fit
         }
         breathSteps++;

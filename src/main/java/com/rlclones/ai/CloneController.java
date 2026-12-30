@@ -3505,6 +3505,9 @@ public final class CloneController {
         if (option == Option.FLEE || option == Option.QUEST && endgame.holdsGround()) {
             return false;
         }
+        if (endgame.holdsGround()) {
+            return true; // (night has fallen: the wood can wait)
+        }
         for (Perception.Seen s : perception.visible()) {
             if (s.entity instanceof Mob m && Senses.isHostileTo(m, self) && Senses.gap(self, m) < 8
                     && (m.getTarget() == self || Senses.isWindingUp(m))) {

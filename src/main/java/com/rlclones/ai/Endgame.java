@@ -391,6 +391,9 @@ public final class Endgame {
         if (needsCover()) {
             return coverTick(now);
         }
+        if (nightOut()) {
+            return holeTick(now);
+        }
         if (passesBy() && self.onGround() && ward()) {
             return true;
         }
@@ -1093,14 +1096,24 @@ public final class Endgame {
     private boolean held;
 
     private boolean holds() {
-        return needsCover() || passesBy() || underWay() && !atThroat().isEmpty() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (post != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48 && slotOf(Items.BOW) >= 0;
+        return needsCover() || nightOut() || passesBy() || underWay() && !atThroat().isEmpty() || underWay() && trek.onEdge() /* (who charges at somebody from a bridge ends in the lava) */ || stage == Stage.DRAGON || stage == Stage.PEARLS && (post != null || hunted()) || stage == Stage.RODS && spawner != null && !swordTurn() && self.blockPosition().distSqr(spawner) < 48 * 48;
     }
 
-    /** Out of arrows, and only one or two of them about: out with the sword, as the usual fight does it. */
-    private boolean swordTurn() {
-        return count(Items.ARROW) == 0 && self.getHealth() >= self.getMaxHealth() * (nest == null ? 0.6f : 0.85f)
-                && level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive).size() <= 2;
+    /** A bow, and something to shoot with it (arrows picked up without one are none). */
+    private boolean shoots() {
+        return slotOf(Items.BOW) >= 0 && count(Items.ARROW) > 0;
     }
+
+    /** Nothing to shoot with, and no more than two of them about for each of us here: out with the sword, as the usual fight does it, till it hurts (soak: ten sat walled in side by side, each waiting for two or less). */
+    private boolean swordTurn() {
+        if (shoots() || self.getHealth() < self.getMaxHealth() * (sword || nest == null ? 0.5f : 0.85f)) {
+            return sword = false;
+        }
+        int us = 1 + (int) party().stream().filter(c -> c != self && c.isAlive() && c.distanceTo(self) < 16 && c.getHealth() >= c.getMaxHealth() * 0.5f).count();
+        return sword = level().getEntitiesOfClass(Blaze.class, self.getBoundingBox().inflate(16), Entity::isAlive).size() <= 2 * us;
+    }
+
+    private boolean sword;
 
     public boolean onBrink() {
         return stage != Stage.NONE && trek.beside();
@@ -1323,9 +1336,9 @@ public final class Endgame {
             return true;
         }
         quiet = 0;
-        dry = count(Items.ARROW) == 0 && slotOf(Items.BOW) >= 0 ? dry + 1 : 0;
+        dry = shoots() ? 0 : dry + 1;
         note = "fights " + foe.getType().toShortString() + " " + (int) foe.distanceTo(self) + " away, arrows " + count(Items.ARROW);
-        if (motor.withinReach(foe) && vain < 100 || slotOf(Items.BOW) < 0 || count(Items.ARROW) == 0) {
+        if (motor.withinReach(foe) && vain < 100 || !shoots()) {
             if (motor.withinReach(foe) && ++vain >= 40 && openUp(vain)) {
                 return true; // (its head shows over the wall, and that is all we can do to it)
             }
@@ -1420,6 +1433,76 @@ public final class Endgame {
             stopDrawing();
             eat();
             centre();
+        }
+        return true;
+    }
+
+    /** Where it sits out this night. */
+    @Nullable
+    private BlockPos hole;
+    private int holeTicks;
+    private int noHole;
+
+    /**
+     * Dark, out of doors, and next to nothing on: three blocks down into the ground and a lid on it till morning, as anybody does the first nights
+     * (soak: 25 of the 26 that died above ground died at night, all but two with hardly any armour). Not with a player about to go along with, nor at home.
+     */
+    private boolean nightOut() {
+        long time = level().getDayTime() % 24000L;
+        boolean waited = hole != null && (time > 23200 || time < 2000) // (not up into the arms of those who stand round it: the sun sees to most of them)
+                && !level().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, self.getBoundingBox().inflate(12), Entity::isAlive).isEmpty();
+        if ((time < 13000 || time > 23200) && !waited || level().dimension() != Level.OVERWORLD || self.getArmorValue() >= 8 || digging(stage) || self.isCreative()
+                || self.getFoodData().getFoodLevel() < 5 && self.controller().hungryNoFood()) {
+            hole = null;
+            return false;
+        }
+        if (hole != null) {
+            return true;
+        }
+        if (self.tickCount < noHole || !self.onGround() || self.isInWater()) {
+            return false;
+        }
+        noHole = self.tickCount + 20;
+        BlockPos at = self.blockPosition();
+        if (depth() > 3 || !after(12, e -> true).isEmpty() || !Config.get(Config.ALLOW_BLOCK_BREAKING, true) || !Config.get(Config.ALLOW_BLOCK_PLACING, true)
+                || bases().nearest(level().dimension(), self.position(), 24) != null
+                || level().players().stream().anyMatch(p -> !(p instanceof ClonePlayer) && !p.isSpectator() && p.distanceToSqr(self) < 48 * 48)) {
+            return false;
+        }
+        for (int i = 1; i <= 4; i++) {
+            BlockState b = level().getBlockState(at.below(i));
+            if (!b.isCollisionShapeFullBlock(level(), at.below(i)) || b.hasBlockEntity() || b.getDestroySpeed(level(), at.below(i)) < 0) {
+                return false;
+            }
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+                if (!level().getFluidState(at.below(i).relative(d)).isEmpty()) {
+                    return false;
+                }
+            }
+        }
+        holeTicks = 0;
+        hole = at.below(3);
+        return true;
+    }
+
+    private boolean holeTick(long now) {
+        note = "sits out the night in a hole";
+        BlockPos feet = self.blockPosition();
+        if (feet.getY() > hole.getY() || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(hole)) > 1) {
+            if (++holeTicks > 1200 || trek.to(hole, 0.6) == Trek.Status.FAILED) {
+                hole = null;
+                noHole = self.tickCount + 1200;
+            }
+            return true;
+        }
+        motor.stop();
+        BlockPos lid = feet.above(2);
+        int slot = Equipment.pillarBlockSlot(self);
+        if (slot >= 0 && level().getBlockState(lid).canBeReplaced()) {
+            Equipment.select(self, slot);
+            motor.placeBlockAt(lid);
+        } else {
+            eat();
         }
         return true;
     }
