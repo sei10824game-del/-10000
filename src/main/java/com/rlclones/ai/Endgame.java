@@ -186,6 +186,7 @@ public final class Endgame {
         }
         Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 && (self.getArmorValue() >= 10 || Progression.ironShort(self) == 0) /* (the armour first: with nothing on they do not live to see the diamonds) */ ? Stage.DIAMONDS
                 : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && ironShort() > 0 ? Stage.IRON : pick >= 3 && noPortal() ? Stage.PORTAL : Stage.NONE;
+        digNext = dig != Stage.NONE;
         if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
             return dig; // (with the iron pickaxe made down there straight on to the diamonds, and to the lava)
         }
@@ -194,6 +195,9 @@ public final class Endgame {
         }
         if (dig != Stage.NONE) {
             return Stage.NONE;
+        }
+        if (self.controller().hungryNoFood() && surface() - self.getY() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+            return Stage.UP; // nothing to eat down here, stairs or no stairs (soak: starving in a cave under a lake for 60000 ticks)
         }
         if (delved && pick < 0 && (eyes == 0 || surface() - self.getY() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
             return Stage.UP;
@@ -227,8 +231,13 @@ public final class Endgame {
 
     /** The eyes in the bag, and not the wood to set out with. */
     public boolean shortOfWood() {
-        return stage == Stage.NONE && count(Items.ENDER_EYE) > 0 && Crafting.woodUnits(self) < woodWanted();
+        return stage == Stage.NONE && (count(Items.ENDER_EYE) > 0 && Crafting.woodUnits(self) < woodWanted() || digNext && Crafting.woodUnits(self) < DIG_WOOD);
     }
+
+    /** Taken down for a long dig, if there are trees about: four times in five it came up again for the wood of the next pickaxe, ten minutes there and back. */
+    private static final int DIG_WOOD = 32;
+    /** It would be down there, if it had all it takes. */
+    private boolean digNext;
 
     private int powder() {
         return count(Items.BLAZE_POWDER) + 2 * count(Items.BLAZE_ROD);
@@ -603,6 +612,9 @@ public final class Endgame {
             return true;
         }
         if (count(Items.OBSIDIAN) < 10) {
+            if (forging || !Crafting.hasBucket(self)) {
+                return digTick(now, true); // the bucket first (soak: 40000 ticks in a pond with thirty pieces of iron and none)
+            }
             if (count(Items.WATER_BUCKET) == 0) {
                 return waterTick(now);
             }
@@ -705,7 +717,7 @@ public final class Endgame {
         for (ItemStack s : self.getInventory().items) {
             planks += s.is(net.minecraft.tags.ItemTags.LOGS) ? 4 * s.getCount() : s.is(net.minecraft.tags.ItemTags.PLANKS) ? s.getCount() : 0;
         }
-        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 12 ? "wood" : "";
+        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) < 3 ? "food" : blocks() < 16 ? "blocks" : planks < 12 || planks < DIG_WOOD && surface() - self.getY() < 6 && Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32) ? "wood" : "";
     }
 
     /** Down in one go, then a tunnel straight on; what is looked for is dug out wherever it is in sight, iron and coal also when they lie by the way. */

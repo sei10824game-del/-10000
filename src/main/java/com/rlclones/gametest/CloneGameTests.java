@@ -8581,6 +8581,10 @@ public final class CloneGameTests {
             h.assertTrue(b.controller().itemAid().given >= 1, "the friend brought it (" + b.controller().itemAid().state() + " " + b.controller().optionLog + ")");
             a.setAiEnabled(true); // (the friend, off to its next job, may shove it away from the gift: awake, it goes back for it)
             h.assertTrue(a.getInventory().countItem(Items.IRON_PICKAXE) >= 1, "and the digger holds the iron pickaxe now (" + a.distanceTo(b) + " from the friend, " + a.controller().optionLog + ")");
+            a.getInventory().clearContent(); // handed back: not to and fro for ever
+            b.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+            b.controller().itemAid().onChat(a, "DIGGING 1", h.getLevel().getGameTime());
+            h.assertFalse(b.controller().itemAid().canHelp(), "but not again at once");
             finish(h, a, b);
         });
     }

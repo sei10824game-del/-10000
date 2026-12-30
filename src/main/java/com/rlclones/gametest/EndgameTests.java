@@ -1113,6 +1113,26 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(11, 7, 7), 1.5);
     }
 
+    /** The same in a flooded cave, three wide and full to the roof but for a hand's breadth at one side (soak: four stuck in such places until they drowned). */
+    @GameTest(template = ARENA, timeoutTicks = 2400, batch = "endgame-trek")
+    public static void digsOnFromAFloodedCave(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 4; z <= 10; z++) {
+                for (int y = 1; y <= 9; y++) {
+                    boolean cave = Math.abs(x - 6) <= 1 && Math.abs(z - 7) <= 1 && y >= 2 && y <= 6;
+                    h.setBlock(new BlockPos(x, y, z), cave && (y < 6 || x > 5) ? Blocks.WATER : cave || x >= 11 && z == 7 && y >= 2 && y <= 3 ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
+        Vec3 at = h.absoluteVec(new Vec3(5.5, 4.5, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        trek(h, c, new BlockPos(12, 2, 7), 1.5, 8);
+    }
+
     /** Deep down with the diamond pickaxe and no portal known: obsidian from the lava, a flint from the gravel, the lighter made, up, and the frame put up and lit. */
     @GameTest(template = ARENA, timeoutTicks = 12000, batch = "endgame-portal")
     public static void makesAPortalOfItsOwn(GameTestHelper h) {
@@ -1163,6 +1183,28 @@ public final class EndgameTests {
             h.assertTrue(c.getInventory().countItem(Items.WATER_BUCKET) > 0, "a bucket of water (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + up.toShortString() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
             CloneGameTests.clearBases(h);
+        });
+    }
+
+    /** Starving in a cave, no pickaxe, no staircase known: up into the open by hand, on dry land. */
+    @GameTest(template = ARENA, timeoutTicks = 5000, batch = "endgame-hungry")
+    public static void starvingItComesUp(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
+        ClonePlayer c = corridor(h);
+        BlockPos at = c.controller().endgame().dryLand(c.blockPosition()).below(12);
+        for (BlockPos p : BlockPos.betweenClosed(at.offset(-3, -1, -3), at.offset(3, 3, 3))) {
+            boolean in = Math.abs(p.getX() - at.getX()) < 3 && Math.abs(p.getZ() - at.getZ()) < 3 && p.getY() >= at.getY() && p.getY() < at.getY() + 3;
+            h.getLevel().setBlockAndUpdate(p, (in ? Blocks.AIR : Blocks.STONE).defaultBlockState());
+        }
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
+        c.teleportTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+        c.getFoodData().setFoodLevel(3);
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && c.getY() > at.getY() + 10, "out in the open (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + at.toShortString() + ", food "
+                    + c.getFoodData().getFoodLevel() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
         });
     }
 

@@ -1940,16 +1940,17 @@ public final class Motor {
                 return false;
             }
             found = roof.below();
-            if (horizontalDistance(self.position(), Vec3.atCenterOf(roof)) < 0.7) {
+            Vec3 off = Vec3.atCenterOf(roof).subtract(self.position()).multiply(1, 0, 1);
+            if (off.length() < 1.2) {
                 up = roof;
                 // solid rock: water does not rise into a hole in the roof. From the ground, if the roof can be reached from there: afloat it takes five times as long
                 prepareAirRecovery();
-                moveDir = null;
+                moveDir = off.length() > 0.2 ? off.scale(Math.min(3.0, 1.0 / off.length())) : null; // (digging all the while: "there" and "not quite there" took turns in the current)
                 BlockPos floor = self.blockPosition();
-                while (openWater(floor.below()) && up.getY() - floor.getY() < 5) {
+                while (openWater(floor.below()) && up.getY() - floor.getY() < 6) {
                     floor = floor.below();
                 }
-                boolean stand = up.getY() - floor.getY() < 5;
+                boolean stand = up.getY() - floor.getY() < 6;
                 roofStand = stand;
                 if (stand && !self.onGround()) {
                     self.setDeltaMovement(self.getDeltaMovement().add(0, -0.04, 0));

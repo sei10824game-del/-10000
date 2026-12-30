@@ -53,6 +53,8 @@ public final class ItemAid {
     private final Map<String, Long> coming = new HashMap<>();
     /** R-27: asks that come from a digger's "DIGGING tier" line and our better pickaxe: the only one we have may go. */
     private final java.util.Set<Ask> offered = new java.util.HashSet<>();
+    /** When we last offered a digger our pickaxe. */
+    private final java.util.Map<UUID, Long> lentTo = new java.util.HashMap<>();
     @Nullable
     private Ask helping;
     private int ticks;
@@ -208,7 +210,9 @@ public final class ItemAid {
                 best = pi;
             }
         }
-        if (best != null) {
+        Long before = lentTo.get(digger.getUUID());
+        if (best != null && (before == null || now - before > 6000)) { // (soak: two passed their only one to and fro, from one's hand into the other's, until one had starved)
+            lentTo.put(digger.getUUID(), now);
             Ask a = new Ask(digger.getUUID(), digger.getGameProfile().getName(), key(best), 1, now);
             asks.removeIf(x -> x.from.equals(a.from) && x.item.equals(a.item));
             asks.add(a);

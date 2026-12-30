@@ -1861,7 +1861,7 @@ public final class CloneController {
         return !self.isCreative() && FoodAid.foodItems(self) < 2 && self.getFoodData().getFoodLevel() < 10;
     }
 
-    private boolean hungryNoFood() {
+    boolean hungryNoFood() {
         return !self.isCreative() && self.getFoodData().getFoodLevel() < (wounded(0.5f) ? 18 : Caution.level(Caution.HUNGER, now()) >= 1 ? 11 : 8) && FoodAid.foodItems(self) == 0 && !Senses.hasFood(self);
     }
 
@@ -2877,7 +2877,7 @@ public final class CloneController {
         if ((mask & Option.QUEST.bit()) != 0 && (mask & Option.CRAFT.bit()) != 0 && endgame.stage() != Endgame.Stage.NONE && endgame.toCraft(now)) {
             return Option.CRAFT; // (on the way to the stronghold too)
         }
-        if ((mask & Option.QUEST.bit()) != 0 && (self.level().dimension() != net.minecraft.world.level.Level.OVERWORLD || !hungryNoFood() && endgame.digs())) {
+        if ((mask & Option.QUEST.bit()) != 0 && (self.level().dimension() != net.minecraft.world.level.Level.OVERWORLD || (!hungryNoFood() || endgame.stage() == Endgame.Stage.UP) && endgame.digs())) {
             return Option.QUEST; // in the Nether or the End there is one thing to do, and nothing of the rest (wood, fields, the way up to the sky)
         }
         // hungry with nothing to eat, far under the open sky (a staircase's underground world has nothing to eat): up, to the food above
