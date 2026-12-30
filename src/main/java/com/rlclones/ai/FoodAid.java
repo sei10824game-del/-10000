@@ -45,6 +45,8 @@ public final class FoodAid {
     @Nullable
     private Ask helping;
     private long lastAsk = -100000;
+    /** The first cry since it last had something. */
+    private long criedAt = -1;
     private int ticks;
 
     public int asked;
@@ -99,13 +101,31 @@ public final class FoodAid {
         return foodItems(self) - RESERVE;
     }
 
+    /** A friend is on the way with food (or, asked a moment ago, may still be setting out): who walks off now is not found by them. */
+    public boolean helpComes(long now) {
+        boolean orMay = self.getFoodData().getFoodLevel() <= 6 && (criedAt < 0 || now - criedAt < 300);
+        for (var p : self.serverLevel().players()) {
+            if (p != self && p instanceof ClonePlayer c && c.controller() != null && c.distanceToSqr(self) < 64 * 64) {
+                Ask a = c.controller().option() == com.rlclones.ai.strategy.Option.FEED ? c.controller().foodAid().helping : null;
+                if (orMay || a != null && a.from.equals(self.getUUID())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     // ------------------------------------------------------------------ asking
 
     /** Every second: starving with no food at all - ask the others (at most once a minute). */
     public void tick(long now) {
+        if (criedAt >= 0 && (self.getFoodData().getFoodLevel() > 6 || foodItems(self) > 0)) {
+            criedAt = -1;
+        }
         if (self.getFoodData().getFoodLevel() <= 6 && foodItems(self) == 0 && !Senses.hasFood(self) && now - lastAsk > 1200 && !self.isCreative()) {
             com.rlclones.ai.civilization.CivicWork.post(self, com.rlclones.ai.civilization.WorkBoard.FOOD, 4);
             lastAsk = now;
+            criedAt = criedAt < 0 ? now : criedAt;
             asked++;
             int x = Mth.floor(self.getX());
             int y = Mth.floor(self.getY());

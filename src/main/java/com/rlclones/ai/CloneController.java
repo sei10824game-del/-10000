@@ -831,7 +831,8 @@ public final class CloneController {
         boolean quietMeal = option == Option.EAT && self.isUsingItem() && self.getUseItem().isEdible()
                 && !threatened && !escaping;
         boolean cloudBusy = !escaping && effects.tick(now, threatened); // effects on us learned; bad lingering clouds left
-        boolean itemBusy = by("buriedReflex", buriedReflex(now) || webReflex(now) || doorBreath.tick(now) || pits.tick(now, option) || (!quietMeal && persona.tick(now, option, threatened)) || cloudBusy || tellReflex(now) || consumables.tick(now, threatened, option == Option.FIGHT ? target : null));
+        boolean itemBusy = by("blast", blastReflex(now)) /* (first: a boat, a perch or a clean-up while the fuse burnt was half of the deaths by creeper) */
+                || by("buriedReflex", buriedReflex(now) || webReflex(now) || doorBreath.tick(now) || pits.tick(now, option) || (!quietMeal && persona.tick(now, option, threatened)) || cloudBusy || tellReflex(now) || consumables.tick(now, threatened, option == Option.FIGHT ? target : null));
         if (!itemBusy && !escaping && option != Option.FIGHT) itemBusy = by("sizeTactics", sizeTactics.recover(now));
         if (!itemBusy && !escaping && option != Option.FIGHT && option != Option.FLEE && !threatened) itemBusy = by("tunnelBarricade", tunnelBarricade.recover(now));
         if (!itemBusy && !escaping && option == Option.FIGHT) itemBusy = by("anchorAttack", anchorAttack.tick(target, now));
@@ -959,8 +960,6 @@ public final class CloneController {
                     consumables.pearlOutOfPit();
                 }
             }
-        } else if (blastReflex(now)) {
-            idleWhy = "blast";
         } else if (scatterReflex(now)) {
             idleWhy = "scatter";
         } else if (repairTreads(now)) {
@@ -5054,6 +5053,9 @@ public final class CloneController {
 
     private boolean runFlee(long now) {
         boolean disarmed = Senses.weaknessDisarmed(self);
+        if (endgame.holdsGround()) {
+            return true; // (behind walls of its own instead)
+        }
         if (weaknessRetreat && !disarmed) {
             // Reassess the situation as soon as the debuff ends or a weapon becomes available.
             motor.stop();
@@ -5383,7 +5385,7 @@ public final class CloneController {
             self.stopUsingItem();
         }
         if (fuse == null || fuse.distanceTo(self) >= 9) {
-            blastTurn = 0;
+            blastWay = null;
             return false;
         }
         if (fuse.distanceTo(self) < 6 && Equipment.hasShield(self)) { // nothing of the blast comes through it; a tunnel leaves nowhere to run
@@ -5400,18 +5402,37 @@ public final class CloneController {
         Vec3 away = self.position().subtract(fuse.position());
         away = new Vec3(away.x, 0, away.z);
         away = away.lengthSqr() < 1e-6 ? self.getLookAngle().scale(-1) : away.normalize();
-        if (motor.stuckCount() > 2) {
-            blastTurn = blastTurn == 0 ? (self.getRandom().nextBoolean() ? 1 : -1) : -blastTurn; // a wall that way: sideways
+        if (blastWay == null || motor.stuckCount() > 2 || Motor.horizontalDistance(self.position(), blastWay) < 1.5) {
+            blastWay = wayFromBlast(fuse.position(), away);
         }
-        if (blastTurn != 0) {
-            away = new Vec3(-away.z * blastTurn, 0, away.x * blastTurn);
-        }
-        motor.navigate(self.position().add(away.scale(10)), 1.5, true);
+        motor.navigate(blastWay, 1, true);
         blastRuns++;
         return true;
     }
 
-    private int blastTurn;
+    /** Where one is furthest from it by the time it goes off: straight away from it, or to a side if there is a slope or a corner that way (a second and a half is no time to find out). */
+    private Vec3 wayFromBlast(Vec3 fuse, Vec3 away) {
+        Vec3 best = self.position().add(away.scale(10));
+        double far = 0;
+        for (int turn : new int[]{0, 1, -1, 2, -2, 3, -3}) {
+            var path = motor.pathTowards(self.position().add(away.yRot(turn * Mth.PI / 4).scale(9)));
+            if (path == null || path.getNodeCount() == 0) {
+                continue;
+            }
+            double d = Math.sqrt(path.getNode(Math.min(path.getNodeCount() - 1, 7)).asBlockPos().distToCenterSqr(fuse));
+            if (d > far + 0.5) {
+                far = d;
+                best = Vec3.atBottomCenterOf(path.getNode(path.getNodeCount() - 1).asBlockPos());
+            }
+            if (d > 8) {
+                break;
+            }
+        }
+        return best;
+    }
+
+    @Nullable
+    private Vec3 blastWay;
     private boolean blastShield;
     /** Ticks spent running from a lit fuse (diagnostics, tests). */
     public int blastRuns;

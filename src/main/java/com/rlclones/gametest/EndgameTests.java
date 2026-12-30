@@ -119,6 +119,26 @@ public final class EndgameTests {
         trek(h, c, new BlockPos(13, 7, 7), 1);
     }
 
+    /** In the middle of three cells of lava, near the edge of its own: out on that side, not across the whole of it. */
+    @GameTest(template = ARENA, timeoutTicks = 300, batch = "endgame-lavafall")
+    public static void leavesLavaByTheNearBank(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int z = 3; z <= 11; z++) {
+            for (int x = 5; x <= 9; x++) {
+                h.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+                h.setBlock(new BlockPos(x, 1, z), x >= 6 && x <= 8 ? Blocks.LAVA : Blocks.STONE);
+            }
+        }
+        Vec3 in = h.absoluteVec(new Vec3(7.85, 1.2, 7.5));
+        c.teleportTo(in.x, in.y, in.z);
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && h.getTick() > 20 && !c.isInLava(), "out of the lava at " + h.relativeVec(c.position()) + ", health " + c.getHealth());
+            h.assertTrue(h.relativeVec(c.position()).x > 8, "on the near side: " + h.relativeVec(c.position()));
+            finish(h, c);
+        });
+    }
+
     /** Off the middle of its cell, with a block beside the next one: round the corner of it, not against it. */
     @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
     public static void slipsPastTheCornerOfABlock(GameTestHelper h) {
@@ -1186,6 +1206,36 @@ public final class EndgameTests {
         });
     }
 
+    /** Shot at and badly hurt, with blocks and bread: a cell of its own, and a meal in it, instead of running with its back to the bow. */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "endgame-cell")
+    public static void healsBehindItsOwnWalls(GameTestHelper h) {
+        CloneGameTests.clearBases(h);
+        ClonePlayer c = corridor(h);
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_SWORD), new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.COBBLESTONE, 32), new ItemStack(Items.BREAD, 6)}) {
+            c.getInventory().add(s);
+        }
+        c.setHealth(8);
+        c.getFoodData().setFoodLevel(14);
+        c.setAiEnabled(true);
+        var archer = h.spawn(net.minecraft.world.entity.EntityType.SKELETON, new Vec3(12.5, 2, 7.5));
+        archer.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        archer.setTarget(c);
+        var did = new StringBuilder();
+        boolean[] cell = {false};
+        h.onEachTick(() -> {
+            cell[0] |= c.controller().endgame().report().contains("four walls");
+            if (h.getTick() % 40 == 0 && h.getTick() < 700) {
+                did.append(" | ").append(h.getTick()).append(' ').append(c.controller().option()).append(' ').append(c.controller().idleWhy).append(String.format(" hp %.0f", c.getHealth())).append(archer.getTarget() == c ? " aimed" : "").append(' ').append(c.controller().endgame().holdsGround());
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && cell[0] && c.getHealth() >= 17, "healed in a cell (" + cell[0] + ", health " + c.getHealth() + ")" + did);
+            archer.discard();
+            finish(h, c);
+        });
+    }
+
     /** Under the edge of a cliff it is out in the open; further in, and at the bottom of its own shaft's tunnel, it is not (soak: in and out under the edge for thousands of ticks, "up" and "to the water"). */
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "endgame-depth")
     public static void knowsWhenItIsOut(GameTestHelper h) {
@@ -1193,6 +1243,11 @@ public final class EndgameTests {
         BlockPos at = c.controller().endgame().dryLand(c.blockPosition()).above(40);
         for (BlockPos p : BlockPos.betweenClosed(at.offset(-8, -1, -8), at.offset(8, 12, 8))) {
             h.getLevel().setBlockAndUpdate(p, (p.getY() < at.getY() || p.getY() == at.getY() + 12 && p.getX() > at.getX() && !p.equals(at.offset(6, 12, 3)) ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+        }
+        for (int y = 0; y <= 12; y++) { // a steep slope three steps from where it is furthest in: no way out for that
+            for (int dz = -3; dz <= 3; dz += 3) {
+                h.getLevel().setBlockAndUpdate(at.offset(2, y, dz), (y < 5 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+            }
         }
         double[] depth = new double[3];
         for (int i = 0; i < 3; i++) {
@@ -1202,7 +1257,7 @@ public final class EndgameTests {
         for (BlockPos p : BlockPos.betweenClosed(at.offset(-8, -1, -8), at.offset(8, 12, 8))) {
             h.getLevel().setBlockAndUpdate(p, Blocks.AIR.defaultBlockState());
         }
-        h.assertTrue(depth[0] <= 1 && depth[1] <= 1 && depth[2] > 6, "out, out under the edge, and in: " + java.util.Arrays.toString(depth));
+        h.assertTrue(depth[0] <= 1 && depth[1] <= 1 && depth[2] > 10, "out, out under the edge, and in: " + java.util.Arrays.toString(depth));
         finish(h, c);
         h.succeed();
     }
@@ -1223,7 +1278,7 @@ public final class EndgameTests {
         c.getFoodData().setFoodLevel(3);
         c.setAiEnabled(true);
         h.succeedWhen(() -> {
-            h.assertTrue(c.isAlive() && c.getY() > at.getY() + 10, "out in the open (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + at.toShortString() + ", food "
+            h.assertTrue(c.isAlive() && h.getLevel().canSeeSky(c.blockPosition().above()) && !c.blockPosition().closerThan(at, 5), "out in the open (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + at.toShortString() + ", food "
                     + c.getFoodData().getFoodLevel() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
@@ -1286,8 +1341,10 @@ public final class EndgameTests {
             over.setDayTime(14000);
             land(c, over, 103000 + i % 8 * 150, 100000 + i / 8 * 150);
             BlockPos far = over.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.blockPosition().offset(i % 2 == 0 ? 14 : 0, 0, i % 2 == 0 ? 0 : 14));
-            var archer = (net.minecraft.world.entity.Mob) net.minecraft.world.entity.EntityType.SKELETON.spawn(over, far, net.minecraft.world.entity.MobSpawnType.COMMAND);
-            archer.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+            var archer = (net.minecraft.world.entity.Mob) (CloneGameTests.soakLine("creeper") != null ? net.minecraft.world.entity.EntityType.CREEPER : net.minecraft.world.entity.EntityType.SKELETON).spawn(over, far, net.minecraft.world.entity.MobSpawnType.COMMAND);
+            if (archer instanceof net.minecraft.world.entity.monster.RangedAttackMob) {
+                archer.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+            }
             archer.setPersistenceRequired();
             archer.setTarget(c);
         } else if (stage.equals("scratch")) {

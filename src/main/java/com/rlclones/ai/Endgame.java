@@ -141,7 +141,7 @@ public final class Endgame {
     }
 
     private boolean canHeal() {
-        return self.getFoodData().getFoodLevel() >= 18 || Equipment.bestFoodSlot(self) >= 0;
+        return self.getFoodData().getFoodLevel() >= 18 || Equipment.bestFoodSlot(self) >= 0 || FoodAid.goodFood(self.getOffhandItem()) /* (where it goes for a fight) */;
     }
 
     /** Out of what a stay in the Nether lives on: home while it can. */
@@ -196,7 +196,7 @@ public final class Endgame {
         if (dig != Stage.NONE) {
             return Stage.NONE;
         }
-        if (self.controller().hungryNoFood() && depth() > (stage == Stage.UP ? 1 : 6) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+        if (self.controller().hungryNoFood() && depth() > (stage == Stage.UP ? 1 : 6) && !self.controller().foodAid().helpComes(self.level().getGameTime()) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
             return Stage.UP; // nothing to eat down here, stairs or no stairs (soak: starving in a cave under a lake for 60000 ticks)
         }
         if (delved && pick < 0 && (eyes == 0 || depth() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
@@ -470,7 +470,7 @@ public final class Endgame {
                 lowest = Math.min(lowest, h);
             }
         }
-        return Math.min(least, next) - self.getY();
+        return next - self.getY() <= 2 ? 0 : least - self.getY(); // (in a cave behind a steep slope it is as deep as the rock over its head)
     }
 
     private int surface(int dx, int dz) {
@@ -1382,6 +1382,16 @@ public final class Endgame {
 
     /** Badly hurt with somebody after us on the way through the Nether: walled in where we stand until it is healed, as anybody would. */
     private boolean needsCover() {
+        if (level().dimension() == Level.OVERWORLD && post == null) {
+            // shot at and badly hurt: a cell against the arrows, and a meal in it (soak: they ran, and got the rest of them in the back). Not with a creeper about
+            float left = self.getHealth() / self.getMaxHealth();
+            if (left >= (covered ? 0.9f : 0.5f) || !canHeal() || !covered && (blocks() < 10 || !self.onGround()) || !Config.get(Config.ALLOW_BLOCK_PLACING, true)) {
+                return covered = false;
+            }
+            var foes = after(16, e -> true);
+            return covered ? covered = foes.stream().noneMatch(e -> e instanceof net.minecraft.world.entity.monster.Creeper)
+                    : !foes.isEmpty() && foes.stream().allMatch(e -> e instanceof net.minecraft.world.entity.monster.RangedAttackMob && e.distanceTo(self) > 3);
+        }
         if (level().dimension() != Level.NETHER || stage == Stage.RODS || post != null || !underWay()) {
             return covered = false;
         }
@@ -2384,15 +2394,20 @@ public final class Endgame {
     /** A bite, so that wounds close (they do from eighteen on). */
     private boolean eat() {
         int food = Equipment.bestFoodSlot(self);
-        if (food < 0 || self.getFoodData().getFoodLevel() > (self.getHealth() < self.getMaxHealth() * 0.5f && self.getFoodData().getSaturationLevel() <= 0 ? 19 : 17)) { // (the food has to last)
+        boolean left = food < 0 && FoodAid.goodFood(self.getOffhandItem());
+        if (food < 0 && !left || self.getFoodData().getFoodLevel() > (self.getHealth() < self.getMaxHealth() * 0.5f && self.getFoodData().getSaturationLevel() <= 0 ? 19 : 17)) { // (the food has to last)
             return false;
         }
         if (self.isUsingItem() && !self.getUseItem().isEdible()) {
             self.stopUsingItem(); // (the shield)
         }
         if (!self.isUsingItem()) {
-            Equipment.select(self, food);
-            motor.useHeldItem(InteractionHand.MAIN_HAND);
+            if (left) {
+                motor.useHeldItem(InteractionHand.OFF_HAND);
+            } else {
+                Equipment.select(self, food);
+                motor.useHeldItem(InteractionHand.MAIN_HAND);
+            }
         }
         return true;
     }

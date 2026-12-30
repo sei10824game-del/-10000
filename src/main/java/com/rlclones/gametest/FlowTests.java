@@ -555,7 +555,7 @@ public final class FlowTests {
         h.runAfterDelay(75, () -> {
             h.assertTrue(!falls.hasPickUpDelay(), "can be picked up by now");
             h.assertTrue(falls.getY() < high.getY() - 1, "still hangs at " + falls.getY());
-            h.assertTrue(floats.isInWater() && floats.getY() > high.getY() + 0.05, "the water does not lift it: " + floats.getY());
+            h.assertTrue(level.getFluidState(floats.blockPosition()).is(net.minecraft.tags.FluidTags.WATER) /* (it bobs: "in water" is not said while it is up) */ && floats.getY() > high.getY() + 0.05, "the water does not lift it: " + floats.getY());
             falls.discard();
             floats.discard();
             level.setBlockAndUpdate(high.offset(-2, 0, -2), Blocks.AIR.defaultBlockState());

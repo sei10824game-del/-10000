@@ -804,6 +804,12 @@ public final class Motor {
         return stuckCount;
     }
 
+    /** The way towards {@code goal}, as far as it goes. */
+    @javax.annotation.Nullable
+    public Path pathTowards(Vec3 goal) {
+        return computePath(goal, 0.5);
+    }
+
     /** A walkable path to {@code goal} (null if there is none that gets there). */
     @javax.annotation.Nullable
     public Path pathTo(Vec3 goal) {

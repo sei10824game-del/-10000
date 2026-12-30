@@ -920,6 +920,29 @@ public final class CloneGameTests {
         });
     }
 
+    /** In a corner of the rock: out along the wall, not into the corner, while the fuse burns. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "fusewall")
+    public static void runsAlongTheRockFromALitCreeper(GameTestHelper h) {
+        clearBases(h);
+        for (int z = 0; z <= 15; z++) {
+            for (int x = 0; x <= 15; x++) {
+                for (int y = 2; y <= 6 && (x <= 3 || z >= 12); y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.STONE);
+                }
+            }
+        }
+        ClonePlayer c = clone(h, 4.5, 11.5, 0f, false);
+        c.setAiEnabled(true);
+        var creeper = h.spawn(net.minecraft.world.entity.EntityType.CREEPER, new net.minecraft.world.phys.Vec3(6.7, 2, 10.5));
+        creeper.setNoAi(true);
+        creeper.ignite();
+        h.succeedWhen(() -> {
+            h.assertTrue(!creeper.isAlive(), "the creeper goes off");
+            h.assertTrue(c.isAlive() && c.distanceTo(creeper) > 4.5, "and it is well away by then (" + c.distanceTo(creeper) + " at " + h.relativeVec(c.position()) + ")");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 100, batch = "clonemobs")
     public static void aHelmetKeepsTheSunOffASunSensitiveBody(GameTestHelper h) {
         var body = com.rlclones.clone.CloneMobs.summon(null, h.getLevel(), net.minecraft.world.entity.EntityType.ZOMBIE, h.absoluteVec(new net.minecraft.world.phys.Vec3(4.5, 2, 4.5)));

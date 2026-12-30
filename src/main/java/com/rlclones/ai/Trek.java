@@ -200,20 +200,29 @@ public final class Trek {
         back.put(feet, feet);
         queue.add(feet);
         BlockPos bank = null;
-        while (bank == null && !queue.isEmpty() && back.size() < 600) {
+        Vec3 off = self.position().subtract(Vec3.atBottomCenterOf(feet));
+        Direction[] nearest = LEVEL_FIRST.clone(); // (of two banks as far off the one on our side of the cell: a cell is 25 ticks in it, and two of them the end)
+        java.util.Arrays.sort(nearest, 0, 4, java.util.Comparator.comparingDouble(d -> -off.x * d.getStepX() - off.z * d.getStepZ()));
+        BlockPos chosen = self.tickCount - burntAt < 20 ? shore : null; // (and kept to: at the edge of a cell it went to and fro until it was dead)
+        burntAt = self.tickCount;
+        search:
+        while (!queue.isEmpty() && back.size() < 600) {
             BlockPos at = queue.poll();
-            for (Direction d : LEVEL_FIRST) {
+            for (Direction d : nearest) {
                 BlockPos p = at.relative(d);
                 if (!level.getBlockState(p).getCollisionShape(level, p).isEmpty() || !level.getBlockState(p.above()).getCollisionShape(level, p.above()).isEmpty() || back.putIfAbsent(p, at) != null) {
                     continue;
                 }
                 queue.add(p);
                 if (open(level.getBlockState(p), p) && open(level.getBlockState(p.above()), p.above()) && level.getBlockState(p.below()).blocksMotion()) {
-                    bank = p;
-                    break;
+                    bank = bank == null || p.equals(chosen) ? p : bank;
+                    if (chosen == null || p.equals(chosen)) {
+                        break search;
+                    }
                 }
             }
         }
+        shore = bank;
         BlockPos to = from == null ? feet : from;
         for (BlockPos p = bank; p != null && !p.equals(feet); p = back.get(p)) {
             if (p.getX() != feet.getX() || p.getZ() != feet.getZ()) {
@@ -226,6 +235,10 @@ public final class Trek {
             motor.jump(); // (not on the level in a fall of lava: that is swimming up it, 130 ticks until it was dead)
         }
     }
+
+    @Nullable
+    private BlockPos shore;
+    private int burntAt = -1000;
 
     private static final Direction[] LEVEL_FIRST = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.UP, Direction.DOWN};
 
