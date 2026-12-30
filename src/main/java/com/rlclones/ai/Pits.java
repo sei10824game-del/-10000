@@ -89,6 +89,10 @@ public final class Pits {
             stage = Stage.NONE;
             return false;
         }
+        if (option == com.rlclones.ai.strategy.Option.FIGHT || option == com.rlclones.ai.strategy.Option.FLEE) {
+            stage = Stage.NONE; // the hands are needed (soak: a spider in the hole it was covering bit it eleven times, to death, and it went on laying blocks)
+            return false;
+        }
         if (stage == Stage.NONE) {
             if (now < cooldownUntil || !self.onGround() || (now + self.getId()) % 10 != 0) {
                 return false;

@@ -700,6 +700,10 @@ public final class Crafting {
             out.removeIf(it -> it == Items.SHIELD || it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.IRON
                     || it instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.IRON);
         }
+        if (Progression.ironNeed(p) > 0) {
+            // soak: of sixteen with nothing on, hoes, shovels and axes of iron for one suit of armour; those of stone do
+            out.removeIf(it -> it instanceof TieredItem t && t.getTier() == Tiers.IRON && !(it instanceof PickaxeItem) && !(it instanceof SwordItem));
+        }
         out.removeIf(it -> it instanceof TieredItem && !(it instanceof PickaxeItem) && countFresh(p, it) >= 1 || it instanceof PickaxeItem && countFresh(p, it) >= 2); // (one of a tool is enough: a bag full of wooden hoes is no help)
         out.removeIf(item->deferEarlyTool(p,item));
         return out;
@@ -781,7 +785,7 @@ public final class Crafting {
             return countTag(self, ItemTags.PLANKS) < 6 && countTag(self, ItemTags.LOGS) == 0;
         }
         if (h.is(Items.IRON_INGOT) || h.is(Items.GOLD_INGOT)) {
-            return h.getCount() < 6;
+            return h.getCount() < 6 || h.is(Items.IRON_INGOT) && Progression.ironNeed(self) > 0; // (soak: minecarts, and nobody with armour on)
         }
         return false;
     }

@@ -71,7 +71,11 @@ public final class Trek {
         digCosts.defaultReturnValue(-1);
     }
 
+    /** How often it was carried off its way since it last got nearer. */
+    private int pushed;
+
     public void reset() {
+        pushed = 0;
         goal = null;
         steps.clear();
         avoid.clear();
@@ -128,6 +132,7 @@ public final class Trek {
             if (left < best - 4) {
                 best = left;
                 fails = 0;
+                pushed = 0;
             }
             return Status.WORKING;
         }
@@ -152,7 +157,13 @@ public final class Trek {
         if ((self.onGround() || self.isInWater()) && !feet.equals(from) && !above && feet.distManhattan(next) > 3) {
             trouble = "off the way " + from.toShortString() + " -> " + next.toShortString() + " at " + feet.toShortString() + around(feet);
             steps.clear(); // pushed off the way
-            return Status.WORKING;
+            if (++pushed < 4) {
+                return Status.WORKING;
+            }
+            pushed = 0;
+            avoid.add(from.asLong());
+            avoid.add(next.asLong()); // again and again: a current (soak: at the same step for 130000 ticks)
+            return ++fails >= 6 ? Status.FAILED : Status.WORKING;
         }
         for (Direction d : Direction.Plane.HORIZONTAL) { // lava on its way to us: a block into it before it is here
             for (int y = 0; y < 2; y++) {
@@ -272,6 +283,9 @@ public final class Trek {
     }
 
     private String around(BlockPos p) {
+        if (level == null) {
+            return ""; // (has not walked anywhere yet)
+        }
         StringBuilder sb = new StringBuilder(" near:");
         for (BlockPos q : BlockPos.betweenClosed(p.offset(-1, -1, -1), p.offset(1, 2, 1))) {
             BlockState st = level.getBlockState(q);

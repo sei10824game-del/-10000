@@ -154,6 +154,8 @@ public final class CloneController {
     private int unknownHurts;
     private long lastEnvHurt = -100000;
     private BlockPos cleanTarget;
+    /** Harmful blocks it could not get at (soak: found again twenty ticks after giving up, for 25000 ticks, and nothing else got done). */
+    private final java.util.Set<BlockPos> notToClean = new java.util.HashSet<>();
     private int cleanTicks;
     private long cleanWindowStart;
     private int cleanedInWindow;
@@ -1670,7 +1672,7 @@ public final class CloneController {
                 continue;
             }
             double d = e.getKey().distToCenterSqr(self.position());
-            if (d < bestD && !self.level().getBlockState(e.getKey()).is(net.minecraft.tags.BlockTags.CAMPFIRES) // (a campfire is a tool: left standing, like a furnace)
+            if (d < bestD && !notToClean.contains(e.getKey()) && !self.level().getBlockState(e.getKey()).is(net.minecraft.tags.BlockTags.CAMPFIRES) // (a campfire is a tool: left standing, like a furnace)
                     && brain().isHarmful(Perception.blockId(self.level().getBlockState(e.getKey()))) && safeToRemove(e.getKey())) {
                 bestD = d;
                 best = e.getKey();
@@ -1711,6 +1713,10 @@ public final class CloneController {
         }
         if (++cleanTicks > 400 || hostileWithin(6, now())) {
             cleanLog(cleanTicks > 400 ? "timeout" : "hostile");
+            if (cleanTicks > 400) {
+                notToClean.add(cleanTarget);
+                cleanedInWindow = 16; // (a cave full of dripstone: not one after the other)
+            }
             perception.forgetBlock(cleanTarget);
             cleanTarget = null;
             motor.resetMining();
@@ -1722,6 +1728,7 @@ public final class CloneController {
             motor.navigate(motor.approachPoint(cleanTarget), 1.5, false);
             if (motor.stuckCount() > 6) {
                 cleanLog("stuck");
+                notToClean.add(cleanTarget);
                 perception.forgetBlock(cleanTarget);
                 cleanTarget = null;
             }
@@ -1852,7 +1859,7 @@ public final class CloneController {
     }
 
     private boolean hungryNoFood() {
-        return !self.isCreative() && self.getFoodData().getFoodLevel() < (Caution.level(Caution.HUNGER, now()) >= 1 ? 11 : 8) && FoodAid.foodItems(self) == 0 && !Senses.hasFood(self);
+        return !self.isCreative() && self.getFoodData().getFoodLevel() < (wounded(0.5f) ? 18 : Caution.level(Caution.HUNGER, now()) >= 1 ? 11 : 8) && FoodAid.foodItems(self) == 0 && !Senses.hasFood(self);
     }
 
     /** Iron / diamonds are still to be found, there is depth left to dig for them, and the last digs did not all get nowhere. */
@@ -3458,8 +3465,13 @@ public final class CloneController {
         return all < 30 ? 0 : n; // (only in a real crowd: with a dozen about nobody is held back from digging - the soak got no iron when they were)
     }
 
+    /** Hurt, and too hungry for wounds to close by themselves (they do from eighteen on). */
+    private boolean wounded(float share) {
+        return self.getHealth() < self.getMaxHealth() * share && self.getFoodData().getFoodLevel() < 18;
+    }
+
     private boolean hungerReflex() {
-        return !self.isCreative() && self.getFoodData().getFoodLevel() <= 6 && !self.isUsingItem()
+        return !self.isCreative() && (self.getFoodData().getFoodLevel() <= 6 || wounded(0.7f) /* (soak: about with two hearts and meat in the bag for 25000 ticks, until the next arrow) */) && !self.isUsingItem()
                 && (Equipment.bestFoodSlot(self) >= 0 || FoodAid.goodFood(self.getOffhandItem()) && !Equipment.keepForFurnace(self, self.getOffhandItem())); // (the off hand is where the food at the ready is kept)
     }
 

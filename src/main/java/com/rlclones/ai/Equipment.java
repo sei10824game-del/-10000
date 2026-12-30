@@ -456,7 +456,7 @@ public final class Equipment {
 
     /** Raw and the gauge not nearly empty: keep it for the furnace. */
     public static boolean keepForFurnace(Player p, ItemStack s) {
-        return RAW.contains(s.getItem()) && p.getFoodData().getFoodLevel() > 2 && p.level().dimension() == net.minecraft.world.level.Level.OVERWORLD; // (no furnace is near in the Nether)
+        return RAW.contains(s.getItem()) && p.getFoodData().getFoodLevel() > 2 && p.getHealth() >= p.getMaxHealth() * 0.5f /* (badly hurt: as it is) */ && p.level().dimension() == net.minecraft.world.level.Level.OVERWORLD; // (no furnace is near in the Nether)
     }
 
     public static int bestFoodSlot(Player p) {

@@ -114,6 +114,10 @@ public class ClonePlayer extends ServerPlayer {
      */
     @Override
     public void travel(Vec3 input) {
+        if (waiting) {
+            setDeltaMovement(Vec3.ZERO); // as a human's client does it. (Next to a chunk that is not there water does not carry: they sank and drowned)
+            return;
+        }
         Vec3 v = getDeltaMovement();
         boolean still = input.x == 0 && input.y == 0 && input.z == 0 && v.x == 0 && v.z == 0 && v.y <= 0 && v.y > -0.1 && !jumping && onGround() && fallDistance == 0
                 && !isPassenger() && !getAbilities().flying && !isFallFlying() && !isNoGravity() && !phasing && mainSupportingBlockPos.isPresent();
@@ -129,6 +133,8 @@ public class ClonePlayer extends ServerPlayer {
     /** Chunks around this clone kept alive while it stands in one, -1 = in none (CloneTicketMixin). */
     public int chunkTicket = -1;
 
+    /** The land around is still being made. */
+    private boolean waiting;
     private long madeAround;
     private net.minecraft.world.level.Level madeIn;
 
@@ -190,10 +196,12 @@ public class ClonePlayer extends ServerPlayer {
         super.tick();
         if (this.isAlive() && !this.isRemoved()) {
             try {
-                if (aiEnabled && !landIsThere()) {
+                waiting = aiEnabled && !landIsThere();
+                if (waiting) {
                     this.zza = 0;
                     this.xxa = 0;
-                    this.setJumping(isInWater() || isInLava()); // (it can take half a minute: head above water)
+                    this.setJumping(false);
+                    this.setAirSupply(getMaxAirSupply()); // (it can take half a minute)
                 } else if (aiEnabled) {
                     controller.tick();
                 } else {

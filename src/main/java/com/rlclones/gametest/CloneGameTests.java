@@ -8583,6 +8583,21 @@ public final class CloneGameTests {
         });
     }
 
+    /** Something bites while it lays the cover: its hands are free for the fight at once. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "r11pit")
+    public static void leavesTheHoleBeForAFight(GameTestHelper h) {
+        clearBases(h);
+        baseAt(h, new BlockPos(2, 2, 2));
+        ClonePlayer c = onAPitEdge(h, true);
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 8));
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().pits().tick(h.getLevel().getGameTime(), null), "begins to cover the hole");
+            h.assertTrue(!c.controller().pits().tick(h.getLevel().getGameTime(), com.rlclones.ai.strategy.Option.FIGHT), "goes on covering in a fight");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
     /** R-20: told of a structure across the room, an exploring clone heads there and counts it as visited. */
     @GameTest(template = ARENA, timeoutTicks = 1200, batch = "r11pit")
     public static void headsForAKnownStructureAndVisitsIt(GameTestHelper h) {
