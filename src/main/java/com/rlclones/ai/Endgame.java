@@ -184,20 +184,23 @@ public final class Endgame {
         if (pick < 1 && (stage == Stage.IRON || stage == Stage.DIAMONDS) && Crafting.makeable(self, Items.STONE_PICKAXE)) {
             return stage; // (worn out down there: another one of the stone all round, not the long way up)
         }
+        if (forging && (stage == Stage.IRON || stage == Stage.DIAMONDS) || cookTicks > 0 && (digging(stage) || stage == Stage.GO_NETHER)) {
+            return stage; // (what is in the furnaces is lacking in the bag: up it went for stone, 32 pieces of iron and nothing on)
+        }
         Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 && (self.getArmorValue() >= 10 || Progression.ironShort(self) == 0) /* (the armour first: with nothing on they do not live to see the diamonds) */ ? Stage.DIAMONDS
                 : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && ironShort() > 0 ? Stage.IRON : pick >= 3 && noPortal() ? Stage.PORTAL : Stage.NONE;
         digNext = dig != Stage.NONE;
-        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
+        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig && !self.controller().hungryNoFood() /* (soak: 60000 ticks on two hearts down there: too hungry to dig on, and not on its way up) */ || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
             return dig; // (with the iron pickaxe made down there straight on to the diamonds, and to the lava)
         }
-        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.PORTAL || stage == Stage.UP) && depth() > (stage == Stage.UP ? 1 : 6) /* (out in the open: soak, left in a cave six below the grass, no pickaxe and no way on, for 30000 ticks) */ && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
+        if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.PORTAL || stage == Stage.UP || delved && dig != Stage.NONE /* (strolled back into a cave: soak, starved there in 17000 ticks, full of plans to go down) */) && depth() > (stage == Stage.UP ? 1 : 6) /* (out in the open: soak, left in a cave six below the grass, no pickaxe and no way on, for 30000 ticks) */ && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
             return Stage.UP; // what is lacking is up there; and the shaft we came down by is no staircase
-        }
-        if (dig != Stage.NONE) {
-            return Stage.NONE;
         }
         if (self.controller().hungryNoFood() && depth() > (stage == Stage.UP ? 1 : 6) && !self.controller().foodAid().helpComes(self.level().getGameTime()) && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
             return Stage.UP; // nothing to eat down here, stairs or no stairs (soak: starving in a cave under a lake for 60000 ticks)
+        }
+        if (dig != Stage.NONE) {
+            return Stage.NONE;
         }
         if (delved && pick < 0 && (eyes == 0 || depth() < 6) /* (down at a stronghold it goes on by hand) */ && Crafting.pickaxeUpgrade(self) == null && woodAway()) {
             return Stage.UP;
@@ -381,10 +384,13 @@ public final class Endgame {
         if (underWay() && s != Stage.PEARLS /* (see there) */ && s != Stage.DRAGON && !covered && !(s == Stage.RODS && fort(self.position())) && fendsOff()) {
             return true;
         }
-        if (!holdsGround() && self.onGround() && self.getHealth() < self.getMaxHealth() * 0.75f && FoodAid.foodItems(self) > 0
+        if (!holdsGround() && self.onGround() && (self.getHealth() < self.getMaxHealth() * 0.75f || level().dimension() == Level.NETHER && self.getFoodData().getFoodLevel() < 14 /* (soak: 9000 ticks there on 7, and at the spawner nothing to heal with) */) && FoodAid.foodItems(self) > 0
                 && Senses.threats(self.controller().perception(), self, now, 12).isEmpty() && eat()) {
             note = "a bite, for the wounds";
             motor.stop();
+            return true;
+        }
+        if ((digging(s) || s == Stage.GO_NETHER) && level().dimension() == Level.OVERWORLD && !forging && self.onGround() && cooks(now, false)) {
             return true;
         }
         if (level().dimension() == Level.NETHER && strikesBack()) {
@@ -566,6 +572,8 @@ public final class Endgame {
     /** Water it has been in, up there. */
     private BlockPos pond;
     private int pondTicks;
+    private boolean toPond;
+    private boolean upForWater;
     private long pondAfter;
     private boolean making;
     private BlockPos spot;
@@ -574,6 +582,7 @@ public final class Endgame {
     private long gravelAt;
     private long lavaAt;
     private BlockPos shore;
+    private int shoreTicks;
     private int gravelTicks;
     private long leftAt;
 
@@ -643,9 +652,10 @@ public final class Endgame {
             if (count(Items.WATER_BUCKET) == 0) {
                 return waterTick(now);
             }
-            if (self.onGround() && now >= lavaAt) {
+            if (shore == null && self.onGround() && now >= lavaAt) { // (kept to: seen from one step and not from the next it went to and fro between the two for 34000 ticks)
                 lavaAt = now + 40;
                 shore = portals.pourStand();
+                shoreTicks = 0;
             }
             if (shore != null) {
                 note = "to the lava, to pour the water from " + shore.toShortString();
@@ -653,7 +663,8 @@ public final class Endgame {
                 if (st == Trek.Status.ARRIVED) {
                     making = true;
                     portals.begin();
-                } else if (st == Trek.Status.FAILED) {
+                    shore = null;
+                } else if (st == Trek.Status.FAILED || ++shoreTicks > 2400) {
                     lavaAt = now + 1200; // (on with the tunnel, to another lake)
                     shore = null;
                 }
@@ -678,8 +689,14 @@ public final class Endgame {
             }
             return true;
         }
-        if (depth() > 6 && !self.isInWater()) {
-            return climb(now, "water");
+        toPond &= pond != null;
+        if (!toPond) { // (once on the way, up or to the pond, it goes on with that: soak, 40000 ticks to and fro between the two, a new plan with every hop)
+            if (depth() > (upForWater ? 1 : 6) && !self.isInWater()) {
+                boolean goes = climb(now, "water");
+                upForWater = dig != null;
+                return goes;
+            }
+            upForWater = false;
         }
         if (pond == null && now >= pondAfter) {
             pond = column(self.blockPosition(), true);
@@ -698,8 +715,10 @@ public final class Endgame {
             }
             return true;
         }
+        toPond = true;
         note = "to the water at " + pond.toShortString();
         if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(pond)) < 5 && ++pondTicks % 10 == 0 && self.controller().consumables().fillsBucket()) {
+            toPond = false;
             return true; // (not left to the chores: soak, 25000 ticks in the middle of a pond, there was always a sapling to be planted first)
         }
         if (pondTicks > 600) {
@@ -1544,10 +1563,27 @@ public final class Endgame {
         if (slot >= 0 && level().getBlockState(lid).canBeReplaced()) {
             Equipment.select(self, slot);
             motor.placeBlockAt(lid);
-        } else {
+        } else if (!cooks(now, true)) {
             eat();
         }
         return true;
+    }
+
+    private int cookTicks;
+    private long cookAfter;
+
+    /** The meat in the bag, where nobody comes. */
+    private boolean cooks(long now, boolean hidden) {
+        if (cookTicks == 0 && (stageTicks % 20 != 0 || now < cookAfter || !Campfire.hasRaw(self) || !hidden && !Senses.threats(self.controller().perception(), self, now, 12).isEmpty())) {
+            return false;
+        }
+        if (cookTicks++ < 3000 && self.controller().crafting().cookTick()) {
+            note = "cooks";
+            return true;
+        }
+        cookTicks = 0;
+        cookAfter = now + 1200;
+        return false;
     }
 
     /** A part of it that shows and can be hit (of one that stands in our window the legs, its head is above the roof), the middle first. */

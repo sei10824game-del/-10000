@@ -1588,7 +1588,7 @@ public final class Crafting {
         }
         List<Item> better = new ArrayList<>();
         addArmorUpgrades(self, better);
-        return FORGED.keySet().stream().filter(better::contains).findFirst().orElseGet(() -> self instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null ? c.controller().endgame().portalKit() : null);
+        return FORGED.keySet().stream().filter(better::contains).findFirst().orElseGet(() -> tierOf(self, SwordItem.class) < Tiers.IRON.getLevel() ? Items.IRON_SWORD /* (without one it is not fit for the Nether) */ : self instanceof com.rlclones.clone.ClonePlayer c && c.controller() != null ? c.controller().endgame().portalKit() : null);
     }
 
     private static final java.util.Map<Item, Integer> FORGED = new java.util.LinkedHashMap<>();
@@ -1607,7 +1607,7 @@ public final class Crafting {
             if (next == null) {
                 return false;
             }
-            int need = next == Items.FLINT_AND_STEEL || next == Items.SHIELD ? 1 : FORGED.getOrDefault(next, 3);
+            int need = next == Items.IRON_SWORD ? 2 : next == Items.FLINT_AND_STEEL || next == Items.SHIELD ? 1 : FORGED.getOrDefault(next, 3);
             if (furnace != null && !furnaceFar()) {
                 fires.add(furnace); // (a batch put in before the quest)
                 furnace = null;
@@ -1646,6 +1646,57 @@ public final class Crafting {
         Status s = tick();
         forging = false;
         return s != Status.DONE || forcedTarget == null || !blocked(forcedTarget);
+    }
+
+    /** One tick of cooking the meat in the bag on the spot, in the same way (soak: raw it gives a third, and nine of sixteen came up from the ore for want of food); false when there is nothing to do or no fire to be had. */
+    public boolean cookTick() {
+        if (stage == 0) {
+            enough = false;
+            int meat = rawSlot();
+            boolean raw = meat >= 0 && fuelSlot(self) >= 0;
+            BlockPos pan = Senses.nearestBlock(perception, self, Perception.BlockKind.FURNACE, 5, p -> reachable(p) && self.level().getBlockEntity(p) instanceof AbstractFurnaceBlockEntity f
+                    && (FoodAid.goodFood(f.getItem(2)) || cooks(f) || raw && f.getItem(0).isEmpty() && f.getItem(2).isEmpty()));
+            if (pan != null && cooks((AbstractFurnaceBlockEntity) self.level().getBlockEntity(pan))) {
+                motor.stop();
+                return true;
+            } else if (pan != null) {
+                smelting = true;
+                station = pan;
+                stage = 2;
+            } else if (!raw || self.level().getGameTime() < crampedUntil || noRoomHere()) {
+                return false;
+            } else if (count(self, Items.FURNACE) > 0) {
+                smelting = true;
+                another = true;
+                stage = 1;
+            } else if (cobble(self) >= 8 && tableToBeHad(self)) {
+                forcedTarget = Items.FURNACE;
+            } else {
+                return false;
+            }
+        }
+        int before = giveUps;
+        forging = true;
+        cooking = true;
+        tick();
+        forging = false;
+        cooking = false;
+        return giveUps == before;
+    }
+
+    private boolean cooking;
+
+    private static boolean cooks(AbstractFurnaceBlockEntity f) {
+        return Equipment.isRaw(f.getItem(0)) && (f.getBlockState().getValue(net.minecraft.world.level.block.AbstractFurnaceBlock.LIT) || !f.getItem(1).isEmpty());
+    }
+
+    private int rawSlot() {
+        for (int i = 0; i < self.getInventory().items.size(); i++) {
+            if (Equipment.isRaw(self.getInventory().items.get(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** The furnaces the iron is in, and until when there is no room for one more. */
@@ -1701,13 +1752,15 @@ public final class Crafting {
                 avoidStation(station); // no room in the bag for it: not over and over
             }
         }
-        int raw = self.getInventory().findSlotMatchingItem(new ItemStack(Items.RAW_IRON));
-        if (raw >= 0 && (menu.getSlot(0).getItem().isEmpty() || menu.getSlot(0).getItem().is(Items.RAW_IRON))) {
+        int raw = cooking ? rawSlot() : self.getInventory().findSlotMatchingItem(new ItemStack(Items.RAW_IRON));
+        if (cooking && raw >= 0 && menu.getSlot(0).getItem().isEmpty()) {
+            loadSome(menu, raw, 0, 64);
+        } else if (!cooking && raw >= 0 && (menu.getSlot(0).getItem().isEmpty() || menu.getSlot(0).getItem().is(Items.RAW_IRON))) {
             int more = self.level().getGameTime() < crampedUntil ? 0 : Math.min(3 - Math.min(3, fires.size()), Math.max(count(self, Items.FURNACE), cobble(self) / 16));
             int all = count(self, Items.RAW_IRON);
             loadSome(menu, raw, 0, all <= 6 ? all : (all + more) / (1 + more));
         }
-        if (raw >= 0 && !menu.getSlot(0).getItem().isEmpty() && !menu.getSlot(0).getItem().is(Items.RAW_IRON)) {
+        if (!cooking && raw >= 0 && !menu.getSlot(0).getItem().isEmpty() && !menu.getSlot(0).getItem().is(Items.RAW_IRON)) {
             avoidStation(station); // somebody's dinner is in it
         }
         int fuel = fuelSlot(self);
@@ -1715,7 +1768,7 @@ public final class Crafting {
             int burn = Math.max(1, net.minecraftforge.common.ForgeHooks.getBurnTime(self.getInventory().items.get(fuel), net.minecraft.world.item.crafting.RecipeType.SMELTING));
             loadSome(menu, fuel, 1, (menu.getSlot(0).getItem().getCount() * 200 + burn - 1) / burn - menu.getSlot(1).getItem().getCount());
         }
-        if (!menu.getSlot(0).getItem().isEmpty()) {
+        if (!cooking && !menu.getSlot(0).getItem().isEmpty()) {
             fires.add(station.immutable());
         }
         furnace = null; // (kept account of in fires)

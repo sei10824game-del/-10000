@@ -5080,6 +5080,32 @@ public final class CloneGameTests {
         });
     }
 
+    /** A hillside with grass and leaves all over (soak: 11000 ticks from place to place, one blade of grass was enough for "no room"): cleared, and the portal put there. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "portal")
+    public static void clearsAPlaceForThePortal(GameTestHelper h) {
+        clearBases(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 1; z <= 13; z++) {
+                int top = Math.max(1, Math.min(z - 4, 5));
+                for (int y = 2; y <= top; y++) {
+                    h.setBlock(new BlockPos(x, y, z), Blocks.DIRT);
+                }
+                h.setBlock(new BlockPos(x, 1, z), Blocks.DIRT);
+                h.setBlock(new BlockPos(x, top + 1, z), (x + z) % 3 == 0 ? Blocks.OAK_LEAVES : Blocks.GRASS);
+            }
+        }
+        ClonePlayer c = clone(h, 7.5, 3.5, 0f, false);
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.OBSIDIAN, 10), new ItemStack(Items.COBBLESTONE, 20), new ItemStack(Items.FLINT_AND_STEEL)}) {
+            c.getInventory().add(s);
+        }
+        portalLoop(h, c);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().portals().portalsBuilt > 0, "a place cleared and a portal lit (" + c.controller().portals().debug + ")");
+            finish(h, c);
+            clearBases(h);
+        });
+    }
+
     /** An obsidian frame set into the floor (opening at x 6..7, y 2..4, z 10: walk straight in), lit, and known to the clones. */
     static BlockPos litPortal(GameTestHelper h) {
         for (int x = 5; x <= 8; x++) {
@@ -7918,6 +7944,13 @@ public final class CloneGameTests {
             cc.noteOptionEnd(quarry, 0, 1.5f, false, now); // ended at once but with something gained
         }
         h.assertTrue(!cc.cooledDown(quarry, now + 1), "ending at once with a reward does not count");
+        var farm = opt("FARM");
+        cc.noteOptionEnd(farm, 1220, -6f, false, now);
+        cc.noteOptionEnd(farm, 1220, 2f, false, now);
+        cc.noteOptionEnd(farm, 1220, -6f, false, now);
+        h.assertTrue(!cc.cooledDown(farm, now + 1), "once for nothing may happen");
+        cc.noteOptionEnd(farm, 1220, -6f, false, now);
+        h.assertTrue(cc.cooledDown(farm, now + 1), "all its time twice running, for nothing: something else");
         finish(h, c);
         h.succeed();
     }

@@ -184,7 +184,7 @@ public final class WaterSource {
 
     /** A bucket in the bag, a base without water beside it, and somewhere to fill the bucket (or it is full already). */
     public boolean buildingSpring() {
-        return site != null && stage > 0;
+        return site != null && stage > 0 && self.controller() != null && self.controller().option() == com.rlclones.ai.strategy.Option.FARM; // (broken off half done it kept the bucket for itself: soak, 40000 ticks from pond to pond with an empty one)
     }
 
     public boolean hasWork() {

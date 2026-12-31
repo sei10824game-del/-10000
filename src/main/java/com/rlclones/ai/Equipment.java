@@ -454,6 +454,10 @@ public final class Equipment {
     /** Raw meat and fish: cooked they restore twice as much (or more), so they are kept for the furnace until the gauge is nearly empty. */
     private static final java.util.Set<Item> RAW = java.util.Set.of(Items.COD, Items.SALMON, Items.BEEF, Items.PORKCHOP, Items.MUTTON, Items.CHICKEN, Items.RABBIT, Items.POTATO);
 
+    public static boolean isRaw(ItemStack s) {
+        return RAW.contains(s.getItem());
+    }
+
     /** Raw and the gauge not nearly empty: keep it for the furnace. */
     public static boolean keepForFurnace(Player p, ItemStack s) {
         return RAW.contains(s.getItem()) && p.getFoodData().getFoodLevel() > 2 && p.getHealth() >= p.getMaxHealth() * 0.5f /* (badly hurt: as it is) */ && p.level().dimension() == net.minecraft.world.level.Level.OVERWORLD; // (no furnace is near in the Nether)

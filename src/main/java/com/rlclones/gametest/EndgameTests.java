@@ -1111,7 +1111,7 @@ public final class EndgameTests {
             c.getInventory().add(s);
         }
         h.succeedWhen(() -> {
-            h.assertTrue(c.getArmorValue() >= 15, "armour " + c.getArmorValue() + " (" + c.controller().option() + ", " + c.controller().endgame().report() + ") raw " + c.getInventory().countItem(Items.RAW_IRON)
+            h.assertTrue(c.getArmorValue() >= 15 && c.getInventory().countItem(Items.IRON_SWORD) > 0, "armour " + c.getArmorValue() + " and a sword (" + c.controller().option() + ", " + c.controller().endgame().report() + ") raw " + c.getInventory().countItem(Items.RAW_IRON)
                     + " ingots " + c.getInventory().countItem(Items.IRON_INGOT));
             finish(h, c);
         });
@@ -1287,6 +1287,28 @@ public final class EndgameTests {
         });
     }
 
+    /** Under the edge of a bank, the open air one step aside: up through it, not held under by a hair of the bank. */
+    @GameTest(template = ARENA, timeoutTicks = 700, batch = "endgame-trek")
+    public static void upBesideTheBank(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(2, 1, 5), new BlockPos(9, 6, 9))) {
+            boolean pool = p.getZ() == 7 && p.getX() >= 4 && p.getX() <= 7 && (p.getY() == 2 || p.getY() == 3);
+            boolean open = p.getZ() == 7 && p.getX() <= 5 && p.getX() >= 4 && p.getY() > 3;
+            h.setBlock(p, pool ? Blocks.WATER : open ? Blocks.AIR : Blocks.STONE);
+        }
+        var in = h.absoluteVec(new net.minecraft.world.phys.Vec3(5.75, 2.15, 7.5));
+        c.teleportTo(in.x, in.y, in.z);
+        c.setAirSupply(140);
+        h.onEachTick(() -> {
+            c.controller().motor().tick();
+            h.assertTrue(h.getTick() >= 600 || c.getAirSupply() > 0, "out of air at " + h.relativeVec(c.position()) + " " + c.controller().motor().airLog);
+        });
+        h.runAtTickTime(600, () -> {
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** An empty bucket, and no water it ever saw: off to look for some (soak: strolled about for 25000 ticks with the diamond pickaxe). */
     @GameTest(template = ARENA, timeoutTicks = 6000, batch = "endgame-water")
     public static void looksForWaterForThePortal(GameTestHelper h) {
@@ -1411,6 +1433,26 @@ public final class EndgameTests {
         h.succeedWhen(() -> {
             h.assertTrue(c.isAlive() && h.getLevel().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getBlockX(), c.getBlockZ()) - c.getBlockY() <= 1 /* (a tree over it is no roof) */ && !c.blockPosition().closerThan(at, 5), "out in the open (" + c.controller().option() + " at " + c.blockPosition().toShortString() + " from " + at.toShortString() + ", food "
                     + c.getFoodData().getFoodLevel() + ", " + c.controller().endgame().report() + ")");
+            finish(h, c);
+        });
+    }
+
+    /** On the way down with raw meat: a furnace put down where it is, and the meat cooked before it goes on. */
+    @GameTest(template = ARENA, timeoutTicks = 2400, batch = "endgame-trek")
+    public static void cooksItsMeatDownThere(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 1, 5), new BlockPos(13, 12, 9))) {
+            h.setBlock(p, p.getZ() == 7 && (p.getY() == 2 || p.getY() == 3) && p.getX() <= 7 ? Blocks.AIR : p.getY() == 1 ? Blocks.OBSIDIAN : Blocks.STONE);
+        }
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_PICKAXE, 1), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.COAL, 4), new ItemStack(Items.COBBLESTONE, 40),
+                new ItemStack(Items.BEEF, 3), new ItemStack(Items.MUTTON, 2), new ItemStack(Items.OAK_LOG, 16)}) {
+            c.getInventory().add(s);
+        }
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.COOKED_BEEF) + c.getInventory().countItem(Items.COOKED_MUTTON) >= 5, "cooked " + c.getInventory().countItem(Items.COOKED_BEEF) + " and " + c.getInventory().countItem(Items.COOKED_MUTTON)
+                    + " (" + c.controller().option() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
     }
@@ -1709,7 +1751,8 @@ public final class EndgameTests {
                             c.level().dimension().location().getPath(), c.isAlive() ? c.blockPosition().toShortString() : "DEAD", (int) c.getHealth(), c.getFoodData().getFoodLevel(),
                             cc.option() + "/" + cc.optionTicks() + " " + cc.recentOptions(), cc.idleWhy, c.getInventory().countItem(Items.BLAZE_ROD), c.getInventory().countItem(Items.ENDER_PEARL), c.getInventory().countItem(Items.ENDER_EYE), c.getInventory().countItem(Items.DIAMOND),
                             c.getInventory().countItem(Items.IRON_INGOT) + c.getInventory().countItem(Items.RAW_IRON), c.getArmorValue(),
-                            cc.endgame().report() + (cc.endgame().stage() == com.rlclones.ai.Endgame.Stage.NONE ? " | crafts " + cc.crafting().trace() : "") + (cc.option() == com.rlclones.ai.strategy.Option.STAIRS ? " | stairs " + cc.stairs().debug + " " + cc.stairs().trace : ""));
+                            cc.endgame().report() + (cc.endgame().stage() == com.rlclones.ai.Endgame.Stage.NONE ? " | crafts " + cc.crafting().trace() : "") + (cc.option() == com.rlclones.ai.strategy.Option.STAIRS ? " | stairs " + cc.stairs().debug + " " + cc.stairs().trace : "")
+                                    + (cc.option() == com.rlclones.ai.strategy.Option.FARM ? " | farms " + cc.farming().debug() + " water " + cc.water().debug + " " + cc.water().buildingSpring() : ""));
                 }
             }
         }).thenExecute(() -> {

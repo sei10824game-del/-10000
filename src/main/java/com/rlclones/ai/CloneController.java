@@ -622,6 +622,9 @@ public final class CloneController {
     private static final java.util.Set<Option> CHURN_OPTIONS = java.util.EnumSet.of(Option.MINE, Option.CRAFT, Option.QUARRY, Option.GATHER_WOOD,
             Option.STAIRS, Option.SHAFT, Option.FARM, Option.STORE, Option.FETCH, Option.LOOT, Option.DISCOVER, Option.ACHIEVE, Option.SALVAGE,
             Option.BREW, Option.ANIMALS, Option.FISH, Option.PORTAL, Option.QUEST);
+    private static final java.util.Set<Option> IDLE_WORK = java.util.EnumSet.of(Option.FARM, Option.CRAFT, Option.STORE, Option.FETCH, Option.LOOT, Option.ACHIEVE, Option.SALVAGE, Option.ANIMALS);
+    @Nullable
+    private Option idleWork;
     private final long[] optionCooldown = new long[Option.COUNT];
     @Nullable
     private Option churnOption;
@@ -1811,6 +1814,15 @@ public final class CloneController {
     public void noteOptionEnd(Option o, int ticks, float reward, boolean died, long now) {
         if (!CHURN_OPTIONS.contains(o)) {
             return;
+        }
+        if (!died && ticks >= o.maxTicks && reward < 0 && IDLE_WORK.contains(o)) {
+            if (idleWork == o) { // all the time it had, twice running, and nothing whatever came of it (soak: 16000 ticks of field work on one spot, starving)
+                optionCooldown[o.ordinal()] = now + 6000;
+                churnCooldowns++;
+            }
+            idleWork = idleWork == o ? null : o;
+        } else if (reward > 0) {
+            idleWork = null;
         }
         if (!died && ticks <= 1 && Math.abs(reward) < 0.01f) {
             if (churnOption == o) {

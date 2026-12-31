@@ -1909,7 +1909,7 @@ public final class Motor {
             up = up.above();
         }
         if (airCell(up)) {
-            if (!recoveringAirPocket) return false; // ordinary surface swimming is unchanged
+            if (!recoveringAirPocket && (!self.verticalCollision || self.onGround())) return false; // ordinary surface swimming is unchanged
             holdAirColumn(up);
             return true;
         }
@@ -2026,7 +2026,7 @@ public final class Motor {
         Vec3 center = Vec3.atCenterOf(air);
         Vec3 flat = new Vec3(center.x - self.getX(), 0, center.z - self.getZ());
         // Slow down within the column so momentum does not carry us back underwater.
-        moveDir = flat.lengthSqr() > 0.04 ? flat.scale(Math.min(3.0, 1.0 / flat.length())) : null;
+        moveDir = flat.lengthSqr() > 0.01 /* (0.2 off, a body flat in the water still hung under the lip of the bank by a hair: drowned there) */ ? flat.scale(Math.min(3.0, 1.0 / flat.length())) : null;
         Vec3 velocity = self.getDeltaMovement();
         self.setDeltaMovement(velocity.x * 0.5, Math.max(0, velocity.y), velocity.z * 0.5);
         jump = true;

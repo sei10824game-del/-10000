@@ -1,5 +1,6 @@
 package com.rlclones.ai;
 
+import com.rlclones.Config;
 import com.rlclones.clone.Bases;
 import com.rlclones.clone.ClonePlayer;
 import net.minecraft.core.BlockPos;
@@ -15,6 +16,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
@@ -218,6 +220,7 @@ public final class Portals {
     }
 
     public void begin() {
+        clearing = 0;
         ticks = 0;
         stage = 0;
         tries = 0;
@@ -445,47 +448,71 @@ public final class Portals {
 
     // ================================================================== building
 
-    /** A flat spot for a 4 x 5 frame (opening 2 x 3) with room to stand in front. */
+    /** A spot for a 4 x 5 frame (opening 2 x 3) with room to stand in front: the one with the least in the way. */
     @Nullable
     private BlockPos findSite() {
         BlockPos feet = self.blockPosition();
-        for (int r = 2; r <= 8; r++) {
+        BlockPos best = null;
+        int least = 25; // (more than that is a cave to be dug)
+        for (int r = 2; r <= 8 && least > 0; r++) {
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
-                        continue;
-                    }
-                    BlockPos o = feet.offset(dx, 0, dz);
-                    if (siteOk(o)) {
-                        return o;
+                    for (int dy = -1; dy <= 1 && Math.max(Math.abs(dx), Math.abs(dz)) == r; dy++) {
+                        BlockPos o = feet.offset(dx, dy, dz);
+                        int cost = siteCost(o, least);
+                        if (cost < least) {
+                            least = cost;
+                            best = o;
+                        }
                     }
                 }
             }
         }
-        return null;
+        return best;
     }
 
-    private boolean siteOk(BlockPos o) {
+    /** What has to be cleared for a frame there, {@code most} when it is no place for one (or no better than that). */
+    private int siteCost(BlockPos o, int most) {
+        int cost = 0;
         for (int x = 0; x < 4; x++) {
-            if (!level().getBlockState(o.offset(x, -1, 0)).isFaceSturdy(level(), o.offset(x, -1, 0), Direction.UP)) {
-                return false;
+            if (!level().getBlockState(o.offset(x, -1, 0)).isFaceSturdy(level(), o.offset(x, -1, 0), Direction.UP)
+                    || (x == 1 || x == 2) && !level().getBlockState(o.offset(x, -1, -2)).isFaceSturdy(level(), o.offset(x, -1, -2), Direction.UP)) {
+                return most; // (in front we stand; two steps further down the top is out of reach)
             }
-            for (int y = 0; y < 5; y++) {
-                BlockPos p = o.offset(x, y, 0);
-                if (!level().getBlockState(p).isAir()) {
-                    return false;
-                }
-            }
-            if ((x == 1 || x == 2) && !level().getBlockState(o.offset(x, -1, -2)).isFaceSturdy(level(), o.offset(x, -1, -2), Direction.UP)) {
-                return false; // (we stand there; two steps further down the top is out of reach)
-            }
-            for (int y = 0; y < 2; y++) {
-                if (!level().getBlockState(o.offset(x, y, -2)).isAir() || !level().getBlockState(o.offset(x, y, -1)).isAir()) {
-                    return false; // the space in front where we stand
+        }
+        for (BlockPos p : room(o)) {
+            BlockState b = level().getBlockState(p);
+            if (!b.isAir()) {
+                if (p.getZ() == o.getZ() - 2 && !b.getCollisionShape(level(), p).isEmpty() || !b.getFluidState().isEmpty() || b.hasBlockEntity() || b.getDestroySpeed(level(), p) < 0 || b.getDestroySpeed(level(), p) > 5 || !Config.get(Config.ALLOW_BLOCK_BREAKING, true)
+                        || (cost += b.getCollisionShape(level(), p).isEmpty() ? 0 : 1) >= most) {
+                    return most;
                 }
             }
         }
-        return Bases.get(self.getServer()).nearest(level().dimension(), Vec3.atCenterOf(o), 6) == null;
+        return Bases.get(self.getServer()).nearest(level().dimension(), Vec3.atCenterOf(o), 6) == null ? cost : most;
+    }
+
+    /** The cells of the frame, its opening, and what we stand in and look through to build it; from the front to the back, from the top down. */
+    private static List<BlockPos> room(BlockPos o) {
+        List<BlockPos> out = new ArrayList<>();
+        for (int z = -2; z <= 0; z++) {
+            for (int y = z == -2 ? 2 : 4; y >= 0; y--) {
+                for (int x = 0; x < 4; x++) {
+                    if (z == 0 || y < 2 || x == 1 || x == 2) {
+                        out.add(o.offset(x, y, z));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private int clearing;
+
+    private boolean inTheWay(BlockPos p) {
+        BlockState b = level().getBlockState(p);
+        BlockPos rel = p.subtract(origin);
+        return !b.isAir() && !(plan.contains(p) && (b.is(Blocks.OBSIDIAN) || corner(rel) && b.isCollisionShapeFullBlock(level(), p)));
     }
 
     private static boolean corner(BlockPos rel) {
@@ -525,6 +552,14 @@ public final class Portals {
                     return motor.stuckCount() > 6 ? Status.FAILED : Status.WORKING;
                 }
                 motor.stop();
+                for (BlockPos p : room(origin)) { // the grass, the leaves, the edge of a slope
+                    if (inTheWay(p)) {
+                        note = "clears " + p.subtract(origin).toShortString() + " of " + level().getBlockState(p).getBlock() + " " + motor.mineDebug();
+                        Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(p)));
+                        motor.mine(p);
+                        return ++clearing > 1200 ? Status.FAILED : Status.WORKING;
+                    }
+                }
                 if (ticks % 3 != 0) {
                     return Status.WORKING;
                 }
