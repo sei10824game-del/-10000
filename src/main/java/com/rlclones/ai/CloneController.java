@@ -2660,7 +2660,7 @@ public final class CloneController {
             return false;
         }
         Entity item = Senses.nearestItem(perception, self, now, 6);
-        if (item == null || dropIgnored.get(item.getId()) > now) {
+        if (item == null || dropIgnored.get(item.getId()) > now || item.getY() < self.getY() - 3.2 /* (gone down a hole: soak, straight after a piece of coal, 48 blocks) */) {
             motor.finishWorkAccess();
             dropTarget = -1;
             dropWalkTicks = 0;

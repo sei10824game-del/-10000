@@ -1070,6 +1070,37 @@ public final class EndgameTests {
         });
     }
 
+    /** Coal in the floor it stands on, over a cave: it does not go down the hole after it. */
+    @GameTest(template = ARENA, timeoutTicks = 700, batch = "endgame-trek")
+    public static void doesNotFallAfterTheCoal(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 1; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 11; y++) {
+                    boolean room = z == 7 && (y == 8 || y == 9) && x <= 9;
+                    boolean cave = y >= 1 && y <= 6 && x >= 2 && x <= 4;
+                    h.setBlock(new BlockPos(x, y, z), room || cave ? Blocks.AIR : Blocks.STONE);
+                }
+            }
+        }
+        h.setBlock(new BlockPos(3, 7, 7), Blocks.COAL_ORE);
+        c.controller().perception().noteBlock(h.absolutePos(new BlockPos(3, 7, 7)));
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.STONE, 64),
+                new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 16)}) {
+            c.getInventory().add(s);
+        }
+        var at = h.absoluteVec(new net.minecraft.world.phys.Vec3(3.5, 8, 7.5));
+        c.teleportTo(at.x, at.y, at.z);
+        c.setAiEnabled(true);
+        h.onEachTick(() -> h.assertTrue(h.getTick() >= 300 || c.isAlive() && c.fallDistance < 4, "falling " + c.fallDistance + " at " + h.relativePos(c.blockPosition()).toShortString() + " "
+                + c.controller().option() + ", " + c.controller().endgame().report()));
+        h.runAtTickTime(300, () -> {
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
     /** With the iron pickaxe, and iron for a suit of armour: made and put on where it stands. */
     @GameTest(template = ARENA, timeoutTicks = 8000, batch = "endgame-trek")
     public static void makesItsArmourOnTheSpot(GameTestHelper h) {
@@ -1382,6 +1413,53 @@ public final class EndgameTests {
                     + c.getFoodData().getFoodLevel() + ", " + c.controller().endgame().report() + ")");
             finish(h, c);
         });
+    }
+
+    /** Nothing of diamond before the pickaxe that digs obsidian. */
+    @GameTest(template = ARENA, timeoutTicks = 60, batch = "endgame-trek")
+    public static void diamondsAreForThePickaxe(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.CRAFTING_TABLE), new ItemStack(Items.STICK, 8),
+                new ItemStack(Items.DIAMOND, 2)}) {
+            c.getInventory().add(s);
+        }
+        var access = h.getLevel().registryAccess();
+        var two = com.rlclones.ai.Crafting.plan(c);
+        h.assertTrue(two == null || !net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(two.getResultItem(access).getItem()).getPath().startsWith("diamond"), "of two diamonds " + (two == null ? "" : two.getResultItem(access)));
+        c.getInventory().add(new ItemStack(Items.DIAMOND, 2));
+        var four = com.rlclones.ai.Crafting.plan(c);
+        h.assertTrue(four != null && four.getResultItem(access).is(Items.DIAMOND_PICKAXE), "of four " + (four == null ? "nothing" : four.getResultItem(access)));
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** Somebody's staircase leads through the rock at the height of its head: another way through (soak: a new plan every tick for 42000 ticks, all of them through the same tread). */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
+    public static void roundTheTreadsOfAStaircase(GameTestHelper h) { // (no clearBases: the portal of a test beside it went with them)
+        ClonePlayer c = corridor(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(4, 1, 5), new BlockPos(9, 8, 9))) {
+            h.setBlock(p, Blocks.STONE);
+        }
+        BlockPos top = h.absolutePos(new BlockPos(7, 6, 5));
+        var stairs = com.rlclones.clone.Bases.get(h.getLevel().getServer()).addStaircase(h.getLevel().dimension(), top, net.minecraft.core.Direction.SOUTH);
+        stairs.end = top.relative(net.minecraft.core.Direction.SOUTH, 4).below(4);
+        h.assertTrue(com.rlclones.clone.Bases.get(h.getLevel().getServer()).isStairTread(h.getLevel().dimension(), h.absolutePos(new BlockPos(6, 3, 7))), "a tread in the way");
+        trek(h, c, new BlockPos(12, 2, 7), 1);
+    }
+
+    /** Slid off the middle of the block it digs away under itself: into the hole all the same. */
+    @GameTest(template = ARENA, timeoutTicks = 400, batch = "endgame-trek")
+    public static void digsDownFromTheRim(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(1, 1, 5), new BlockPos(13, 6, 9))) {
+            h.setBlock(p, p.getY() == 1 ? Blocks.OBSIDIAN : Blocks.STONE);
+        }
+        var top = h.absoluteVec(new net.minecraft.world.phys.Vec3(5.5, 7, 7.5));
+        c.teleportTo(top.x, top.y, top.z);
+        h.runAtTickTime(6, () -> c.teleportTo(top.x - 0.59, top.y, top.z + 0.59));
+        trek(h, c, new BlockPos(5, 4, 7), 0.6);
+        h.runAtTickTime(150, () -> h.assertTrue(c.getY() < top.y - 1.5, "still up there at " + h.relativeVec(c.position())));
     }
 
     /** Down through solid rock. */

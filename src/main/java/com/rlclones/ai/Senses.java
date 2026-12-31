@@ -310,13 +310,24 @@ public final class Senses {
         return null;
     }
 
+    /** In lava or at the brink of it: what lies there is left (soak: three times back in for a piece of raw iron, on fire, to death). */
+    public static boolean byLava(Entity item) {
+        BlockPos p = item.blockPosition();
+        for (BlockPos q : new BlockPos[]{p, p.below(), p.north(), p.south(), p.west(), p.east()}) {
+            if (item.level().getFluidState(q).is(net.minecraft.tags.FluidTags.LAVA)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Nearest thing to pick up: dropped items, and thrown tridents / arrows that can be collected. */
     public static Entity nearestItem(Perception observer, Player agent, long now, double radius) {
         Entity best = null;
         double bestD = radius;
         for (Perception.Seen s : observer.rememberedOthers()) {
             boolean pickable = s.entity instanceof ItemEntity item ? !item.hasPickUpDelay() && !ItemAid.giftForOther(item, agent) : Perception.isRetrievable(s.entity);
-            if (pickable && !s.entity.isRemoved() && now - s.lastSeen <= 100) {
+            if (pickable && !s.entity.isRemoved() && now - s.lastSeen <= 100 && !byLava(s.entity)) {
                 Entity item = s.entity;
                 double d = s.pos.distanceTo(agent.position());
                 if (d < bestD) {

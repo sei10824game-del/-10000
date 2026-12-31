@@ -278,6 +278,12 @@ public final class Motor {
         if (!level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()) {
             return 0; // a wall / step, not a drop
         }
+        return dropBelow(feet);
+    }
+
+    /** How far one falls who is in the cell {@code feet}. */
+    public int dropBelow(BlockPos feet) {
+        ServerLevel level = self.serverLevel();
         for (int d = 1; d <= 24; d++) {
             BlockPos p = feet.below(d);
             BlockState st = level.getBlockState(p);
@@ -326,7 +332,7 @@ public final class Motor {
             BlockPos feet = BlockPos.containing(self.getX() + mx * ahead, self.getY() + 0.01, self.getZ() + mz * ahead);
             for (int dy = 0; dy <= 1; dy++) {
                 BlockPos p = feet.above(dy);
-                if (level.getFluidState(p).is(net.minecraft.tags.FluidTags.LAVA) || level.getBlockState(p).is(BlockTags.FIRE)) {
+                if (level.getFluidState(p).is(net.minecraft.tags.FluidTags.LAVA) || !self.isOnFire() /* (out of the flames by any way, but not into the lava) */ && level.getBlockState(p).is(BlockTags.FIRE)) {
                     return true;
                 }
             }
@@ -2135,7 +2141,7 @@ public final class Motor {
             zza *= 0.2f;
             xxa *= 0.2f;
         }
-        if (!daring && !self.isInLava() && !self.isOnFire() && (Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f) && hazardAhead(newYaw, zza, xxa)) {
+        if (!daring && !self.isInLava() && (Math.abs(zza) > 0.05f || Math.abs(xxa) > 0.05f) && hazardAhead(newYaw, zza, xxa)) {
             zza = 0f; // lava or fire in the next step: not that way (the path planner steers round; this is for the straight walks)
             xxa = 0f;
             hazardBrakes++;

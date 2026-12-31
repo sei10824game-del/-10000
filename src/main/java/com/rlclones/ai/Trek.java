@@ -178,7 +178,7 @@ public final class Trek {
         }
         plugs = 0;
         go(feet, next);
-        return Status.WORKING;
+        return steps.isEmpty() && ++fails >= 6 ? Status.FAILED : Status.WORKING; // (given up, and planned anew from the same place: not for ever)
     }
 
     /** A block into the lava beside us keeps it out only under a ceiling; in the open it is dammed up and comes over the top, down on our heads (soak: five of eight that fell into lava had done it themselves). */
@@ -335,8 +335,12 @@ public final class Trek {
             return;
         }
         if (straight) {
-            clear(next);
-            return; // (falls into the hole)
+            if (clear(next) && self.onGround()) { // falls into the hole; off the middle of it the block beside it holds one up (soak: 200 ticks at the rim, at night)
+                doing = "into the hole";
+                motor.dare();
+                motor.movePrecisely(new Vec3(next.getX() + 0.5, self.getY(), next.getZ() + 0.5));
+            }
+            return;
         }
         boolean ready = dy > 0 ? clear(from.above(2)) && clear(next.above()) && clear(next) : clear(side.above()) && clear(side);
         for (int y = 1; ready && y <= -dy; y++) {
@@ -396,6 +400,7 @@ public final class Trek {
             }
         }
         if (p.equals(feet().below()) && !holds(p.below()) && !water(p.below()) && !holds(p.below(2)) && !holds(p.below(3))) {
+            avoid.add(p.asLong());
             steps.clear(); // the next one of us down the shaft has dug on: another way (soak: three at the bottom of it, from full health)
             return false;
         }
@@ -629,6 +634,9 @@ public final class Trek {
         }
         if (open(st, p)) {
             return 0;
+        }
+        if (avoid.contains(p.asLong())) {
+            return NEVER; // (tried: a stair tread at the height of the head, not the cell one goes to, was planned through again every tick for 42000 ticks)
         }
         if (!st.getFluidState().isEmpty() || st.getBlock() instanceof BaseFireBlock || st.is(Blocks.NETHER_PORTAL) || st.is(Blocks.END_PORTAL)
                 || !Config.get(Config.ALLOW_BLOCK_BREAKING, true) || st.hasBlockEntity() || st.is(BlockTags.BEDS) || st.is(BlockTags.DOORS)

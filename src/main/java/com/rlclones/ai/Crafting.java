@@ -703,6 +703,11 @@ public final class Crafting {
             out.removeIf(it -> it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.IRON
                     || it instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.IRON);
         }
+        if (pick < Tiers.DIAMOND.getLevel()) {
+            // the same with diamonds (soak: four into boots, two into a sword, twice, and none of the sixteen had what digs obsidian)
+            out.removeIf(it -> it instanceof TieredItem t && !(it instanceof PickaxeItem) && t.getTier() == Tiers.DIAMOND
+                    || it instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.DIAMOND);
+        }
         if (cobble(p) < 12 && Equipment.wantsStonePickaxe(p)) {
             out.removeIf(it -> it instanceof TieredItem t && t.getTier() == Tiers.STONE && !(it instanceof PickaxeItem)); // (the third pickaxe's stone went into an axe)
         }

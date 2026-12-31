@@ -781,7 +781,7 @@ public final class Endgame {
             }
         }
         ItemEntity gem = nearest(level().getEntitiesOfClass(ItemEntity.class, self.getBoundingBox().inflate(8, 4, 8),
-                e -> e.isAlive() && !outOfReach.contains(e.getUUID()) && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.RAW_GOLD) || e.getItem().is(Items.COAL))));
+                e -> e.isAlive() && !outOfReach.contains(e.getUUID()) && (e.getItem().is(Items.DIAMOND) || e.getItem().is(Items.RAW_IRON) || e.getItem().is(Items.RAW_GOLD) || e.getItem().is(Items.COAL)) && !Senses.byLava(e)));
         if (gem != null) {
             note = "picks up " + gem.getItem().getItem();
             gemTicks = gem.getUUID().equals(gemId) ? gemTicks + 1 : 0;
@@ -819,6 +819,10 @@ public final class Endgame {
                 vein = ore.immutable();
                 hidden = 0;
                 oreTicks = 0;
+            }
+            if (ore.equals(self.blockPosition().below()) && motor.dropBelow(ore) > 3) {
+                lostOres.add(ore.asLong()); // the floor it stands on, over a cave (soak: 48 blocks down with a piece of coal). ponytail: left there, from beside it could be had
+                return true;
             }
             boolean near = Vec3.atCenterOf(ore).distanceTo(eye) < 4.2 && self.onGround() && hidden < 10;
             Trek.Status way = near ? Trek.Status.ARRIVED : trek.to(ore, hidden < 10 ? 3 : 0.5); // (right into it: from round the corner it is out of sight at one and a half too, and 1200 ticks were spent there on it)
@@ -1463,6 +1467,7 @@ public final class Endgame {
     /** Where it sits out this night. */
     @Nullable
     private BlockPos hole;
+    private boolean morning;
     private int holeTicks;
     private int noHole;
 
@@ -1474,10 +1479,19 @@ public final class Endgame {
         long time = level().getDayTime() % 24000L;
         boolean waited = hole != null && (time > 23200 || time < 2000) // (not up into the arms of those who stand round it: the sun sees to most of them)
                 && !level().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, self.getBoundingBox().inflate(12), Entity::isAlive).isEmpty();
-        if ((time < 13000 || time > 23200) && !waited || level().dimension() != Level.OVERWORLD || self.getArmorValue() >= 8 || digging(stage) || self.isCreative()
+        boolean day = (time < 13000 || time > 23200) && !waited;
+        morning = day && hole != null && self.getY() < hole.getY() + 2.5 && holeTicks < 600 && !digging(stage) && level().dimension() == Level.OVERWORLD;
+        if (morning) {
+            return true; // up the way it came (left to the walking about, one in thirty was still down there at noon)
+        }
+        if (day || level().dimension() != Level.OVERWORLD || self.getArmorValue() >= 8 || digging(stage) || self.isCreative()
                 || self.getFoodData().getFoodLevel() < 5 && self.controller().hungryNoFood()) {
             hole = null;
             return false;
+        }
+        if (hole != null && self.getY() > hole.getY() + 1.5 && !after(6, e -> true).isEmpty()) {
+            hole = null; // found before it was down there: a fight (soak: seven blows of a zombie, to death, and it went on digging)
+            noHole = self.tickCount + 200;
         }
         if (hole != null) {
             return true;
@@ -1509,6 +1523,11 @@ public final class Endgame {
     }
 
     private boolean holeTick(long now) {
+        if (morning) {
+            note = "out of its hole";
+            holeTicks = trek.to(hole.above(3), 0.6) == Trek.Status.FAILED ? 600 : holeTicks + 1;
+            return true;
+        }
         note = "sits out the night in a hole";
         BlockPos feet = self.blockPosition();
         if (feet.getY() > hole.getY() || Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(hole)) > 1) {
@@ -1518,6 +1537,7 @@ public final class Endgame {
             }
             return true;
         }
+        holeTicks = 0;
         motor.stop();
         BlockPos lid = feet.above(2);
         int slot = Equipment.pillarBlockSlot(self);
