@@ -1287,6 +1287,58 @@ public final class EndgameTests {
         });
     }
 
+    /** Raw fish that is kept for the furnace is no meal: not set about over and over (soak: 100000 ticks); badly hurt it is one. */
+    @GameTest(template = ARENA, batch = "endgame-trek")
+    public static void rawFishIsNoMealYet(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.getInventory().clearContent();
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, new ItemStack(Items.SALMON, 2));
+        c.getInventory().add(new ItemStack(Items.SALMON, 2));
+        c.getFoodData().setFoodLevel(13);
+        h.assertTrue(!com.rlclones.ai.Senses.hasFood(c), "raw salmon counts as food");
+        c.setHealth(6);
+        h.assertTrue(com.rlclones.ai.Senses.hasFood(c), "badly hurt it does not");
+        finish(h, c);
+        h.succeed();
+    }
+
+    /** Badly hurt on a ledge, walled in but for the side of the drop, where no block holds, and a skeleton within reach over there: it is hit, not looked at. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "endgame-trek")
+    public static void strikesThroughTheGapInItsCover(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (int x = 3; x <= 13; x++) {
+            for (int z = 5; z <= 9; z++) {
+                for (int y = 1; y <= 5; y++) {
+                    h.setBlock(new BlockPos(x, y, z), y == 1 ? Blocks.LAVA : (x == 4 || x == 7 || x == 8) && y == 5 ? Blocks.STONE : Blocks.AIR);
+                }
+            }
+        }
+        Vec3 at = h.absoluteVec(new Vec3(7.5, 6, 7.5));
+        c.moveTo(at.x, at.y, at.z);
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.IRON_SWORD), new ItemStack(Items.COBBLESTONE, 32), new ItemStack(Items.COOKED_BEEF, 8)}) {
+            c.getInventory().add(s);
+        }
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS, new ItemStack(Items.DIAMOND_LEGGINGS));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.DIAMOND_HELMET));
+        c.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET, new ItemStack(Items.DIAMOND_BOOTS));
+        c.setHealth(9);
+        c.getFoodData().setFoodLevel(12);
+        var foe = h.spawn(net.minecraft.world.entity.EntityType.SKELETON, new BlockPos(4, 6, 7));
+        foe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        foe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET)); // (by day)
+        foe.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED).setBaseValue(0);
+        foe.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
+        foe.setPersistenceRequired();
+        h.onEachTick(() -> foe.setTarget(c));
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.isAlive() && !foe.isAlive(), "the skeleton " + foe.getHealth() + ", we " + c.getHealth() + " at " + h.relativePos(c.blockPosition()).toShortString() + " " + c.controller().option() + " " + c.controller().endgame().report());
+            finish(h, c);
+        });
+    }
+
     /** Badly hurt, too hungry to heal, and nothing but rotten flesh (and a spider's eye, which would be the end of it): that is eaten. */
     @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
     public static void eatsRottenFleshToHeal(GameTestHelper h) {

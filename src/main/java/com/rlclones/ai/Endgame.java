@@ -1461,6 +1461,9 @@ public final class Endgame {
     private boolean needsCover() {
         if (level().dimension() == Level.OVERWORLD && post == null) {
             // shot at and badly hurt: a cell against the arrows, and a meal in it (soak: they ran, and got the rest of them in the back). Not with a creeper about
+            if (self.tickCount < noCover) {
+                return covered = false;
+            }
             float left = self.getHealth() / self.getMaxHealth();
             if (left >= (covered ? 0.9f : 0.5f) || !canHeal() || !covered && (blocks() < 10 || !self.onGround()) || !Config.get(Config.ALLOW_BLOCK_PLACING, true)) {
                 return covered = false;
@@ -1493,6 +1496,16 @@ public final class Endgame {
         } else if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(nest)) >= 1.5) {
             covered = false; // knocked out of it
         } else if (!walls(true)) {
+            var foe = nearest(after(16, self::hasLineOfSight)); // through a gap where no block will hold (soak: seven arrows from two blocks off, on a ledge)
+            if (foe != null && motor.withinReach(foe) && shows(foe) != null) {
+                strike(foe);
+                return true;
+            }
+            if (foe != null && self.tickCount - self.getLastHurtByMobTimestamp() < 10) {
+                covered = false;
+                noCover = self.tickCount + 200;
+                return true;
+            }
             motor.stop();
             stopDrawing();
             eat();
@@ -1500,6 +1513,9 @@ public final class Endgame {
         }
         return true;
     }
+
+    /** No cover to be had here, till this tick. */
+    private int noCover;
 
     /** Where it sits out this night. */
     @Nullable

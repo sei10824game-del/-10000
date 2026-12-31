@@ -4999,6 +4999,34 @@ public final class CloneGameTests {
         });
     }
 
+    /** Hit up there all the same (by an archer): it does not stay to be shot. */
+    @GameTest(template = ARENA, timeoutTicks = 1200, batch = "perch")
+    public static void leavesThePerchWhenHit(GameTestHelper h) {
+        ClonePlayer c = clone(h, 4.5, 7.5, -90f, false);
+        h.runAfterDelay(3, () -> wake(h, c));
+        c.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        c.setHealth(8f);
+        c.controller().forcedOption = com.rlclones.ai.strategy.Option.FLEE;
+        Husk husk = h.spawn(EntityType.HUSK, new Vec3(7.5, 2, 7.5));
+        husk.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 6000, 4));
+        double floor = h.absoluteVec(new Vec3(0, 2, 0)).y;
+        int[] hit = {0};
+        h.onEachTick(() -> {
+            c.setHealth(8f);
+            if (hit[0] == 0 && h.getTick() > 70 /* (new in the world nothing hurts it for sixty ticks) */ && c.controller().perch().debug.startsWith("TOP") && c.getY() >= floor + 1.9) {
+                c.invulnerableTime = 0;
+                c.hurt(h.getLevel().damageSources().mobAttack(husk), 1);
+                hit[0] = (int) h.getTick();
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(hit[0] > 0, "never up there (" + c.controller().perch().debug + ")");
+            h.assertTrue(!c.controller().perch().busy(), "still up there: " + c.controller().perch().debug + " aborted " + c.controller().perch().aborted + " hit " + hit[0] + " by " + c.getLastHurtByMob() + " " + (c.tickCount - c.getLastHurtByMobTimestamp()) + " " + c.controller().idleWhy);
+            h.assertTrue(h.getTick() < hit[0] + 20, "too late");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1200, batch = "perch")
     public static void perchesOnTwoBlocksWhenChased(GameTestHelper h) {
         ClonePlayer c = clone(h, 4.5, 7.5, -90f, false);
@@ -5940,8 +5968,43 @@ public final class CloneGameTests {
         });
     }
 
+    /** Hit while it digs its way up a hill: the digging is dropped at once (soak: shot from nine hearts to none at the first step). */
+    @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8hill2")
+    public static void dropsTheStairsWhenHit(GameTestHelper h) {
+        ClonePlayer c = upTheHill(h)[0];
+        int[] hit = {0};
+        h.succeedWhen(() -> {
+            if (hit[0] == 0 && c.controller().travel().busy()) {
+                var foe = h.spawn(net.minecraft.world.entity.EntityType.HUSK, new BlockPos(1, 2, 2));
+                foe.setNoAi(true);
+                c.hurt(h.getLevel().damageSources().mobAttack(foe), 1);
+                hit[0] = (int) h.getTick();
+            }
+            h.assertTrue(hit[0] > 0, "no stairs begun (" + c.controller().travel().guardDebug + ")");
+            h.assertTrue(!c.controller().travel().busy(), "digs on");
+            h.assertTrue(h.getTick() < hit[0] + 20, "too late");
+            finish(h, c);
+        });
+    }
+
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8hill")
     public static void digsStairsUpAHillToReachItsGoal(GameTestHelper h) {
+        ClonePlayer[] two = upTheHill(h);
+        ClonePlayer c = two[0];
+        ClonePlayer friend = two[1];
+        double topY = h.absoluteVec(new Vec3(0, 5, 0)).y;
+        boolean[] up = {false};
+        h.onEachTick(() -> up[0] |= c.getY() >= topY - 0.01 && c.onGround());
+        h.succeedWhen(() -> {
+            h.assertTrue(c.controller().travel().stairSteps >= 2, "stairs dug up the slope (" + c.controller().travel().stairsDebug + " " + c.controller().travel().debug
+                    + " " + c.controller().travel().guardDebug + " " + c.controller().optionLog + ")");
+            h.assertTrue(up[0], "and up on top of the hill");
+            finish(h, c, friend);
+        });
+    }
+
+    /** A clone at the foot of a hill, and the friend it follows on top. */
+    private static ClonePlayer[] upTheHill(GameTestHelper h) {
         clearBases(h);
         for (int x = 6; x <= 13; x++) {
             for (int z = 1; z <= 13; z++) {
@@ -5960,15 +6023,7 @@ public final class CloneGameTests {
         }
         c.controller().foodAid().thank(friend.getUUID(), 10f); // someone we owe: followed even when out of sight
         c.controller().forcedOption = com.rlclones.ai.strategy.Option.FOLLOW; // up there with the friend
-        double topY = h.absoluteVec(new Vec3(0, 5, 0)).y;
-        boolean[] up = {false};
-        h.onEachTick(() -> up[0] |= c.getY() >= topY - 0.01 && c.onGround());
-        h.succeedWhen(() -> {
-            h.assertTrue(c.controller().travel().stairSteps >= 2, "stairs dug up the slope (" + c.controller().travel().stairsDebug + " " + c.controller().travel().debug
-                    + " " + c.controller().travel().guardDebug + " " + c.controller().optionLog + ")");
-            h.assertTrue(up[0], "and up on top of the hill");
-            finish(h, c, friend);
-        });
+        return new ClonePlayer[]{c, friend};
     }
 
     @GameTest(template = ARENA, timeoutTicks = 1600, batch = "r8sbridge")

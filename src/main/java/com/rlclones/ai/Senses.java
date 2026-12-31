@@ -273,11 +273,11 @@ public final class Senses {
     }
 
     public static boolean hasFood(Player agent) {
-        if (Equipment.foodScore(agent, agent.getOffhandItem()) > 0) {
+        if (Equipment.foodScore(agent, agent.getOffhandItem()) > 0 && !Equipment.keepForFurnace(agent, agent.getOffhandItem()) /* (soak: set about eating raw salmon it would not eat, 100000 ticks long) */) {
             return true; // at the ready in the off hand
         }
         for (ItemStack s : agent.getInventory().items) {
-            if (Equipment.foodScore(agent, s) > 0 || s.is(net.minecraft.world.item.Items.CAKE)) {
+            if (Equipment.foodScore(agent, s) > 0 && !Equipment.keepForFurnace(agent, s) || s.is(net.minecraft.world.item.Items.CAKE)) {
                 return true;
             }
         }

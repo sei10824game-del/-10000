@@ -1300,6 +1300,8 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
       - **登りの時間の65%(4ランで約30万tick)が素手**(深層岩は1ブロック300tick) → つるはしの残り回数が帰りの分だけになったら上がる(`Endgame.lastPickaxe`)。
       - 要塞でブロックが0になり、スポナーから71離れた所で待ち続ける → 要塞のレンガを掘って足す(`moreBlocks`)。
       - 鉄のつるはしより先に火打石の砂利を掘る → 鉄が先(`Endgame.gravel`)。
+      - 骸骨による死亡の内訳(6ランの致命的な被弾): `perch` の上で26発、囲いの中で撃たれ続け5体、`escape` 中11発、階段掘り中4発 → 上で攻撃を受けたら降りる(`Perch.top`)、置けないマスが残った囲いからは隙間越しに斬る/出る(`Endgame.coverTick`、`noCover`)、16ブロック以内から撃たれたら脱出・階段掘りをやめる(`CloneController`、`Travel.tick`)。
+      - かまど用に取ってある生肉を「食料あり」と数え、`EAT` が10万tick空振り(体力14のまま狩りにも行かない) → 数えない(`Senses.hasFood`)。
     - 効果が無かったので入れていない: 骸骨1〜2体には逃げずに必ず向かう(`stage archer` の決闘で、どちらも128戦5敗)。
 - そのために直したもの:
   - 溶岩: 開けた場所で溶岩をブロックでせき止めると上からあふれる → 天井があるときだけ(`Trek.seals`)。流れ落ちる溶岩の中を泳いで登らない。

@@ -519,7 +519,7 @@ public final class FlowTests {
             h.assertTrue(cells.rlclones$mayTick(i & 15, i >> 8, i >> 4 & 15) == (state.isRandomlyTicking() || state.getFluidState().isRandomlyTicking()), "wrong about " + state);
         }
         h.runAfterDelay(1, () -> {
-            for (int i = 0; i < 400 && level.getBlockState(soil.above()).getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 0; i++) {
+            for (int i = 0; i < 4000 /* (400 left one run in twenty without: 30 random ticks, one in ten of them grows it) */ && level.getBlockState(soil.above()).getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) == 0; i++) {
                 level.tickChunk(chunk, 300);
             }
             h.assertTrue(level.getBlockState(soil.above()).getOptionalValue(net.minecraft.world.level.block.NetherWartBlock.AGE).orElse(0) > 0, "it never grew");

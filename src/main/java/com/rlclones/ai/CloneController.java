@@ -936,8 +936,9 @@ public final class CloneController {
         Prof.add(Prof.HAZARD, ph);
         long ps = Prof.t();
         idleWhyTick = now;
-        if (escaping && self.hurtTime > 0 && !self.isInWall() && self.getLastHurtByMob() != null && self.getLastHurtByMob().isAlive() && Senses.gap(self, self.getLastHurtByMob()) <= 3) {
-            escaping = false; // whoever stands beside us and hits comes first (soak: from full health to none by one zombie, digging at the mud all the while)
+        if (escaping && self.hurtTime > 0 && !self.isInWall() && self.getLastHurtByMob() != null && self.getLastHurtByMob().isAlive() && Senses.gap(self, self.getLastHurtByMob()) <= 16) {
+            escaping = false; // whoever hits us comes first (soak: from full health to none by one zombie, digging at the mud all the while; and by a skeleton nine blocks off)
+            lastTrapCheck = now + 100;
         }
         if (endgame.leavesLava()) {
             idleWhy = "lava";

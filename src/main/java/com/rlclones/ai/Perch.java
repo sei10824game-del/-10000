@@ -148,6 +148,10 @@ public final class Perch {
 
     private void top(long now) {
         motor.stop();
+        if (self.getLastHurtByMob() != null && self.tickCount - self.getLastHurtByMobTimestamp() < 10) {
+            abort("hit up there"); // no use up here (soak: a third of the blows that killed were taken standing on one, by archers mostly)
+            return;
+        }
         motor.sneak(true); // a narrow top: do not step off
         List<Perception.Seen> threats = Senses.threats(perception, self, now, 16);
         if (threats.isEmpty()) {

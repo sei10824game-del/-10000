@@ -142,6 +142,11 @@ public final class Travel {
     public String guardDebug = "";
 
     public boolean tick(long now) {
+        if ((tunnel != null || stairsDir != null) && self.getLastHurtByMob() != null && self.tickCount - self.getLastHurtByMobTimestamp() < 10) {
+            tunnel = null; // digs on while it is shot at (soak: from nine hearts to none in 270 ticks, at the first step of a staircase)
+            stairsDir = null;
+            return finish();
+        }
         if (bridging) {
             return bridgeTick();
         }
