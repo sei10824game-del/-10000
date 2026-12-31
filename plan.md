@@ -1291,6 +1291,15 @@ AC: interrupted ascent checks known missing treads promptly, repairs from below 
       - 鉄の剣が現地で作る対象に無く「武器不足」のまま → 防具の次に作る(`Crafting.toForge`)。
       - 岸の下に頭の端だけ掛かって溺れる → 空気の列の中心へ寄る(`Motor.breathSteer`)。旧3/3溺死、新0/3。
       - 何も得られない仕事を時間切れまで2回続けたら6000tick外す(`CloneController.noteOptionEnd`)。畑仕事が空振りした元の理由は未調査(ソークの記録に `farms` を足した)。
+    - 素手から16体(`qa` / `qb`, 160000tick): 生存 4 / 3体。`qa` は3体がネザーへ入り、うち2体がスポナーまで行った(ロッド0)。死因と停滞、直したもの:
+      - ゾンビに殴られながら「穴から出る」を続けて死亡 → 横で殴る者がいる間は脱出をやめて戦う(`CloneController` の `escaping`)。まれに落ちていたCIの `clonesRaiseShields` を狭い場所に変えて分かった(元のテスト自体は、間合いを保てば構えないだけで、0.3%の確率で時間切れになるものだった)。
+      - 腐肉を持ったまま体力1〜3で飢える(25体中8体) → 傷ついて満腹度18未満なら食べる。毒のある物は傷ついている時は食べない(`Equipment.bestFoodSlot`、`Senses.hasFood`)。掘りに降りる時の食料にも半分として数える(`Endgame.meals`)。
+      - 溺死3件: 海底の下で岩の天井を掘る → 海面まで水が続くマスへ泳ぐ(`Motor.breathSteer`)。注いだ水で足元が黒曜石になり埋まる → 水中なら泳いで抜ける(`buriedReflex`)。
+      - 溶岩: 岸が1ブロック以上高いと出られず144tickで死亡 → 浮いた瞬間に足元へブロック(`Trek.outOfLava`)。自分の橋の端からブレイズへ突撃して落下 → 端では剣で出ない(`Endgame.swordTurn`)。
+      - `PORTAL`: 溶岩入りのバケツを持って海で水を10万tick探す → 水の中へ捨てて汲む(`Consumables.emptiesLava`)。上が塞がった溶岩の横に5万tick注ぐ → そこは選ばない(`Portals.waterSpot`、`skipped`)。
+      - **登りの時間の65%(4ランで約30万tick)が素手**(深層岩は1ブロック300tick) → つるはしの残り回数が帰りの分だけになったら上がる(`Endgame.lastPickaxe`)。
+      - 要塞でブロックが0になり、スポナーから71離れた所で待ち続ける → 要塞のレンガを掘って足す(`moreBlocks`)。
+      - 鉄のつるはしより先に火打石の砂利を掘る → 鉄が先(`Endgame.gravel`)。
     - 効果が無かったので入れていない: 骸骨1〜2体には逃げずに必ず向かう(`stage archer` の決闘で、どちらも128戦5敗)。
 - そのために直したもの:
   - 溶岩: 開けた場所で溶岩をブロックでせき止めると上からあふれる → 天井があるときだけ(`Trek.seals`)。流れ落ちる溶岩の中を泳いで登らない。

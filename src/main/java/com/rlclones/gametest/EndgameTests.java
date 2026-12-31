@@ -1287,6 +1287,164 @@ public final class EndgameTests {
         });
     }
 
+    /** Badly hurt, too hungry to heal, and nothing but rotten flesh (and a spider's eye, which would be the end of it): that is eaten. */
+    @GameTest(template = ARENA, timeoutTicks = 900, batch = "endgame-trek")
+    public static void eatsRottenFleshToHeal(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.getInventory().clearContent();
+        c.getInventory().add(new ItemStack(Items.SPIDER_EYE, 2));
+        c.getInventory().add(new ItemStack(Items.ROTTEN_FLESH, 4));
+        c.setHealth(5);
+        c.getFoodData().setFoodLevel(11);
+        c.setAiEnabled(true);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getFoodData().getFoodLevel() >= 18 && c.getInventory().countItem(Items.SPIDER_EYE) == 2, "food " + c.getFoodData().getFoodLevel() + ", eyes " + c.getInventory().countItem(Items.SPIDER_EYE) + ", " + c.controller().option());
+            finish(h, c);
+        });
+    }
+
+    /** In a flooded tunnel, the open sea high above its mouth: out and up, not at the rock over its head with bare hands. */
+    @GameTest(template = ARENA, timeoutTicks = 700, batch = "endgame-trek")
+    public static void outOfTheTunnelIntoTheSea(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        BlockPos o = h.absolutePos(new BlockPos(3, 0, 5)).atY(120);
+        var level = h.getLevel();
+        for (BlockPos p : BlockPos.betweenClosed(o, o.offset(6, 17, 4))) {
+            int x = p.getX() - o.getX(), y = p.getY() - o.getY(), z = p.getZ() - o.getZ();
+            level.setBlock(p, (z == 2 && (y == 1 && x >= 1 && x <= 4 || x == 4 && y >= 1) ? Blocks.WATER : Blocks.STONE).defaultBlockState(), 2);
+        }
+        c.getInventory().clearContent();
+        c.teleportTo(o.getX() + 1.5, o.getY() + 1, o.getZ() + 2.5);
+        c.setAirSupply(140);
+        h.onEachTick(() -> {
+            c.controller().motor().tick();
+            h.assertTrue(h.getTick() >= 600 || c.getHealth() > 10, "drowning at " + c.position().subtract(Vec3.atLowerCornerOf(o)) + " " + c.controller().motor().airLog);
+        });
+        h.runAtTickTime(600, () -> {
+            BlockPos.betweenClosed(o, o.offset(6, 18, 4)).forEach(p -> level.setBlock(p, Blocks.AIR.defaultBlockState(), 2));
+            h.assertTrue(c.getAirSupply() > 200, "breathes at " + c.position().subtract(Vec3.atLowerCornerOf(o)));
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** The water it poured has made obsidian of the lava round its feet: up and out of it. */
+    @GameTest(template = ARENA, timeoutTicks = 500, batch = "endgame-trek")
+    public static void jumpsOutOfTheObsidian(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(5, 1, 5), new BlockPos(9, 3, 9))) {
+            h.setBlock(p, p.getX() == 7 && p.getZ() == 7 && p.getY() > 1 ? Blocks.AIR : Blocks.OBSIDIAN);
+        }
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(5, 4, 5), new BlockPos(9, 6, 9))) {
+            h.setBlock(p, Blocks.AIR);
+        }
+        Vec3 in = h.absoluteVec(new Vec3(7.5, 2, 7.5));
+        c.teleportTo(in.x, in.y, in.z);
+        h.setBlock(new BlockPos(7, 2, 7), Blocks.OBSIDIAN);
+        h.setBlock(new BlockPos(7, 3, 7), Blocks.WATER);
+        c.setAirSupply(200);
+        c.setAiEnabled(true);
+        h.runAtTickTime(300, () -> {
+            h.assertTrue(c.isAlive() && c.getAirSupply() > 200 && !h.getLevel().getBlockState(c.blockPosition()).is(Blocks.OBSIDIAN), "air " + c.getAirSupply() + " at " + h.relativePos(c.blockPosition()).toShortString() + " " + c.controller().idleWhy);
+            finish(h, c);
+            h.succeed();
+        });
+    }
+
+    /** Two deep in the lava it dug into (soak: up and down in it for 144 ticks in full armour, and dead): out at the bank beside it. */
+    @GameTest(template = ARENA, timeoutTicks = 200, batch = "endgame-trek")
+    public static void upTheBankOutOfLava(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        String[][] rows = { // (y 1..5, z 5..9, x 5..9; s stone, l lava, o obsidian, . air)
+                {"sssss", "sssll", "sssll", "sssss", "sssss"},
+                {"sssss", "sslll", "sslll", "sssls", "sssss"},
+                {"sssss", "ss.os", "ss.ol", "ssoos", "sssss"},
+                {"sssss", "ss..s", "....s", "ss.ss", "sssss"},
+                {"sssss", "s..ss", "....s", "s..ss", "s.sss"}};
+        for (int y = 0; y < 6; y++) {
+            for (int z = 0; z < 5; z++) {
+                for (int x = 0; x < 5; x++) {
+                    char k = y == 5 ? 's' : rows[y][z].charAt(x);
+                    h.setBlock(new BlockPos(5 + x, y + 1, 5 + z), k == 's' ? Blocks.STONE : k == 'l' ? Blocks.LAVA : k == 'o' ? Blocks.OBSIDIAN : Blocks.AIR);
+                }
+            }
+        }
+        for (int x = 1; x <= 4; x++) {
+            h.setBlock(new BlockPos(x, 3, 7), Blocks.STONE);
+        }
+        kit(c);
+        Vec3 in = h.absoluteVec(new Vec3(7.5, 2.1, 7.5));
+        c.teleportTo(in.x, in.y, in.z);
+        c.setAiEnabled(true);
+        var did = new StringBuilder();
+        h.onEachTick(() -> {
+            if (h.getTick() % 5 == 0) {
+                Vec3 at = h.relativeVec(c.position());
+                did.append(String.format(" | %d %.2f,%.2f,%.2f v%.2f hp%.0f %s", h.getTick(), at.x, at.y, at.z, c.getDeltaMovement().y, c.getHealth(), c.controller().idleWhy));
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getTick() > 20 && c.isAlive() && !c.isInLava() && c.onGround(), "in the lava still" + did);
+            finish(h, c);
+        });
+    }
+
+    /** Deep down, the last pickaxe nearly gone and no wood for another: up while there is one, not by hand. */
+    @GameTest(template = ARENA, timeoutTicks = 600, batch = "endgame-trek")
+    public static void upWhileThereIsAPickaxe(GameTestHelper h) {
+        ClonePlayer c = corridor(h);
+        c.getInventory().clearContent();
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.STONE_SWORD), new ItemStack(Items.SHIELD), new ItemStack(Items.COBBLESTONE, 64), new ItemStack(Items.BREAD, 8), new ItemStack(Items.OAK_LOG, 16)}) {
+            c.getInventory().add(s);
+        }
+        c.setAiEnabled(true);
+        long[] worn = {0};
+        h.onEachTick(() -> {
+            var stage = c.controller().endgame().stage();
+            if (worn[0] == 0 && h.getTick() > 60 && stage == com.rlclones.ai.Endgame.Stage.IRON) { // (well under way)
+                worn[0] = h.getTick() + 1;
+                for (ItemStack s : c.getInventory().items) {
+                    if (s.is(Items.STONE_PICKAXE)) {
+                        s.setDamageValue(31);
+                    } else if (s.is(net.minecraft.tags.ItemTags.LOGS) || s.is(net.minecraft.tags.ItemTags.PLANKS) || s.is(Items.STICK)) {
+                        s.setCount(0);
+                    }
+                }
+            } else if (worn[0] > 0 && stage == com.rlclones.ai.Endgame.Stage.UP) {
+                finish(h, c);
+                h.succeed();
+            }
+            h.assertTrue(h.getTick() < (worn[0] == 0 ? 400 : worn[0] + 100), "still down there (worn at " + worn[0] + "): " + c.controller().option() + " " + c.controller().idleWhy + " " + c.controller().endgame().report());
+        });
+    }
+
+    /** A long way from the spawner it knows and not a block left to get there with: some of the fortress it stands in. */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "endgame-fort")
+    public static void takesBlocksOfTheFortress(GameTestHelper h) {
+        ClonePlayer c = byTheCage(h);
+        BlockPos o = h.absolutePos(new BlockPos(3, 0, 5)).atY(120);
+        for (BlockPos p : BlockPos.betweenClosed(o, o.offset(8, 4, 8))) {
+            boolean room = p.getX() > o.getX() + 1 && p.getX() < o.getX() + 7 && p.getZ() > o.getZ() + 1 && p.getZ() < o.getZ() + 7 && p.getY() > o.getY();
+            h.getLevel().setBlock(p, (room ? Blocks.AIR : Blocks.NETHER_BRICKS).defaultBlockState(), 2);
+        }
+        int[] most = {0};
+        h.onEachTick(() -> {
+            if (h.getTick() == 40) {
+                c.getInventory().clearContent();
+                c.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
+                c.teleportTo(o.getX() + 4.5, o.getY() + 1, o.getZ() + 4.5);
+            }
+            c.controller().endgame().rodsTick(h.getLevel().getGameTime());
+            c.controller().motor().tick();
+            most[0] = Math.max(most[0], c.getInventory().countItem(Items.NETHER_BRICKS));
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(most[0] >= 20, "bricks " + most[0] + " (" + c.controller().endgame().report() + ")");
+            BlockPos.betweenClosed(o, o.offset(8, 4, 8)).forEach(p -> h.getLevel().setBlock(p, Blocks.AIR.defaultBlockState(), 2));
+            finish(h, c);
+        });
+    }
+
     /** Under the edge of a bank, the open air one step aside: up through it, not held under by a hair of the bank. */
     @GameTest(template = ARENA, timeoutTicks = 700, batch = "endgame-trek")
     public static void upBesideTheBank(GameTestHelper h) {
@@ -1315,7 +1473,7 @@ public final class EndgameTests {
         CloneGameTests.clearBases(h);
         ClonePlayer c = corridor(h);
         kit(c);
-        for (ItemStack s : new ItemStack[]{new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.BUCKET), new ItemStack(Items.FLINT_AND_STEEL), new ItemStack(Items.COBBLESTONE, 64)}) {
+        for (ItemStack s : new ItemStack[]{new ItemStack(Items.DIAMOND_PICKAXE), new ItemStack(Items.LAVA_BUCKET) /* (that has to be emptied first) */, new ItemStack(Items.FLINT_AND_STEEL), new ItemStack(Items.COBBLESTONE, 64)}) {
             c.getInventory().add(s);
         }
         BlockPos up = c.controller().endgame().dryLand(c.blockPosition());

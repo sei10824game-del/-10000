@@ -142,7 +142,7 @@ public final class Portals {
     @Nullable
     private BlockPos waterSpot(BlockPos lava) {
         BlockPos any = null;
-        for (int up = 0; up <= 1; up++) {
+        for (int up = 0; up <= 1 && !skipped.contains(lava.asLong()) && (up == 0 || level().getBlockState(lava.above()).canBeReplaced()) /* (a block on it: the water never got there, and was poured for 50000 ticks) */; up++) {
             // beside it, or (a pool in the ground) on the ground next to it: the water flows over the source
             for (Direction d : Direction.Plane.HORIZONTAL) {
                 BlockPos w = lava.relative(d).above(up);
@@ -297,6 +297,7 @@ public final class Portals {
                     if (self.getMainHandItem().is(Items.WATER_BUCKET) && motor.useHeldItem(InteractionHand.MAIN_HAND)) {
                         stage = 2;
                         tries = 0;
+                        madeBefore = obsidianMade;
                     }
                 }
                 if (++tries > 60) {
@@ -327,6 +328,9 @@ public final class Portals {
                     }
                     tries = 0;
                     if (obsidianAt == null) {
+                        if (lava != null && obsidianMade == madeBefore) {
+                            skipped.add(lava.asLong()); // (nothing came of it: another one next time)
+                        }
                         stage = 5;
                         return Status.WORKING;
                     }
@@ -437,6 +441,7 @@ public final class Portals {
     }
 
     private final java.util.Set<Long> skipped = new java.util.HashSet<>();
+    private int madeBefore;
 
     /** Where to stand to pour the water: two steps from the lava with the water between; null when there is none about. */
     @Nullable
@@ -554,6 +559,8 @@ public final class Portals {
                 motor.stop();
                 for (BlockPos p : room(origin)) { // the grass, the leaves, the edge of a slope
                     if (inTheWay(p)) {
+                        BlockPos first = level().clip(new net.minecraft.world.level.ClipContext(self.getEyePosition(), Vec3.atCenterOf(p), net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, self)).getBlockPos();
+                        p = level().getBlockState(first).isAir() || plan.contains(first) && !inTheWay(first) ? p : first; // (a leaf beside it, before a blade of grass)
                         note = "clears " + p.subtract(origin).toShortString() + " of " + level().getBlockState(p).getBlock() + " " + motor.mineDebug();
                         Equipment.select(self, Equipment.bestToolSlot(self, level().getBlockState(p)));
                         motor.mine(p);

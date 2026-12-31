@@ -186,6 +186,12 @@ public final class Trek {
         return level.getBlockState(feet.above(2)).blocksMotion() || level.getBlockState(p.atY(feet.getY() + 2)).blocksMotion();
     }
 
+    /** Just come up out of the lava, and nothing but lava under us. */
+    boolean overLava() {
+        level = self.serverLevel();
+        return self.tickCount - burntAt < 20 && !self.onGround() && lava(feet().below());
+    }
+
     /** In the lava, whatever it was about: out of it. */
     public void leaveLava() {
         level = self.serverLevel();
@@ -196,6 +202,11 @@ public final class Trek {
     /** The nearest dry place to stand on, by a way a body fits through: there, before anything else is thought about (it stood in it and tried to shut out the next cell of it, until it was burnt). */
     private void outOfLava(BlockPos feet) {
         doing = "out of the lava";
+        int slot = Equipment.pillarBlockSlot(self);
+        if (slot >= 0 && !lava(feet) && lava(feet.below()) && self.getY() >= feet.getY() && Config.get(Config.ALLOW_BLOCK_PLACING, true)) {
+            Equipment.select(self, slot); // the banks are higher than a leap out of it: a block under us (soak: up and down between them for 144 ticks in full armour, and dead)
+            motor.placeBlockAt(feet.below());
+        }
         var back = new java.util.HashMap<BlockPos, BlockPos>();
         var queue = new java.util.ArrayDeque<BlockPos>();
         back.put(feet, feet);
@@ -285,7 +296,8 @@ public final class Trek {
     /** A deadly drop beside this step: crouched, as nobody slips off an edge that way. */
     private boolean edge;
 
-    private boolean overDrop(BlockPos cell) {
+    boolean overDrop(BlockPos cell) {
+        level = self.serverLevel();
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(cell.getX() + dx, cell.getY() - 1, cell.getZ() + dz);

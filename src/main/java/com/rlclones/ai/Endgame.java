@@ -92,7 +92,7 @@ public final class Endgame {
 
     /** In the lava: out of it, before anything else (they stood in it and ate, or tidied away a block, until they were dead). */
     public boolean leavesLava() {
-        if (!self.isInLava() || self.fireImmune() || self.hasEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE)) {
+        if (!self.isInLava() && !trek.overLava() || self.fireImmune() || self.hasEffect(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE)) {
             return false;
         }
         post = null;
@@ -190,7 +190,7 @@ public final class Endgame {
         Stage dig = go ? Stage.NONE : pick == 2 && count(Items.DIAMOND) < 3 && (self.getArmorValue() >= 10 || Progression.ironShort(self) == 0) /* (the armour first: with nothing on they do not live to see the diamonds) */ ? Stage.DIAMONDS
                 : pick == 1 && (count(Items.IRON_INGOT) < 3 || Crafting.makeable(self, Items.IRON_PICKAXE)) || pick >= 2 && ironShort() > 0 ? Stage.IRON : pick >= 3 && noPortal() ? Stage.PORTAL : Stage.NONE;
         digNext = dig != Stage.NONE;
-        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig && !self.controller().hungryNoFood() /* (soak: 60000 ticks on two hearts down there: too hungry to dig on, and not on its way up) */ || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
+        if (dig != Stage.NONE && Config.get(Config.ALLOW_BLOCK_BREAKING, true) && (stage == dig && !lastPickaxe() && !self.controller().hungryNoFood() /* (soak: 60000 ticks on two hearts down there: too hungry to dig on, and not on its way up) */ || (stage == Stage.IRON || stage == Stage.DIAMONDS) && !spentForDig() || lacksForDig().isEmpty())) {
             return dig; // (with the iron pickaxe made down there straight on to the diamonds, and to the lava)
         }
         if ((stage == Stage.IRON || stage == Stage.DIAMONDS || stage == Stage.PORTAL || stage == Stage.UP || delved && dig != Stage.NONE /* (strolled back into a cave: soak, starved there in 17000 ticks, full of plans to go down) */) && depth() > (stage == Stage.UP ? 1 : 6) /* (out in the open: soak, left in a cave six below the grass, no pickaxe and no way on, for 30000 ticks) */ && Config.get(Config.ALLOW_BLOCK_BREAKING, true)) {
@@ -468,8 +468,22 @@ public final class Endgame {
     private long forgeAfter;
 
     /** Nothing left to go on with, down there. */
+    /** What there is to eat down there; rotten flesh counts half (a third of the bags held some, up to fifteen pieces). */
+    private int meals() {
+        return FoodAid.foodItems(self) + count(Items.ROTTEN_FLESH) / 2;
+    }
+
+    /** What is left of the pickaxes is just enough for the way up (soak: two thirds of all the climbing was done by hand, 200 ticks a block and 60 blocks and more). */
+    private boolean lastPickaxe() {
+        int uses = 131 * (Crafting.woodUnits(self) + count(Items.STICK) / 2);
+        for (ItemStack s : self.getInventory().items) {
+            uses += s.getItem() instanceof net.minecraft.world.item.PickaxeItem ? s.getMaxDamage() - s.getDamageValue() : 0;
+        }
+        return uses < 300 && uses < depth() * 2 + 20;
+    }
+
     private boolean spentForDig() {
-        return FoodAid.foodItems(self) == 0 || blocks() < 16 || Crafting.woodUnits(self) + count(Items.STICK) / 2 < 2;
+        return meals() == 0 || blocks() < 16 || Crafting.woodUnits(self) + count(Items.STICK) / 2 < 2;
     }
 
     /** How far below the open: under the edge of a cliff it is out already, with one hole in the roof (a shaft of its own) it is not. */
@@ -717,7 +731,7 @@ public final class Endgame {
         }
         toPond = true;
         note = "to the water at " + pond.toShortString();
-        if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(pond)) < 5 && ++pondTicks % 10 == 0 && self.controller().consumables().fillsBucket()) {
+        if (Motor.horizontalDistance(self.position(), Vec3.atBottomCenterOf(pond)) < 5 && ++pondTicks % 10 == 0 && !self.controller().consumables().emptiesLava() && self.controller().consumables().fillsBucket()) {
             toPond = false;
             return true; // (not left to the chores: soak, 25000 ticks in the middle of a pond, there was always a sapling to be planted first)
         }
@@ -735,7 +749,7 @@ public final class Endgame {
 
     /** Gravel to dig for a flint: some near, or what is in the bag put down again. */
     private BlockPos gravel(long now) {
-        if (kitIron() == 0 || count(Items.FLINT) + count(Items.FLINT_AND_STEEL) > 0) {
+        if (Progression.pickLevel(self) < 2 /* (the iron first) */ || kitIron() == 0 || count(Items.FLINT) + count(Items.FLINT_AND_STEEL) > 0) {
             return null;
         }
         if (gravel != null && !lostOres.contains(gravel.asLong()) && level().getBlockState(gravel).is(Blocks.GRAVEL)) {
@@ -770,7 +784,7 @@ public final class Endgame {
         for (ItemStack s : self.getInventory().items) {
             planks += s.is(net.minecraft.tags.ItemTags.LOGS) ? 4 * s.getCount() : s.is(net.minecraft.tags.ItemTags.PLANKS) ? s.getCount() : 0;
         }
-        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : FoodAid.foodItems(self) == 0 || FoodAid.foodItems(self) + Math.max(0, self.getFoodData().getFoodLevel() - 8) / 5 < 3 /* (a full stomach lasts for 20000 ticks of digging; three pieces in the bag as well was what
+        return self.getHealth() < self.getMaxHealth() * 0.8f ? "health" : meals() == 0 || meals() + Math.max(0, self.getFoodData().getFoodLevel() - 8) / 5 < 3 /* (a full stomach lasts for 20000 ticks of digging; three pieces in the bag as well was what
                 three in ten of them were waiting for up there at any time) */ ? "food" : blocks() < 16 ? "blocks" : planks < 12 || planks < DIG_WOOD && depth() < 6 && Senses.hasKnownResource(self.controller().perception(), self, Perception.BlockKind.LOG, 32) ? "wood" : "";
     }
 
@@ -1152,7 +1166,7 @@ public final class Endgame {
 
     /** Nothing to shoot with, and no more than two of them about for each of us here: out with the sword, as the usual fight does it, till it hurts (soak: ten sat walled in side by side, each waiting for two or less). */
     private boolean swordTurn() {
-        if (shoots() || self.getHealth() < self.getMaxHealth() * (sword || nest == null ? 0.5f : 0.85f)) {
+        if (shoots() || trek.overDrop(self.blockPosition()) /* (soak: charged at a blaze from the end of its bridge, into the lava) */ || self.getHealth() < self.getMaxHealth() * (sword || nest == null ? 0.5f : 0.85f)) {
             return sword = false;
         }
         int us = 1 + (int) party().stream().filter(c -> c != self && c.isAlive() && c.distanceTo(self) < 16 && c.getHealth() >= c.getMaxHealth() * 0.5f).count();
@@ -1216,6 +1230,10 @@ public final class Endgame {
         }
         if (self.onGround() && ward()) {
             return true;
+        }
+        if (foes.isEmpty() && !self.blockPosition().closerThan(spawner, 24) && moreBlocks()) {
+            stopDrawing();
+            return true; // (none left to get across with: soak, waited for blazes 71 blocks from their spawner till the end)
         }
         var close = nearest(after(4, e -> !(e instanceof Blaze) && motor.withinReach(e) && shows(e) != null));
         if (close != null) {
@@ -2732,7 +2750,7 @@ public final class Endgame {
         gathering = true;
         BlockPos feet = self.blockPosition();
         for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, end ? -1 : 0, -3), feet.offset(3, 2, 3))) {
-            if (level().getBlockState(p).is(end ? Blocks.END_STONE : Blocks.NETHERRACK) && !(p.getX() == feet.getX() && p.getZ() == feet.getZ()) && !stubborn.containsKey(p)) {
+            if ((level().getBlockState(p).is(end ? Blocks.END_STONE : Blocks.NETHERRACK) || !end && level().getBlockState(p).is(Blocks.NETHER_BRICKS) /* (in a fortress there is nothing else) */) && !(p.getX() == feet.getX() && p.getZ() == feet.getZ()) && !stubborn.containsKey(p)) {
                 boolean wet = false;
                 for (Direction d : Direction.values()) {
                     wet |= !level().getFluidState(p.relative(d)).isEmpty();

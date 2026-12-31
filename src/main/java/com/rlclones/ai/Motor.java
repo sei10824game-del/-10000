@@ -1933,6 +1933,11 @@ public final class Motor {
                 }
                 if (openWater(n)) {
                     from.put(n, cur);
+                    int bed = self.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR, n.getX(), n.getZ());
+                    if (n.getY() >= bed && (n.distManhattan(head) + self.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, n.getX(), n.getZ()) - n.getY()) * 8 < self.getAirSupply() + self.getHealth() * 10) {
+                        found = n; // nothing but water from there to the open: that way, not through the rock (soak: drowned digging at the ceiling, 24 under the sea and two steps from it)
+                        break;
+                    }
                     queue.add(n);
                 } else if (d == Direction.UP && roof == null && roofOnly(n)) {
                     roof = n;

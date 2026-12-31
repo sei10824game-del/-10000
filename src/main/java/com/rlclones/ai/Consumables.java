@@ -444,6 +444,30 @@ public final class Consumables {
 
     // ------------------------------------------------------------------ chores: fill buckets, milk cows
 
+    /** Lava in the only bucket and water is wanted: out with it, into the water (a block of obsidian; soak: 100000 ticks in the sea with it, looking for water). */
+    public boolean emptiesLava() {
+        int full = slotOf(s -> s.is(Items.LAVA_BUCKET));
+        if (full < 0 || slotOf(s -> s.is(Items.BUCKET) || s.is(Items.WATER_BUCKET)) >= 0) {
+            return false;
+        }
+        ServerLevel level = self.serverLevel();
+        Vec3 eye = self.getEyePosition();
+        BlockPos feet = self.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-4, -4, -4), feet.offset(4, 0, 4))) {
+            Vec3 at = Vec3.atCenterOf(p).add(0, 0.5, 0);
+            if (!level.getFluidState(p.above()).is(FluidTags.WATER) || Motor.horizontalDistance(self.position(), at) < 1.5 || eye.distanceTo(at) > Motor.BLOCK_REACH - 0.3) {
+                continue;
+            }
+            BlockHitResult hit = level.clip(new ClipContext(eye, at.add(0, -0.1, 0), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, self));
+            if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(p) && hit.getDirection() == net.minecraft.core.Direction.UP) {
+                Equipment.select(self, full);
+                lookAtNow(at);
+                return motor.useHeldItem(InteractionHand.MAIN_HAND);
+            }
+        }
+        return false;
+    }
+
     /** Water within reach and an empty bucket, none full yet. */
     public boolean fillsBucket() {
         int empty = slotOf(s -> s.is(Items.BUCKET));

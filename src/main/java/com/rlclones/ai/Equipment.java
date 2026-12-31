@@ -466,7 +466,9 @@ public final class Equipment {
     public static int bestFoodSlot(Player p) {
         Inventory inv = p.getInventory();
         int best = -1;
-        double bestScore = p.getFoodData().getFoodLevel() <= 6 ? -100 : 0;
+        boolean hurt = p.getHealth() < p.getMaxHealth() * 0.7f;
+        boolean need = p.getFoodData().getFoodLevel() <= 6 || hurt && p.getFoodData().getFoodLevel() < 18; // (soak: two hearts, nothing healing, and nine pieces of rotten flesh in the bag)
+        double bestScore = need ? -100 : 0;
         for (int i = 0; i < inv.items.size(); i++) {
             ItemStack s = inv.items.get(i);
             if (!s.isEdible()) {
@@ -474,8 +476,8 @@ public final class Equipment {
             }
             double score = foodScore(p, s);
             if(p instanceof com.rlclones.clone.ClonePlayer clone && clone.getCloneBrain().itemTrials.harmful(SafeItemTrials.key("food",s)))
-                score-=p.getFoodData().getFoodLevel()>6?1000:2;
-            if (keepForFurnace(p, s)) {
+                score-=need?2:1000;
+            if (keepForFurnace(p, s) || hurt && poisons(p, s)) {
                 continue; // (to be cooked: eating the catch raw gave back no more than catching it cost)
             }
             if (score > bestScore && (p.canEat(false) || foodCanAlwaysEat(p, s))) {
@@ -484,6 +486,11 @@ public final class Equipment {
             }
         }
         return best;
+    }
+
+    private static boolean poisons(Player p, ItemStack s) {
+        FoodProperties food = s.getFoodProperties(p);
+        return food != null && food.getEffects().stream().anyMatch(e -> e.getFirst().getEffect() == net.minecraft.world.effect.MobEffects.POISON);
     }
 
     private static boolean foodCanAlwaysEat(Player p, ItemStack s) {

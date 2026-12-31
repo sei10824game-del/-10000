@@ -1802,18 +1802,28 @@ public final class CloneGameTests {
 
     @GameTest(template = ARENA, timeoutTicks = 1200)
     public static void clonesRaiseShields(GameTestHelper h) {
+        for (BlockPos p : BlockPos.betweenClosed(new BlockPos(4, 2, 6), new BlockPos(7, 5, 8))) { // (no room to keep out of its reach: who does needs no shield, and one fight in three hundred went by without)
+            h.setBlock(p, p.getZ() == 7 && (p.getX() == 5 || p.getX() == 6) ? Blocks.AIR : Blocks.OBSIDIAN);
+        }
         ClonePlayer c = clone(h, 5.5, 7.5, -90f, true);
         c.getInventory().add(new ItemStack(Items.SHIELD));
         c.getInventory().add(new ItemStack(Items.IRON_SWORD));
         c.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 3000, 4));
         c.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 3000, 2));
-        Husk husk = h.spawn(EntityType.HUSK, new Vec3(8.5, 2, 7.5));
+        Husk husk = h.spawn(EntityType.HUSK, new Vec3(6.5, 2, 7.5));
         husk.addEffect(new MobEffectInstance(MobEffects.DAMAGE_RESISTANCE, 3000, 4));
         boolean[] blocked = {false};
-        h.onEachTick(() -> blocked[0] |= c.isBlocking());
+        var did = new StringBuilder();
+        h.onEachTick(() -> {
+            blocked[0] |= c.isBlocking();
+            if (h.getTick() % 50 == 1) {
+                did.append(" | ").append(h.getTick()).append(' ').append(c.controller().option()).append('/').append(c.controller().idleWhy).append(" at ").append(h.relativePos(c.blockPosition()).toShortString())
+                        .append(" husk ").append(husk.isAlive() ? h.relativePos(husk.blockPosition()).toShortString() + (husk.getTarget() == c ? " after it" : " idle") : "dead").append(" food ").append(c.getFoodData().getFoodLevel()).append(' ').append(c.controller().action()).append(" off ").append(c.getOffhandItem()).append(" main ").append(c.getMainHandItem());
+            }
+        });
         h.succeedWhen(() -> {
             h.assertTrue(c.getOffhandItem().is(Items.SHIELD), "shield goes to the off hand");
-            h.assertTrue(blocked[0], "clone should raise its shield against the husk");
+            h.assertTrue(blocked[0], "clone should raise its shield against the husk" + did);
             finish(h, c);
         });
     }
@@ -5054,6 +5064,29 @@ public final class CloneGameTests {
                     + " block " + h.getBlockState(new BlockPos(7, 1, 10)) + " below " + h.getBlockState(new BlockPos(7, 0, 10)) + " drops" + drops
                     + " clone@" + c.blockPosition().subtract(h.absolutePos(BlockPos.ZERO)).toShortString() + ")");
             h.assertTrue(c.getInventory().countItem(Items.WATER_BUCKET) >= 1, "and the water is scooped back up");
+            finish(h, c);
+        });
+    }
+
+    /** Two pools of lava, the nearer one with a block on it that the water does not get past: obsidian comes of the other (soak: poured beside the first for 50000 ticks). */
+    @GameTest(template = ARENA, timeoutTicks = 1500, batch = "obsidian")
+    public static void leavesLavaTheWaterDoesNotReach(GameTestHelper h) {
+        clearBases(h);
+        for (int x : new int[]{4, 10}) {
+            h.setBlock(new BlockPos(x, 0, 8), Blocks.STONE);
+            h.setBlock(new BlockPos(x, 1, 8), Blocks.LAVA);
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            h.setBlock(new BlockPos(4, 1, 8).relative(d), Blocks.STONE);
+        }
+        h.setBlock(new BlockPos(4, 2, 8), Blocks.STONE);
+        ClonePlayer c = clone(h, 4.5, 4.5, 0f, false);
+        c.getInventory().add(new ItemStack(Items.DIAMOND_PICKAXE));
+        c.getInventory().add(new ItemStack(Items.WATER_BUCKET));
+        c.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 6000, 0));
+        portalLoop(h, c);
+        h.succeedWhen(() -> {
+            h.assertTrue(c.getInventory().countItem(Items.OBSIDIAN) >= 1, "obsidian of the pool that is open (" + c.controller().portals().debug + " at " + h.relativePos(c.blockPosition()).toShortString() + ")");
             finish(h, c);
         });
     }

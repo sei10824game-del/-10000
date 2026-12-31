@@ -281,7 +281,7 @@ public final class Senses {
                 return true;
             }
         }
-        return cakeNearby(agent, 5) != null;
+        return cakeNearby(agent, 5) != null || Equipment.bestFoodSlot(agent) >= 0; // (rotten flesh, for who needs it: never counted, they starved with it in the bag)
     }
 
     /** A cake standing within {@code r} blocks. */
